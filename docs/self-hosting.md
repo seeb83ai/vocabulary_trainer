@@ -139,6 +139,17 @@ cd .. && sqlite3 -readonly data/verify.db \
 
 The script lists per user how many translations were lost or added. Users who trained in the last 7 days must show `words_changed = 0`, nobody may lose a translation, and the checks for deleted words, changed progress and changed tags must return no rows. To restore after a failed start: stop the server, copy `vocab.db.pre-library-refs` back to `vocab.db`, delete `vocab.db-wal` and `vocab.db-shm`, and deploy the old binary.
 
+## Upgrade to traditional forms
+
+This version stores the traditional form of each word. A database from an older version has no traditional data, because `import-cedict` did not keep it. Run `import-cedict` once again for each dictionary after the upgrade (see [Bilingual dictionary import](data-import.md#bilingual-dictionary-import-cc-cedict--handedict)):
+
+```bash
+make import-cedict FILE=/path/to/cedict_ts.u8
+make import-handedict FILE=/path/to/handedict.u8
+```
+
+The refresh at the end of each run sets the traditional form of the library words and fills the form of the users' own words. Users with library words get the form at once. Until you run the import, words show no traditional form.
+
 ## Usage tracking
 
 The app records every request internally, in the `usage_events` table (`user_id`, `name`, `count`, `last_seen`). This lets admins see which pages and endpoints are actually used. The `name` field holds the HTTP method plus the matched route, for example `GET /train` or `POST /api/quiz/answer`. Hits for the same user and route aggregate into one row, with an incrementing `count` and a refreshed `last_seen`. The app records anonymous requests with `user_id = 0`. It excludes static asset requests and audio-streaming routes (`/api/audio/*`, `/api/pinyin-quiz/audio/*`) as noise.

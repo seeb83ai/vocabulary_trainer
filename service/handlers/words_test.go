@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"vocabulary_trainer/models"
 )
@@ -871,5 +872,60 @@ func TestListWords_DueLapsed(t *testing.T) {
 	decodeJSON(t, rec, &resp)
 	if resp.Total != 1 || len(resp.Words) != 1 || resp.Words[0].ID != lapsed {
 		t.Errorf("due=lapsed: want only 记住, got %+v", resp)
+	}
+}
+
+func TestWordTraditional_RoundTrip(t *testing.T) {
+	s := openTestDB(t)
+	ctx := context.Background()
+	if _, err := s.ImportDictionaryEntries(ctx, "en", []models.DictionaryEntry{
+		{Traditional: "說話", Simplified: "说话", Pinyin: "shuō huà", Definition: "to speak"},
+	}, false); err != nil {
+		t.Fatal(err)
+	}
+	r := newRouter(s)
+	rec := do(t, r, "POST", "/api/words", map[string]any{
+		"zh_text": "说话", "translations": map[string][]string{"en": {"to speak"}},
+	})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create: %d %s", rec.Code, rec.Body)
+	}
+	var created struct{ ID int64 }
+	decodeJSON(t, rec, &created)
+	get := func() models.WordDetail {
+		t.Helper()
+		rec := do(t, r, "GET", fmt.Sprintf("/api/words/%d", created.ID), nil)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("get: %d %s", rec.Code, rec.Body)
+		}
+		var wd models.WordDetail
+		decodeJSON(t, rec, &wd)
+		return wd
+	}
+	if got := get().Traditional; got != "說話" {
+		t.Errorf("traditional = %q, want 說話", got)
+	}
+
+	rec = do(t, r, "PUT", fmt.Sprintf("/api/words/%d", created.ID), map[string]any{
+		"zh_text": "说话", "traditional": "説話", "translations": map[string][]string{"en": {"to speak"}},
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("update: %d %s", rec.Code, rec.Body)
+	}
+	if got := get().Traditional; got != "説話" {
+		t.Errorf("traditional after update = %q, want 説話", got)
+	}
+	rec = do(t, r, "GET", fmt.Sprintf("/api/words/%d/library-diff", created.ID), nil)
+	var diff models.LibraryDiff
+	decodeJSON(t, rec, &diff)
+	if diff.Traditional == nil || diff.Traditional.Mine != "説話" || diff.Traditional.Library != "說話" {
+		t.Errorf("diff.Traditional = %+v", diff.Traditional)
+	}
+
+	rec = do(t, r, "PUT", fmt.Sprintf("/api/words/%d", created.ID), map[string]any{
+		"zh_text": "说话", "traditional": strings.Repeat("說", 201), "translations": map[string][]string{"en": {"to speak"}},
+	})
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("too long traditional: want 400, got %d", rec.Code)
 	}
 }

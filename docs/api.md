@@ -33,21 +33,21 @@ All endpoints are under `/api` and use JSON. Except for the demo endpoints, they
 | `GET` | `/api/component/due-date-distribution` | Get seen hanzi component counts grouped by due date for the next 30 days |
 | `GET` | `/api/components/coverage` | List every hanzi component appearing in the user's current zh vocabulary with the zh word IDs it covers, plus which of them already have a component_progress row (`trained_characters`) — used by the Settings page to preview how many components a candidate coverage-target percentage would select for training, how many are already in training, and how many of those would be out of scope at that target |
 | `GET` | `/api/words` | List words (`q`, `page`, `per_page`, `sort`, `order`, `tags` query params; `due=today\|tomorrow\|known\|lapsed`) |
-| `POST` | `/api/words` | Create a vocabulary entry |
+| `POST` | `/api/words` | Create a vocabulary entry. Optional `traditional` (the traditional form; without it, the app looks it up in the dictionaries) |
 | `POST` | `/api/words/upload-csv` | Bulk import from a CSV file (multipart: `file`, `tags`, `start_training_count`, optional `default_source` = `user` or `cedict`; optional `source` CSV column) |
 | `GET` | `/api/import/source-tags` | Importable shared-library lists (HSK levels, topics) with their `word_count` |
 | `GET` | `/api/import/preview` | Preview the words behind one or more lists (`tag` query param, repeatable). `match=all` counts only words that have every tag |
 | `POST` | `/api/import` | Import (or update) a shared-library list as library references. Body: `tag`, `apply_tags`; optional `and_tags` (only words that also carry all of these tags), `import_mode` (`include` default, `review`, `known`) and `include_removed` (also add words you deleted) |
 | `GET` | `/api/import/lists` | Lists you imported, each with `new` and `removed` counts |
-| `GET` | `/api/words/{id}` | Get a single word with translations |
-| `PUT` | `/api/words/{id}` | Update a word |
+| `GET` | `/api/words/{id}` | Get a single word with translations and `traditional` (the traditional form, `""` when there is none or it is the same; more than one form is separated by `/`) |
+| `PUT` | `/api/words/{id}` | Update a word. Optional `traditional`: the traditional form (on a library word, the library form removes your own value). Without `traditional`, the form stays, or the app looks it up again when `zh_text` changes |
 | `DELETE` | `/api/words/{id}` | Delete a word |
 | `POST` | `/api/words/{id}/translations` | Add a single English translation to an existing word |
 | `POST` | `/api/words/{id}/review` | Flag a word for review |
 | `DELETE` | `/api/words/{id}/review` | Remove the review flag from a word |
 | `POST` | `/api/words/{id}/reset` | Reset a word's SM-2 progress to unseen — removes it from every bucket and reintroduces it as new. Also erases its lapses and removes it from today's mistakes |
-| `GET` | `/api/words/{id}/library-diff` | What a reset to the library changes on a library word: `remove` and `restore` (translations per language) and `pinyin` (`mine`, `library`; only when they differ). Empty for your own words |
-| `POST` | `/api/words/{id}/reset-library` | Reset a library word to the library version (removes your added and deleted translations, takes the library pinyin; progress and tags stay). Returns the word, `404` if it is not a library word |
+| `GET` | `/api/words/{id}/library-diff` | What a reset to the library changes on a library word: `remove` and `restore` (translations per language) `pinyin` and `traditional` (`mine`, `library`; only when they differ). Empty for your own words |
+| `POST` | `/api/words/{id}/reset-library` | Reset a library word to the library version (removes your added and deleted translations, takes the library pinyin and traditional form; progress and tags stay). Returns the word, `404` if it is not a library word |
 | `POST` | `/api/words/{id}/known` | Mark a word as known (`{"known": true}`) so it is never a quiz prompt, or return it to training (`{"known": false}`) |
 | `GET` | `/api/audio/{id}` | Serve cached MP3 for a Chinese word (generated on demand) |
 | `GET` | `/api/audio/component/{char}` | Serve cached MP3 for a single component character (generated on demand); files stored as `c_{hex}.mp3` |

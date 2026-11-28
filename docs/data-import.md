@@ -138,6 +138,8 @@ make import-handedict                            # DE, uses handedict.u8 in proj
 make import-handedict FILE=/path/to/handedict.u8 # custom path
 ```
 
+The tool stores the simplified and the traditional text of each entry. The library refresh at the end uses the traditional text to set the traditional form of library words and to fill the empty traditional form of users' own words (see [Vocabulary](features.md#vocabulary)).
+
 After each run, the tool rebuilds the `gloss_rank` table. This table stores the frequency rank of every dictionary gloss, so adding a dictionary translation does not look up each word of the gloss again. Then it refreshes the shared library (see "Library refresh" below), so users see the new translations at once.
 
 A run **replaces** the stored version of that dictionary: entries that upstream removed go away. Entries kept from the old curated library (`source = 'user'`) and the other language stay. A translation a user deleted stays deleted, also when a later version removes and then brings back that sense. If the file has less than half the entries of the stored dictionary, the tool stops, because a partial file would remove most of the dictionary. To add a partial file, use `APPEND=1` (`-append`); to replace anyway, use `FORCE=1` (`-force`):

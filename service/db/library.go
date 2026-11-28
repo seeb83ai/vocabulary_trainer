@@ -50,7 +50,13 @@ func (s *Store) RefreshLibrary(ctx context.Context) (models.LibraryRefreshReport
 		return models.LibraryRefreshReport{}, err
 	}
 	rows.Close()
-	return s.refreshLibraryWords(ctx, words)
+	report, err := s.refreshLibraryWords(ctx, words)
+	if err != nil {
+		return report, err
+	}
+	// Own words of learners get the traditional form from the same
+	// dictionaries (references use the library word's form).
+	return report, fillOwnTraditional(ctx, s.db, nil)
 }
 
 // refreshLibraryWords is RefreshLibrary for the given library words.
@@ -159,6 +165,9 @@ func (s *Store) refreshLibraryWords(ctx context.Context, words []libraryWord) (m
 		   AND NOT EXISTS (SELECT 1 FROM translations t WHERE t.translation_word_id = words.id)
 		   AND NOT EXISTS (SELECT 1 FROM translation_deletions d WHERE d.translation_word_id = words.id)`, LibraryUserID); err != nil {
 		return report, fmt.Errorf("delete orphan library glosses: %w", err)
+	}
+	if err := setLibraryTraditional(ctx, tx, words); err != nil {
+		return report, err
 	}
 	return report, tx.Commit()
 }
@@ -689,11 +698,12 @@ func (s *Store) LibraryDiff(ctx context.Context, userID, wordID int64) (models.L
 	diff := models.LibraryDiff{Remove: map[string][]string{}, Restore: map[string][]string{}}
 	var libraryID sql.NullInt64
 	var pinyin string
-	var libraryPinyin sql.NullString
+	var libraryPinyin, traditional sql.NullString
+	var libraryTraditional string
 	err := s.db.QueryRowContext(ctx,
-		`SELECT w.library_word_id, COALESCE(w.pinyin, ''), l.pinyin FROM words w
+		`SELECT w.library_word_id, COALESCE(w.pinyin, ''), l.pinyin, w.traditional, COALESCE(l.traditional, '') FROM words w
 		 LEFT JOIN words l ON l.id = w.library_word_id
-		 WHERE w.id = ? AND w.user_id = ?`, wordID, userID).Scan(&libraryID, &pinyin, &libraryPinyin)
+		 WHERE w.id = ? AND w.user_id = ?`, wordID, userID).Scan(&libraryID, &pinyin, &libraryPinyin, &traditional, &libraryTraditional)
 	if err != nil {
 		return diff, err
 	}
@@ -731,12 +741,15 @@ func (s *Store) LibraryDiff(ctx context.Context, userID, wordID int64) (models.L
 	if libraryPinyin.String != pinyin {
 		diff.Pinyin = &models.PinyinChange{Mine: pinyin, Library: libraryPinyin.String}
 	}
+	if traditional.Valid && traditional.String != libraryTraditional {
+		diff.Traditional = &models.PinyinChange{Mine: traditional.String, Library: libraryTraditional}
+	}
 	return diff, nil
 }
 
 // ResetToLibrary makes the learner's library reference look like the library
 // word again: it removes the learner's added and deleted glosses and takes the
-// library pinyin. Progress and tags stay. It returns sql.ErrNoRows when the
+// library pinyin and traditional form. Progress and tags stay. It returns sql.ErrNoRows when the
 // word is not one of the learner's references.
 func (s *Store) ResetToLibrary(ctx context.Context, userID, wordID int64) error {
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -745,7 +758,7 @@ func (s *Store) ResetToLibrary(ctx context.Context, userID, wordID int64) error 
 	}
 	defer tx.Rollback()
 	res, err := tx.ExecContext(ctx,
-		`UPDATE words SET overrides_updated_at = NULL,
+		`UPDATE words SET overrides_updated_at = NULL, traditional = NULL,
 		   pinyin = (SELECT l.pinyin FROM words l WHERE l.id = words.library_word_id)
 		 WHERE id = ? AND user_id = ? AND library_word_id IS NOT NULL`, wordID, userID)
 	if err != nil {

@@ -744,3 +744,24 @@ describe('isClipLoading', () => {
     expect(isClipLoading(null, '/api/audio/1')).toBe(false);
   });
 });
+
+// ── traditionalHint ─────────────────────────────────────────────────────────
+
+function traditionalHint(zhText, traditional) {
+  if (!traditional || traditional === zhText) return '';
+  return traditional.split('/').map(s => s.trim()).filter(Boolean).join(' / ');
+}
+
+describe('traditionalHint', () => {
+  it('shows the traditional form when it differs', () => {
+    expect(traditionalHint('说话', '說話')).toBe('說話');
+  });
+  it('separates more than one form with spaced slashes', () => {
+    expect(traditionalHint('干', '乾/幹/干')).toBe('乾 / 幹 / 干');
+  });
+  it('is empty without a form or when the form is the same', () => {
+    expect(traditionalHint('人', '')).toBe('');
+    expect(traditionalHint('人', undefined)).toBe('');
+    expect(traditionalHint('人', '人')).toBe('');
+  });
+});

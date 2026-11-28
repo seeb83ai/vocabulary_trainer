@@ -486,6 +486,14 @@ document.addEventListener('click', (e) => {
   btn.parentElement.querySelector('.tag-help-pop').classList.toggle('hidden', !open);
 });
 
+// traditionalHint returns the traditional form of a zh word for display,
+// with more than one form separated by " / ", or '' when the word has no
+// traditional form or the same form in both scripts.
+function traditionalHint(zhText, traditional) {
+  if (!traditional || traditional === zhText) return '';
+  return traditional.split('/').map(s => s.trim()).filter(Boolean).join(' / ');
+}
+
 function escHtml(s) {
   return String(s)
     .replace(/&/g, '&amp;')

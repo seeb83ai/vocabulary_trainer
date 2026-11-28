@@ -123,6 +123,7 @@ func (s *Store) GetWords(ctx context.Context, userID int64, q string, page, perP
 		       COALESCE(p.learning_new_word, 1),
 		       COALESCE(p.is_known, 0),
 		       cp.character IS NOT NULL AS is_also_component,
+		       ` + traditionalExpr + `,
 		       CASE WHEN ? != '' AND (
 		           w.text = ? COLLATE NOCASE
 		           OR w.pinyin = ? COLLATE NOCASE
@@ -169,7 +170,7 @@ func (s *Store) GetWords(ctx context.Context, userID int64, q string, page, perP
 			&wd.Repetitions, &wd.Easiness, &wd.IntervalDays,
 			&wd.TotalCorrect, &wd.TotalAttempts, &wd.StreakBonus,
 			&dueDate, &needsReview, &learning, &known, &wd.IsAlsoComponent,
-			&matchRank, &total,
+			&wd.Traditional, &matchRank, &total,
 		); err != nil {
 			return nil, 0, fmt.Errorf("scan word: %w", err)
 		}
@@ -485,14 +486,15 @@ func (s *Store) GetWordByID(ctx context.Context, userID, id int64) (*models.Word
 		        COALESCE(p.total_correct, 0), COALESCE(p.total_attempts, 0),
 		        COALESCE(p.streak_bonus, 0),
 		        COALESCE(p.due_date, CURRENT_TIMESTAMP),
-		        COALESCE(w.needs_review, 0), COALESCE(p.is_known, 0)
+		        COALESCE(w.needs_review, 0), COALESCE(p.is_known, 0),
+		        `+traditionalExpr+`
 		 FROM words w
 		 LEFT JOIN sm2_progress p ON p.word_id = w.id
 		 WHERE w.id = ? AND w.language = 'zh' AND w.user_id = ?`, id, userID).
 		Scan(&wd.ID, &wd.ZhText, &wd.Pinyin, &createdAt,
 			&wd.Repetitions, &wd.Easiness, &wd.IntervalDays,
 			&wd.TotalCorrect, &wd.TotalAttempts, &wd.StreakBonus,
-			&dueDate, &needsReview, &known)
+			&dueDate, &needsReview, &known, &wd.Traditional)
 	wd.CreatedAt = parseDateTime(createdAt)
 	wd.DueDate = parseDateTime(dueDate)
 	wd.NeedsReview = needsReview == 1
@@ -592,6 +594,15 @@ func (s *Store) CreateWord(ctx context.Context, userID int64, req models.CreateW
 			return 0, err
 		}
 	}
+	if req.Traditional != "" {
+		if err := setTraditional(ctx, tx, zhID, refLibraryID, req.Traditional); err != nil {
+			return 0, err
+		}
+	} else if refLibraryID == 0 && !library {
+		if err := fillOwnTraditional(ctx, tx, []int64{zhID}); err != nil {
+			return 0, err
+		}
+	}
 
 	if err := setWordTags(ctx, tx, zhID, req.Tags); err != nil {
 		return 0, err
@@ -673,7 +684,7 @@ func (s *Store) UpdateWord(ctx context.Context, userID int64, id int64, req mode
 		if _, err := tx.ExecContext(ctx, `DELETE FROM translation_deletions WHERE user_word_id = ?`, id); err != nil {
 			return fmt.Errorf("detach reference: %w", err)
 		}
-		libraryID.Valid = false
+		libraryID = sql.NullInt64{}
 	}
 
 	var res sql.Result
@@ -692,6 +703,21 @@ func (s *Store) UpdateWord(ctx context.Context, userID int64, id int64, req mode
 	n, _ := res.RowsAffected()
 	if n == 0 {
 		return sql.ErrNoRows
+	}
+
+	// No form sent: keep it, unless the text changed (then the form of the
+	// new text is looked up again).
+	if req.Traditional != nil {
+		if err := setTraditional(ctx, tx, id, libraryID.Int64, *req.Traditional); err != nil {
+			return err
+		}
+	} else if currentText != newText {
+		if _, err := tx.ExecContext(ctx, `UPDATE words SET traditional = NULL WHERE id = ?`, id); err != nil {
+			return fmt.Errorf("clear traditional: %w", err)
+		}
+		if err := fillOwnTraditional(ctx, tx, []int64{id}); err != nil {
+			return err
+		}
 	}
 
 	if libraryID.Valid {

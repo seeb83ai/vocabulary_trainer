@@ -694,6 +694,7 @@ label.st-text { cursor: pointer; }
 .vb-row-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .vb-row-zh { font-size: 22px; font-weight: 700; color: #111827; line-height: 1.2; }
 .vb-row-py { font-size: 13.5px; color: #6b7280; }
+.vb-row-trad { font-size: 14px; color: #6b7280; }
 .vb-row-lines { display: flex; gap: 4px 14px; flex-wrap: wrap; font-size: 13.5px; color: #374151; }
 .vb-lang { font-size: 10.5px; font-weight: 700; color: #9ca3af; margin-right: 4px; }
 .vb-missing { color: #dc2626; font-weight: 600; }

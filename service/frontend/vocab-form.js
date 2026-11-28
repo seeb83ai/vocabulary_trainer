@@ -62,6 +62,8 @@ function openEditForm(word) {
   setText('form-title', t('vocab.editWord'));
   $('form-zh').value = word.zh_text;
   $('form-pinyin').value = word.pinyin || '';
+  $('form-traditional').value = word.traditional || '';
+  $('form-traditional').dataset.edited = '';
   const hanziwayLink = $('hanziway-link');
   hanziwayLink.href = 'https://hanziway.com/en/char?q=' + encodeURIComponent(word.zh_text);
   show('hanziway-link');
@@ -218,6 +220,8 @@ function resetForm() {
   setText('form-title', t('vocab.addWord'));
   $('form-zh').value = '';
   $('form-pinyin').value = '';
+  $('form-traditional').value = '';
+  $('form-traditional').dataset.edited = '';
   hide('form-delete-btn');
   hide('form-reset-btn');
   hide('form-known-btn');
@@ -301,7 +305,7 @@ function buildFormPayload() {
     translations[secondaryLang] = deInputs.map(i => i.value.trim());
     translationSources[secondaryLang] = deInputs.map(i => i.dataset.source || 'user');
   }
-  return {
+  const payload = {
     zh_text: $('form-zh').value.trim(),
     pinyin: pinyin,
     translations,
@@ -309,6 +313,10 @@ function buildFormPayload() {
     tags: [...formTags],
     start_training: $('form-start-training').checked,
   };
+  // Without an edit, the server keeps the form (or looks it up again for a
+  // changed text).
+  if ($('form-traditional').dataset.edited) payload.traditional = $('form-traditional').value.trim();
+  return payload;
 }
 
 async function handleFormSubmit(e) {
@@ -383,6 +391,7 @@ function libraryDiffLines(diff) {
     }
   }
   if (diff?.pinyin) lines.push({ kind: 'pinyin', mine: diff.pinyin.mine, library: diff.pinyin.library });
+  if (diff?.traditional) lines.push({ kind: 'traditional', mine: diff.traditional.mine, library: diff.traditional.library });
   return lines;
 }
 
@@ -398,8 +407,9 @@ async function loadLibraryDiff(wordId) {
   } catch { /* no reset offered */ }
   if (editingWordId !== wordId || lines.length === 0) return;
   $('library-reset-lines').innerHTML = lines.map(line => {
-    const text = line.kind === 'pinyin'
-      ? t('vocab.resetLibraryPinyin', { mine: line.mine || '—', library: line.library || '—' })
+    const text = line.kind === 'pinyin' || line.kind === 'traditional'
+      ? t(line.kind === 'pinyin' ? 'vocab.resetLibraryPinyin' : 'vocab.resetLibraryTraditional',
+        { mine: line.mine || '—', library: line.library || '—' })
       : t(line.kind === 'remove' ? 'vocab.resetLibraryRemoves' : 'vocab.resetLibraryRestores',
         { lang: line.lang.toUpperCase(), texts: line.texts.join(', ') });
     return `<li>${escHtml(text)}</li>`;

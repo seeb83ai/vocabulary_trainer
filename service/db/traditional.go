@@ -1,0 +1,217 @@
+package db
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"slices"
+	"strings"
+)
+
+// traditionalSep joins the forms of a word with more than one traditional
+// form (干 → 乾/幹/干).
+const traditionalSep = "/"
+
+// hasTraditionalData reports whether the dictionaries were imported with
+// their traditional column (import-cedict after the traditional migration).
+func hasTraditionalData(ctx context.Context, q querier) (bool, error) {
+	var n int
+	err := q.QueryRowContext(ctx, `SELECT 1 FROM cedict_entries WHERE traditional IS NOT NULL LIMIT 1`).Scan(&n)
+	if err == sql.ErrNoRows {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("check traditional data: %w", err)
+	}
+	return true, nil
+}
+
+// traditionalForms returns the traditional form of each zh text: all forms of
+// the word-level dictionary entries, in dictionary order and joined with
+// traditionalSep. A text without a word-level entry is converted char by
+// char, but only when each char has one form (a char the dictionaries do not
+// have stays as it is). The form is "" when it is the same as the text or
+// when a char has more than one form.
+func traditionalForms(ctx context.Context, q querier, texts []string) (map[string]string, error) {
+	keys := map[string]bool{}
+	for _, t := range texts {
+		keys[t] = true
+		for _, r := range t {
+			keys[string(r)] = true
+		}
+	}
+	list := make([]string, 0, len(keys))
+	for k := range keys {
+		list = append(list, k)
+	}
+
+	forms := map[string][]string{}
+	for start := 0; start < len(list); start += lookupBatchChunk {
+		chunk := list[start:min(start+lookupBatchChunk, len(list))]
+		args := make([]any, len(chunk))
+		for i, k := range chunk {
+			args[i] = k
+		}
+		rows, err := q.QueryContext(ctx,
+			`SELECT simplified, traditional FROM cedict_entries
+			 WHERE traditional IS NOT NULL AND simplified IN (?`+strings.Repeat(",?", len(chunk)-1)+`)
+			 ORDER BY id`, args...)
+		if err != nil {
+			return nil, fmt.Errorf("lookup traditional forms: %w", err)
+		}
+		for rows.Next() {
+			var simp, trad string
+			if err := rows.Scan(&simp, &trad); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			if !slices.Contains(forms[simp], trad) {
+				forms[simp] = append(forms[simp], trad)
+			}
+		}
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	out := make(map[string]string, len(texts))
+	for _, t := range texts {
+		form := ""
+		if f := forms[t]; len(f) > 0 {
+			form = strings.Join(f, traditionalSep)
+		} else {
+			form = charByCharTraditional(t, forms)
+		}
+		if form == t {
+			form = ""
+		}
+		out[t] = form
+	}
+	return out, nil
+}
+
+// charByCharTraditional converts text char by char with forms (simplified
+// char → its traditional forms). It returns "" when a char has more than one
+// form.
+func charByCharTraditional(text string, forms map[string][]string) string {
+	var b strings.Builder
+	for _, r := range text {
+		switch f := forms[string(r)]; len(f) {
+		case 0:
+			b.WriteRune(r)
+		case 1:
+			b.WriteString(f[0])
+		default:
+			return ""
+		}
+	}
+	return b.String()
+}
+
+// setLibraryTraditional sets the traditional form of the given library words
+// from the dictionaries. Library words have no edits, so a new dictionary
+// version replaces the form.
+func setLibraryTraditional(ctx context.Context, tx *sql.Tx, words []libraryWord) error {
+	if ok, err := hasTraditionalData(ctx, tx); err != nil || !ok {
+		return err
+	}
+	texts := make([]string, len(words))
+	for i, w := range words {
+		texts[i] = w.text
+	}
+	forms, err := traditionalForms(ctx, tx, texts)
+	if err != nil {
+		return err
+	}
+	for _, w := range words {
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE words SET traditional = ? WHERE id = ? AND traditional IS NOT ?`, forms[w.text], w.id, forms[w.text]); err != nil {
+			return fmt.Errorf("set library traditional: %w", err)
+		}
+	}
+	return nil
+}
+
+// fillOwnTraditional fills the empty (NULL) traditional form of the learners'
+// own zh words (not library references, which use the library form). ids
+// limits it to those words; nil fills every own word. A form the learner
+// edited is never overwritten.
+func fillOwnTraditional(ctx context.Context, q querier, ids []int64) error {
+	if ok, err := hasTraditionalData(ctx, q); err != nil || !ok {
+		return err
+	}
+	query := `SELECT id, text FROM words
+	          WHERE language = 'zh' AND user_id != ? AND library_word_id IS NULL AND traditional IS NULL`
+	args := []any{LibraryUserID}
+	if ids != nil {
+		if len(ids) == 0 {
+			return nil
+		}
+		query += ` AND id IN (?` + strings.Repeat(",?", len(ids)-1) + `)`
+		for _, id := range ids {
+			args = append(args, id)
+		}
+	}
+	rows, err := q.QueryContext(ctx, query, args...)
+	if err != nil {
+		return fmt.Errorf("load own words: %w", err)
+	}
+	type own struct {
+		id   int64
+		text string
+	}
+	var words []own
+	var texts []string
+	for rows.Next() {
+		var w own
+		if err := rows.Scan(&w.id, &w.text); err != nil {
+			rows.Close()
+			return err
+		}
+		words = append(words, w)
+		texts = append(texts, w.text)
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil || len(words) == 0 {
+		return err
+	}
+	forms, err := traditionalForms(ctx, q, texts)
+	if err != nil {
+		return err
+	}
+	for _, w := range words {
+		if _, err := q.ExecContext(ctx, `UPDATE words SET traditional = ? WHERE id = ?`, forms[w.text], w.id); err != nil {
+			return fmt.Errorf("fill traditional: %w", err)
+		}
+	}
+	return nil
+}
+
+// traditionalExpr is the traditional form of the zh word w: its own form, or
+// for a library reference without an override the library word's form.
+const traditionalExpr = `COALESCE(w.traditional, (SELECT l.traditional FROM words l WHERE l.id = w.library_word_id), '')`
+
+// setTraditional stores the traditional form the learner entered for a zh
+// word. On a library reference (libraryID != 0) the library's form stores no
+// override, so later library fixes still reach the word.
+func setTraditional(ctx context.Context, tx *sql.Tx, wordID, libraryID int64, value string) error {
+	value = strings.TrimSpace(value)
+	var stored any = value
+	if libraryID != 0 {
+		var library string
+		if err := tx.QueryRowContext(ctx,
+			`SELECT COALESCE(traditional, '') FROM words WHERE id = ?`, libraryID).Scan(&library); err != nil {
+			return fmt.Errorf("library traditional: %w", err)
+		}
+		if value == library {
+			stored = nil
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE words SET traditional = ? WHERE id = ?`, stored, wordID); err != nil {
+		return fmt.Errorf("set traditional: %w", err)
+	}
+	return nil
+}

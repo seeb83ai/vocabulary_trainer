@@ -451,13 +451,13 @@ func (s *Store) ImportDictionaryEntries(ctx context.Context, lang string, entrie
 		report.Removed = int(n)
 	}
 	stmt, err := tx.PrepareContext(ctx,
-		`INSERT INTO cedict_entries (simplified, lang, pinyin, definition) VALUES (?, ?, ?, ?)`)
+		`INSERT INTO cedict_entries (simplified, traditional, lang, pinyin, definition) VALUES (?, NULLIF(?, ''), ?, ?, ?)`)
 	if err != nil {
 		return report, fmt.Errorf("prepare: %w", err)
 	}
 	defer stmt.Close()
 	for _, e := range entries {
-		if _, err := stmt.ExecContext(ctx, e.Simplified, lang, e.Pinyin, e.Definition); err != nil {
+		if _, err := stmt.ExecContext(ctx, e.Simplified, e.Traditional, lang, e.Pinyin, e.Definition); err != nil {
 			return report, fmt.Errorf("insert %q: %w", e.Simplified, err)
 		}
 		report.Inserted++

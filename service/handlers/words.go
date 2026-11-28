@@ -104,6 +104,10 @@ func (h *WordsHandler) Create(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "pinyin too long (max 200 characters)")
 		return
 	}
+	if utf8.RuneCountInString(req.Traditional) > 200 {
+		writeError(w, http.StatusBadRequest, "traditional too long (max 200 characters)")
+		return
+	}
 	cleaned, cleanedSources := cleanTranslations(req.Translations, req.TranslationSources)
 	for _, texts := range cleaned {
 		if len(texts) > 40 {
@@ -205,6 +209,10 @@ func (h *WordsHandler) Update(w http.ResponseWriter, r *http.Request) {
 	}
 	if utf8.RuneCountInString(req.Pinyin) > 200 {
 		writeError(w, http.StatusBadRequest, "pinyin too long (max 200 characters)")
+		return
+	}
+	if req.Traditional != nil && utf8.RuneCountInString(*req.Traditional) > 200 {
+		writeError(w, http.StatusBadRequest, "traditional too long (max 200 characters)")
 		return
 	}
 	cleaned, cleanedSources := cleanTranslations(req.Translations, req.TranslationSources)
