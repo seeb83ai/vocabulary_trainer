@@ -492,7 +492,7 @@ function renderWordTable(containerId, words, by) {
       ? t('stats.attemptsCount', { n: w.total_attempts })
       : `${acc}%`;
     return `<div class="sx-rank-row" title="${escHtml(title)}">
-      <span class="sx-rank-word"><span class="hanzi sx-rank-zh">${escHtml(w.zh_text)}</span>${traditionalHintHTML(w.zh_text, w.traditional, 'sx-rank-trad')}${w.pinyin ? `<span class="sx-rank-py">${escHtml(w.pinyin)}</span>` : ''}<span class="sx-rank-en">${meanings}</span></span>
+      <span class="sx-rank-word"><span class="hanzi sx-rank-zh">${escHtml(w.zh_text)}</span>${w.pinyin ? `<span class="sx-rank-py">${escHtml(w.pinyin)}</span>` : ''}${traditionalHintHTML(w.zh_text, w.traditional, 'sx-rank-trad')}<span class="sx-rank-en">${meanings}</span></span>
       <span class="sx-rank-track"><span style="width:${width}%;background:${barColor}"></span></span>
       <span class="sx-rank-value">${value}</span>
     </div>`;

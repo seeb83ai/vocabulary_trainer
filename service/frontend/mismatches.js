@@ -23,7 +23,7 @@ function wordCell(text, pinyin, translations, kind, wordId, character, other, tr
   } else if (wordId) {
     audioBtn = `<button type="button" class="btn-word-play mm-play" data-kind="word" data-word-id="${wordId}" data-zh-text="${escHtml(text)}" title="Read aloud" aria-label="Read aloud">🔊</button>`;
   }
-  return `<div class="mm-side${other ? ' is-other' : ''}"><span class="mm-word"><span class="hanzi mm-zh">${escHtml(text)}</span>${traditionalHintHTML(text, traditional, 'mm-trad')}${pinyinHtml}${audioBtn}</span>${transHtml}</div>`;
+  return `<div class="mm-side${other ? ' is-other' : ''}"><span class="mm-word"><span class="hanzi mm-zh">${escHtml(text)}</span>${pinyinHtml}${traditionalHintHTML(text, traditional, 'mm-trad')}${audioBtn}</span>${transHtml}</div>`;
 }
 
 // sortMismatches returns a sorted copy: 'often' = highest count first,

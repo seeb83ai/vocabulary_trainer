@@ -98,7 +98,7 @@ test.describe('Show Traditional Chinese', () => {
     await captureForPR(page, 'settings-show-traditional');
 
     await page.goto('/train');
-    await expect(page.locator('#new-word-traditional')).toHaveText('說話', { timeout: 12_000 });
+    await expect(page.locator('#new-word-pinyin + #new-word-traditional')).toHaveText('(說話)', { timeout: 12_000 });
     await captureForPR(page, 'train-new-word-traditional');
     await page.locator('#new-word-zh-input').fill('说话');
     await page.locator('#new-word-zh-input').dispatchEvent('input');
@@ -107,12 +107,12 @@ test.describe('Show Traditional Chinese', () => {
     await page.locator('#new-word-got-it-btn').click();
 
     await expect(page.locator('#prompt-word')).toHaveText('说话', { timeout: 8_000 });
-    await expect(page.locator('#prompt-traditional')).toHaveText('說話');
+    await expect(page.locator('#prompt-traditional')).toHaveText('(說話)');
     await captureForPR(page, 'train-card-traditional');
     await page.locator('#answer-input').fill('to speak');
     await page.locator('#answer-form button[type="submit"]').click();
     await expect(page.locator('#result-icon')).toBeVisible({ timeout: 8_000 });
-    await expect(page.locator('#word-breakdown .tr-trad')).toHaveText('說話');
+    await expect(page.locator('#word-breakdown .tr-pinyin-lg + .tr-trad')).toHaveText('(說話)');
     await captureForPR(page, 'train-result-traditional');
   });
 
@@ -144,7 +144,7 @@ test.describe('Show Traditional Chinese', () => {
     }));
     await page.goto('/mismatches');
     const row = page.locator('#mismatches-list .mm-row');
-    await expect(row.locator('.mm-trad')).toHaveText('書', { timeout: 8_000 });
+    await expect(row.locator('.mm-py + .mm-trad')).toHaveText('(書)', { timeout: 8_000 });
     await expect(row.locator('.mm-trad')).toHaveCount(1);
     await captureForPR(page, 'mismatches-traditional');
   });
