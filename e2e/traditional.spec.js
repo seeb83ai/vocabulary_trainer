@@ -185,3 +185,54 @@ test.describe('Show Traditional Chinese', () => {
     await captureForPR(page, 'settings-show-traditional-unavailable');
   });
 });
+
+async function setupToZh(page, prefix, showTraditional) {
+  await registerFreshUser(page, prefix);
+  const res = await page.request.post('/api/words', {
+    data: { zh_text: '说话', pinyin: '', translations: { en: ['to speak'] }, translation_sources: { en: ['user'] }, tags: [], start_training: true },
+  });
+  expect(res.status()).toBe(201);
+  const settings = await (await page.request.get('/api/settings')).json();
+  await page.request.patch('/api/settings', { data: { ...settings, show_traditional: showTraditional } });
+  await useMode(page, 'transl_to_zh');
+  await page.goto('/train');
+  await expect(page.locator('#prompt-word')).toHaveText('to speak', { timeout: 12_000 });
+}
+
+async function answer(page, text) {
+  await page.locator('#answer-input').fill(text);
+  await page.locator('#answer-form button[type="submit"]').click();
+  await expect(page.locator('#result-icon')).toBeVisible({ timeout: 8_000 });
+}
+
+test.describe('Traditional input', () => {
+  test('a traditional answer is correct when the setting is on', async ({ page }) => {
+    await setupToZh(page, 'trad-input-on', true);
+    await answer(page, '說话');
+    await expect(page.locator('#result-icon')).toHaveText('Correct');
+    await captureForPR(page, 'train-traditional-answer-correct');
+  });
+
+  test('a traditional answer is wrong when the setting is off', async ({ page }) => {
+    await setupToZh(page, 'trad-input-off', false);
+    await answer(page, '說話');
+    await expect(page.locator('#result-icon')).toHaveText('Not quite');
+  });
+
+  test('the character breakdown shows the traditional characters that differ', async ({ page }) => {
+    await page.route('**/api/hanzi/decompose*', route => {
+      const chars = [...new URL(route.request().url()).searchParams.get('chars')];
+      route.fulfill({ json: chars.map(c => ({ character: c, definition: `def ${c}`, components: [] })) });
+    });
+    await setupToZh(page, 'trad-breakdown', true);
+    await answer(page, '说');
+    await expect(page.locator('#result-icon')).toHaveText('Not quite');
+    await page.locator('#result-decompose-toggle').click();
+    const block = page.locator('#result-decompose-traditional');
+    await expect(block).toBeVisible();
+    await expect(block).toContainText('Traditional');
+    await expect(block).toContainText('說');
+    await expect(block).toContainText('話');
+    await captureForPR(page, 'train-traditional-breakdown');
+  });
+});

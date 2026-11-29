@@ -990,10 +990,6 @@ document.addEventListener('DOMContentLoaded', () => {
   }));
   // Bracketed annotations (e.g. "过（动词）") are optional, mirroring the
   // backend's CheckAnswer / expandVariants rule for regular quiz answers.
-  function isZhCorrect(inputVal, prompt) {
-    if (!inputVal || !inputVal.trim()) return false;
-    return expandVariants(prompt).includes(normalizeAnswer(inputVal));
-  }
   function isTransCorrect(inputVal, translations) {
     if (!inputVal || !inputVal.trim()) return false;
     const norm = normalizeAnswer(inputVal);
@@ -1004,7 +1000,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (!currentCard) return;
     const zhVal    = $('new-word-zh-input').value;
     const transVal = $('new-word-trans-input').value;
-    const zhCorrect    = isZhCorrect(zhVal, currentCard.prompt);
+    const zhCorrect    = isZhCorrect(zhVal, currentCard.prompt, currentCard.traditional);
     const transCorrect = isTransCorrect(transVal, mergeTranslationMaps(currentCard.translations, currentCard.translations_extra));
     const zhOk    = !requireNewWordZh    || zhCorrect;
     const transOk = !requireNewWordTrans || transCorrect;
@@ -1040,11 +1036,11 @@ document.addEventListener('DOMContentLoaded', () => {
     const { requireZh, requireTrans } = wrongRetypeTarget;
     const zhVal    = $('wrong-retype-zh-input').value;
     const transVal = $('wrong-retype-trans-input').value;
-    const zhCorrect    = isZhCorrect(zhVal, wrongRetypeTarget.zhText);
+    const zhCorrect    = isZhCorrect(zhVal, wrongRetypeTarget.zhText, wrongRetypeTarget.traditional);
     const transCorrect = isTransCorrect(transVal, wrongRetypeTarget.translations);
     setCheckMark('wrong-retype-zh-check', zhVal, zhCorrect);
     setCheckMark('wrong-retype-trans-check', transVal, transCorrect);
-    $('next-btn').disabled = !wrongRetypeSatisfied(zhVal, transVal, wrongRetypeTarget.zhText, wrongRetypeTarget.translations, requireZh, requireTrans);
+    $('next-btn').disabled = !wrongRetypeSatisfied(zhVal, transVal, wrongRetypeTarget.zhText, wrongRetypeTarget.translations, requireZh, requireTrans, wrongRetypeTarget.traditional);
   }
   $('wrong-retype-zh-input').addEventListener('input', updateWrongRetypeState);
   $('wrong-retype-trans-input').addEventListener('input', updateWrongRetypeState);

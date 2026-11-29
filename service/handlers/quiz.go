@@ -489,6 +489,18 @@ func (h *QuizHandler) Answer(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// With show_traditional on, a typed traditional answer counts as its
+	// simplified form. The result still shows what the user typed.
+	typedAnswer := req.Answer
+	if (req.Mode == models.ModeTranslToZh || req.Mode == models.ModeVoiceToZh) && userSettings != nil && userSettings.ShowTraditional {
+		simplified, err := h.Store.ToSimplified(r.Context(), req.Answer, zhWord.ZhText)
+		if err != nil {
+			internalError(w, err)
+			return
+		}
+		req.Answer = simplified
+	}
+
 	correct := sm2.CheckAnswer(req.Answer, correctTexts)
 
 	// A word that is also a component is trained as the word only, so it
@@ -611,7 +623,7 @@ func (h *QuizHandler) Answer(w http.ResponseWriter, r *http.Request) {
 
 	resp := models.AnswerResponse{
 		Correct:           correct,
-		YourAnswer:        req.Answer,
+		YourAnswer:        typedAnswer,
 		CorrectAnswers:    correctTexts,
 		ZhText:            zhWord.ZhText,
 		Pinyin:            zhWord.Pinyin,
