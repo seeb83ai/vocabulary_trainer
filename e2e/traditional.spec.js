@@ -40,7 +40,7 @@ test.describe('Traditional form of a word', () => {
     const row = zh => page.locator('#words-tbody .vb-row', { has: page.locator('.vb-row-zh', { hasText: new RegExp(`^${zh}$`) }) });
     await expect(row('说话').locator('.vb-row-trad')).toHaveText('說話');
     await expect(row('门窗').locator('.vb-row-trad')).toHaveText('門窗');
-    await expect(row('干').locator('.vb-row-trad')).toHaveText('乾 / 幹 / 干');
+    await expect(row('干').locator('.vb-row-trad')).toHaveText('乾 / 幹');
     await expect(row('人').locator('.vb-row-trad')).toHaveCount(0);
     await captureForPR(page, 'vocab-list-traditional');
 
