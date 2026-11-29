@@ -749,19 +749,21 @@ describe('isClipLoading', () => {
 
 function traditionalHint(zhText, traditional) {
   if (!traditional || traditional === zhText) return '';
-  return traditional.split('/').map(s => s.trim()).filter(s => s && s !== zhText).join(' / ');
+  const forms = traditional.split('/').map(s => s.trim()).filter(s => s && s !== zhText);
+  return forms.length ? `(${forms.join(' / ')})` : '';
 }
 
 describe('traditionalHint', () => {
   it('shows the traditional form when it differs', () => {
-    expect(traditionalHint('说话', '說話')).toBe('說話');
+    expect(traditionalHint('说话', '說話')).toBe('(說話)');
   });
   it('separates more than one form with spaced slashes', () => {
-    expect(traditionalHint('干', '乾/幹')).toBe('乾 / 幹');
+    expect(traditionalHint('干', '乾/幹')).toBe('(乾 / 幹)');
   });
   it('leaves out a form that is the same as the simplified text', () => {
-    expect(traditionalHint('干', '乾/幹/干')).toBe('乾 / 幹');
-    expect(traditionalHint('几', '几/幾')).toBe('幾');
+    expect(traditionalHint('干', '乾/幹/干')).toBe('(乾 / 幹)');
+    expect(traditionalHint('几', '几/幾')).toBe('(幾)');
+    expect(traditionalHint('几', '几')).toBe('');
   });
   it('is empty without a form or when the form is the same', () => {
     expect(traditionalHint('人', '')).toBe('');
