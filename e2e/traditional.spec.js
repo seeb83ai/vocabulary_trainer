@@ -37,9 +37,10 @@ test.describe('Traditional form of a word', () => {
 
     await page.goto('/vocab');
     const row = zh => page.locator('#words-tbody .vb-row', { has: page.locator('.vb-row-zh', { hasText: new RegExp(`^${zh}$`) }) });
-    await expect(row('说话').locator('.vb-row-trad')).toHaveText('說話');
-    await expect(row('门窗').locator('.vb-row-trad')).toHaveText('門窗');
-    await expect(row('干').locator('.vb-row-trad')).toHaveText('乾 / 幹');
+    // In brackets after the pinyin.
+    await expect(row('说话').locator('.vb-row-py + .vb-row-trad')).toHaveText('(說話)');
+    await expect(row('门窗').locator('.vb-row-trad')).toHaveText('(門窗)');
+    await expect(row('干').locator('.vb-row-trad')).toHaveText('(乾 / 幹)');
     await expect(row('人').locator('.vb-row-trad')).toHaveCount(0);
     await captureForPR(page, 'vocab-list-traditional');
 
@@ -48,7 +49,7 @@ test.describe('Traditional form of a word', () => {
     await page.locator('#form-traditional').fill('説話');
     await captureForPR(page, 'vocab-edit-traditional');
     await page.locator('#word-form button[type="submit"]').click();
-    await expect(row('说话').locator('.vb-row-trad')).toHaveText('説話');
+    await expect(row('说话').locator('.vb-row-trad')).toHaveText('(説話)');
 
     await row('说话').click();
     await page.locator('#form-library-reset-btn').click();
@@ -57,6 +58,6 @@ test.describe('Traditional form of a word', () => {
     await page.locator('#library-reset-apply').click();
     await expect(box).toBeHidden();
     await expect(page.locator('#form-traditional')).toHaveValue('說話');
-    await expect(row('说话').locator('.vb-row-trad')).toHaveText('說話');
+    await expect(row('说话').locator('.vb-row-trad')).toHaveText('(說話)');
   });
 });
