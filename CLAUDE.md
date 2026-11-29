@@ -232,7 +232,7 @@ individual rows in `schema_migrations` on first run after the upgrade.
 | `service/db/components_stats.go` | Component stats history and coverage |
 | `service/db/components_test_helpers.go` | Test-only seed/set helpers for component tests |
 | `service/db/cedict.go` | CC-CEDICT/HanDeDict segmentation (`segmentZhText`), `CreateSubwordsForWord`, `LookupDictionary`, `LookupPinyin`, `ImportDictionaryEntries` (replace/append a dictionary version) |
-| `service/db/traditional.go` | Traditional form of zh words: `traditionalForms` (word-level dictionary forms, else char by char), `setLibraryTraditional`, `fillOwnTraditional` (NULL only), `traditionalExpr` (reference inherits the library form), `setTraditional` (override) |
+| `service/db/traditional.go` | Traditional form of zh words: `HasTraditionalData`, `TraditionalOf` (forms by word id), `ToSimplified` (typed traditional answer → simplified, hint picks an ambiguous char), `traditionalForms` (word-level dictionary forms, else char by char), `setLibraryTraditional`, `fillOwnTraditional` (NULL only), `traditionalExpr` (reference inherits the library form), `setTraditional` (override) |
 | `service/db/translation_rank.go` | `computeTranslationRank` — scores an auto-derived translation gloss against `word_frequency_lang`; `linkTranslation` reads the `gloss_rank` cache first (rebuilt by `RebuildGlossRank`) |
 | `service/db/words_batch.go` | `batchWriter` — prepared statements and word/tag ID caches for bulk writes (library refresh, references) |
 | `service/db/library_conversion.go` | One-time startup conversion of copied words to library references (`LibraryConversionPending`, `BackupTo`, `ConvertToLibraryReferences` with before/after check) |
@@ -263,6 +263,7 @@ individual rows in `schema_migrations` on first run after the upgrade.
 | `service/handlers/sentences.go` | `GenerateSentences` (LLM example sentences from known words, on `LLMHandler`), prompt and reply parsing |
 | `service/handlers/translate.go` | DeepL translation proxy handler |
 | `service/handlers/mismatches.go` | Mismatch detection handler |
+| `service/handlers/traditional.go` | `traditionalForms` (traditional forms when the user turned on `show_traditional`), `zhPromptModes` (card modes that show the hint before the answer), `addConfusionTraditional` |
 | `service/handlers/import.go` | Word list import handler — `Import` queues a job (202), `Job` and `ActiveJobs` report progress |
 | `service/handlers/import_worker.go` | `ImportWorker` — runs queued import jobs in chunks, resumes interrupted jobs at startup |
 | `service/handlers/demo.go` | Public landing-page demo quiz (stateless `Cards`, `Answer`) |
@@ -352,7 +353,7 @@ individual rows in `schema_migrations` on first run after the upgrade.
 | `e2e/answer-audio.spec.js` | Browser tests: 🔊 button next to a wrong Chinese answer that is not a vocabulary word (`/api/audio/text`), no button for a Latin answer (issue #638) |
 | `e2e/submitted-answer.spec.js` | Browser tests: the result screen shows the answer the server checked (`your_answer`), not text typed while the answer is checked (component card, word card, landing-page demo) |
 | `e2e/word-is-component.spec.js` | Browser tests: a character that is a word and a component is trained only as the word, the word accepts the component definitions, *More info* shows the component meanings (issue #651) |
-| `e2e/traditional.spec.js` | Browser tests: traditional form in the Vocabulary list (reference, own word char by char, more than one form), edit in the sheet, reset to library |
+| `e2e/traditional.spec.js` | Browser tests: traditional form in the Vocabulary list (reference, own word char by char, more than one form), edit in the sheet, reset to library; *Show Traditional Chinese* setting (new-word card, Chinese prompt, result, no hint before a to-Chinese answer, Mismatches, disabled without dictionary data); traditional input (on/off) and the traditional block in the character breakdown |
 | `e2e/mismatches.spec.js` | Browser tests: component-vs-word mismatch detection UI, mismatches page rendering |
 | `e2e/credits.spec.js` | Browser tests: landing footer and Settings link to `/credits`, sources with licenses, license text opens, page language |
 | `e2e-screenshots/capture.spec.js` | On-demand (`make screenshots-readme`): regenerates the 10 README images in `images/` |

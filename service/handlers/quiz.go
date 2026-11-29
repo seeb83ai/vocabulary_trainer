@@ -304,6 +304,7 @@ func (h *QuizHandler) Next(w http.ResponseWriter, r *http.Request) {
 				card.TranslationsExtra[lang] = extra
 			}
 		}
+		card.Traditional = traditionalForms(r.Context(), h.Store, userSettings, word.ID)[word.ID]
 		writeJSON(w, http.StatusOK, card)
 		return
 	}
@@ -387,6 +388,9 @@ func (h *QuizHandler) Next(w http.ResponseWriter, r *http.Request) {
 	case models.ModeZhPinyinToTransl:
 		card.Prompt = word.Text
 		card.Pinyin = word.Pinyin
+	}
+	if zhPromptModes[card.Mode] {
+		card.Traditional = traditionalForms(r.Context(), h.Store, userSettings, word.ID)[word.ID]
 	}
 
 	writeJSON(w, http.StatusOK, card)
@@ -483,6 +487,18 @@ func (h *QuizHandler) Answer(w http.ResponseWriter, r *http.Request) {
 				correctTexts = append(correctTexts, tw.Text)
 			}
 		}
+	}
+
+	// With show_traditional on, a typed traditional answer counts as its
+	// simplified form. The result still shows what the user typed.
+	typedAnswer := req.Answer
+	if (req.Mode == models.ModeTranslToZh || req.Mode == models.ModeVoiceToZh) && userSettings != nil && userSettings.ShowTraditional {
+		simplified, err := h.Store.ToSimplified(r.Context(), req.Answer, zhWord.ZhText)
+		if err != nil {
+			internalError(w, err)
+			return
+		}
+		req.Answer = simplified
 	}
 
 	correct := sm2.CheckAnswer(req.Answer, correctTexts)
@@ -607,7 +623,7 @@ func (h *QuizHandler) Answer(w http.ResponseWriter, r *http.Request) {
 
 	resp := models.AnswerResponse{
 		Correct:           correct,
-		YourAnswer:        req.Answer,
+		YourAnswer:        typedAnswer,
 		CorrectAnswers:    correctTexts,
 		ZhText:            zhWord.ZhText,
 		Pinyin:            zhWord.Pinyin,
@@ -682,6 +698,10 @@ func (h *QuizHandler) Answer(w http.ResponseWriter, r *http.Request) {
 		if req.Mode == models.ModeVoiceToTransl && !resp.Homophone {
 			resp.Homophone = h.isOneWordHomophone(r.Context(), req.Answer, correctTexts, derefPinyin(zhWord.Pinyin))
 		}
+	}
+	resp.Traditional = traditionalForms(r.Context(), h.Store, userSettings, req.WordID)[req.WordID]
+	if resp.ConfusedWith != nil {
+		addConfusionTraditional(r.Context(), h.Store, userSettings, []*models.ConfusionDetail{resp.ConfusedWith})
 	}
 
 	writeJSON(w, http.StatusOK, resp)

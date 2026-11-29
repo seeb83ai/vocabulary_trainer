@@ -92,15 +92,19 @@ type UserSettings struct {
 	SentenceBlankEnabled             bool     `json:"sentence_blank_enabled"`
 	SentenceBlankRatio               int      `json:"sentence_blank_ratio"`
 	SentenceHighlightEnabled         bool     `json:"sentence_highlight_enabled"`
-	AutoSubwords                     bool     `json:"auto_subwords"`
-	TranslationRankingEnabled        bool     `json:"translation_ranking_enabled"`
-	AutoplayAlways                   bool     `json:"autoplay_always"`
-	AutofocusDesktop                 bool     `json:"autofocus_desktop"`
-	AutofocusMobile                  bool     `json:"autofocus_mobile"`
-	MaxTranslationsShown             int      `json:"max_translations_shown"`
-	TranslationHideUnranked          bool     `json:"translation_hide_unranked"`
-	TranslationUserOrder             string   `json:"translation_user_order"` // "first" (default) or "last"
-	UILang                           string   `json:"ui_lang"`                // "en", "de", "zh" or "" (not chosen yet)
+	ShowTraditional                  bool     `json:"show_traditional"`
+	// TraditionalAvailable is true when the dictionaries have traditional
+	// forms (import-cedict after the upgrade). Not stored; set per response.
+	TraditionalAvailable      bool   `json:"traditional_available"`
+	AutoSubwords              bool   `json:"auto_subwords"`
+	TranslationRankingEnabled bool   `json:"translation_ranking_enabled"`
+	AutoplayAlways            bool   `json:"autoplay_always"`
+	AutofocusDesktop          bool   `json:"autofocus_desktop"`
+	AutofocusMobile           bool   `json:"autofocus_mobile"`
+	MaxTranslationsShown      int    `json:"max_translations_shown"`
+	TranslationHideUnranked   bool   `json:"translation_hide_unranked"`
+	TranslationUserOrder      string `json:"translation_user_order"` // "first" (default) or "last"
+	UILang                    string `json:"ui_lang"`                // "en", "de", "zh" or "" (not chosen yet)
 }
 
 // ProgressiveModeConfig holds per-tier mode overrides for SelectProgressiveMode.
@@ -245,6 +249,9 @@ type QuizCard struct {
 	// ZhText is the Chinese word text, populated for transl_to_zh mode so the
 	// frontend can offer an audio play button even when the prompt is a translation.
 	ZhText string `json:"zh_text,omitempty"`
+	// Traditional is the traditional form of a Chinese prompt when the user
+	// turned on show_traditional and it differs from the prompt.
+	Traditional string `json:"traditional,omitempty"`
 	// HMM mnemonic card fields (card_type="hmm"); zero-value for word cards.
 	CardType   string `json:"card_type,omitempty"`
 	EntityType string `json:"entity_type,omitempty"`
@@ -327,6 +334,7 @@ type AnswerResponse struct {
 	CorrectAnswers []string            `json:"correct_answers"`
 	ZhText         string              `json:"zh_text"`
 	Pinyin         *string             `json:"pinyin"`
+	Traditional    string              `json:"traditional,omitempty"` // see QuizCard.Traditional
 	Translations   map[string][]string `json:"translations"`
 	// TranslationsExtra mirrors QuizCard.TranslationsExtra: translations
 	// beyond the user's max-translations-shown cap, for the frontend to
@@ -432,12 +440,14 @@ type ConfusionDetail struct {
 	ZhWordID                 int64               `json:"zh_word_id,omitempty"`
 	ZhComponent              string              `json:"zh_component,omitempty"`
 	ZhText                   string              `json:"zh_text"`
+	ZhTraditional            string              `json:"zh_traditional,omitempty"`
 	ZhPinyin                 *string             `json:"zh_pinyin"`
 	ZhTranslations           map[string][]string `json:"zh_translations"`
 	ConfusedWithKind         string              `json:"confused_with_kind"`
 	ConfusedWithID           int64               `json:"confused_with_id,omitempty"`
 	ConfusedWithComponent    string              `json:"confused_with_component,omitempty"`
 	ConfusedWithText         string              `json:"confused_with_text"`
+	ConfusedWithTraditional  string              `json:"confused_with_traditional,omitempty"`
 	ConfusedWithPinyin       *string             `json:"confused_with_pinyin"`
 	ConfusedWithTranslations map[string][]string `json:"confused_with_translations"`
 	// ConfusedWithTranslationsExtra mirrors QuizCard.TranslationsExtra: the
@@ -484,6 +494,7 @@ type WordStatsResponse struct {
 type WordStatDetail struct {
 	WordID       int64               `json:"word_id"`
 	ZhText       string              `json:"zh_text"`
+	Traditional  string              `json:"traditional,omitempty"`
 	Pinyin       *string             `json:"pinyin"`
 	Translations map[string][]string `json:"translations"`
 	Correct      int                 `json:"total_correct"`

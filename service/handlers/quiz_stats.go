@@ -44,10 +44,25 @@ func (h *QuizHandler) WordStats(w http.ResponseWriter, r *http.Request) {
 	if t := r.URL.Query().Get("tags"); t != "" {
 		tags = strings.Split(t, ",")
 	}
-	stats, err := h.Store.GetWordStats(r.Context(), UserIDFromContext(r.Context()), tags)
+	userID := UserIDFromContext(r.Context())
+	stats, err := h.Store.GetWordStats(r.Context(), userID, tags)
 	if err != nil {
 		internalError(w, err)
 		return
+	}
+	if st, _ := h.Store.GetUserSettings(r.Context(), userID); st != nil && st.ShowTraditional {
+		var ids []int64
+		for _, list := range [][]models.WordStatDetail{stats.Hardest, stats.MostPract} {
+			for _, w := range list {
+				ids = append(ids, w.WordID)
+			}
+		}
+		forms := traditionalForms(r.Context(), h.Store, st, ids...)
+		for _, list := range [][]models.WordStatDetail{stats.Hardest, stats.MostPract} {
+			for i := range list {
+				list[i].Traditional = forms[list[i].WordID]
+			}
+		}
 	}
 	writeJSON(w, http.StatusOK, stats)
 }

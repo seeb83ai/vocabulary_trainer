@@ -771,3 +771,24 @@ describe('traditionalHint', () => {
     expect(traditionalHint('人', '人')).toBe('');
   });
 });
+
+// ── traditionalHintHTML ─────────────────────────────────────────────────────
+
+function traditionalHintHTML(zhText, traditional, cls = 'tr-trad') {
+  const hint = traditionalHint(zhText, traditional);
+  return hint ? `<span class="${cls} font-hanzi">${escHtml(hint)}</span>` : '';
+}
+
+describe('traditionalHintHTML', () => {
+  it('wraps the hint in a span with the class', () => {
+    expect(traditionalHintHTML('说话', '說話')).toBe('<span class="tr-trad font-hanzi">(說話)</span>');
+    expect(traditionalHintHTML('书', '書', 'mm-trad')).toBe('<span class="mm-trad font-hanzi">(書)</span>');
+  });
+  it('is empty without a hint', () => {
+    expect(traditionalHintHTML('人', '人')).toBe('');
+    expect(traditionalHintHTML('人', undefined)).toBe('');
+  });
+  it('escapes the form', () => {
+    expect(traditionalHintHTML('说', '<b>')).toBe('<span class="tr-trad font-hanzi">(&lt;b&gt;)</span>');
+  });
+});

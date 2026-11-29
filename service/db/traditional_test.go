@@ -284,3 +284,34 @@ func TestUpdateWord_TextChangeLooksUpTraditionalAgain(t *testing.T) {
 		t.Errorf("stored = %q, want 說話", got)
 	}
 }
+
+func TestToSimplified(t *testing.T) {
+	s := openTestDB(t)
+	importDict(t, s, "en",
+		dictEntry("說", "说", "to say"),
+		dictEntry("話", "话", "speech"),
+		dictEntry("乾", "干", "dry"),
+		dictEntry("乾", "乾", "male principle"),
+		dictEntry("髮", "发", "hair"),
+		dictEntry("說話", "说话", "to speak"),
+	)
+	cases := []struct{ text, hint, want string }{
+		{"說話", "说话", "说话"},
+		{"說话", "说话", "说话"}, // mixed scripts
+		{"说话", "说话", "说话"}, // already simplified
+		{"乾", "干", "干"},    // more than one simplified form: the hint picks it
+		{"乾", "乾坤", "乾"},   // the hint wants 乾 itself
+		{"乾", "", "乾"},     // ambiguous without a hint: kept as typed
+		{"髮", "", "发"},     // one simplified form
+		{"說x", "", "说x"},   // a char the dictionary does not have stays
+	}
+	for _, c := range cases {
+		got, err := s.ToSimplified(context.Background(), c.text, c.hint)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got != c.want {
+			t.Errorf("ToSimplified(%q, %q) = %q, want %q", c.text, c.hint, got, c.want)
+		}
+	}
+}

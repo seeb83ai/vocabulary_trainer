@@ -411,6 +411,7 @@ async function loadNextCard(trackCurrent = false) {
     show('new-word-area');
     scrollCardIntoView('new-word-area');
     setText('new-word-zh', currentCard.prompt);
+    showTraditionalHint('new-word-traditional', currentCard.prompt, currentCard.traditional);
     setText('new-word-pinyin', currentCard.pinyin || '');
     // Numbered meaning rows (row i pairs the i-th meaning of each language,
     // primary first); rows beyond 3, noise annotations and cap overflow fold
@@ -508,8 +509,18 @@ function currentAnswerLang() {
   return orderLangsPrimaryFirst(selectedLangs, userPrimaryLang, userSecondaryLang)[0] || userPrimaryLang;
 }
 
+// showTraditionalHint fills the element with the traditional form of zh, or
+// hides it when there is none (setting off, same form, or not a zh prompt).
+function showTraditionalHint(id, zh, traditional) {
+  const hint = traditionalHint(zh, traditional);
+  setText(id, hint);
+  if (hint) show(id); else hide(id);
+}
+
 function showCard() {
   show('card-area');
+  showTraditionalHint('prompt-traditional', currentCard.prompt,
+    !currentCard.card_type && !isVoiceOnlyMode(currentCard.mode) ? currentCard.traditional : '');
   const answerLang = currentCard.card_type === 'sentence' ? currentCard.answer_lang : currentAnswerLang();
   $('answer-input').placeholder = t(placeholderKeyForCard(currentCard.card_type, currentCard.mode, answerLang));
   // Prompt size: Hanzi prompts are larger, sentence prompts smaller.
@@ -979,10 +990,6 @@ document.addEventListener('DOMContentLoaded', () => {
   }));
   // Bracketed annotations (e.g. "过（动词）") are optional, mirroring the
   // backend's CheckAnswer / expandVariants rule for regular quiz answers.
-  function isZhCorrect(inputVal, prompt) {
-    if (!inputVal || !inputVal.trim()) return false;
-    return expandVariants(prompt).includes(normalizeAnswer(inputVal));
-  }
   function isTransCorrect(inputVal, translations) {
     if (!inputVal || !inputVal.trim()) return false;
     const norm = normalizeAnswer(inputVal);
@@ -993,7 +1000,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (!currentCard) return;
     const zhVal    = $('new-word-zh-input').value;
     const transVal = $('new-word-trans-input').value;
-    const zhCorrect    = isZhCorrect(zhVal, currentCard.prompt);
+    const zhCorrect    = isZhCorrect(zhVal, currentCard.prompt, currentCard.traditional);
     const transCorrect = isTransCorrect(transVal, mergeTranslationMaps(currentCard.translations, currentCard.translations_extra));
     const zhOk    = !requireNewWordZh    || zhCorrect;
     const transOk = !requireNewWordTrans || transCorrect;
@@ -1029,11 +1036,11 @@ document.addEventListener('DOMContentLoaded', () => {
     const { requireZh, requireTrans } = wrongRetypeTarget;
     const zhVal    = $('wrong-retype-zh-input').value;
     const transVal = $('wrong-retype-trans-input').value;
-    const zhCorrect    = isZhCorrect(zhVal, wrongRetypeTarget.zhText);
+    const zhCorrect    = isZhCorrect(zhVal, wrongRetypeTarget.zhText, wrongRetypeTarget.traditional);
     const transCorrect = isTransCorrect(transVal, wrongRetypeTarget.translations);
     setCheckMark('wrong-retype-zh-check', zhVal, zhCorrect);
     setCheckMark('wrong-retype-trans-check', transVal, transCorrect);
-    $('next-btn').disabled = !wrongRetypeSatisfied(zhVal, transVal, wrongRetypeTarget.zhText, wrongRetypeTarget.translations, requireZh, requireTrans);
+    $('next-btn').disabled = !wrongRetypeSatisfied(zhVal, transVal, wrongRetypeTarget.zhText, wrongRetypeTarget.translations, requireZh, requireTrans, wrongRetypeTarget.traditional);
   }
   $('wrong-retype-zh-input').addEventListener('input', updateWrongRetypeState);
   $('wrong-retype-trans-input').addEventListener('input', updateWrongRetypeState);

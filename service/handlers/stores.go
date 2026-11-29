@@ -46,6 +46,8 @@ type quizStore interface {
 
 type mismatchesStore interface {
 	db.QuizStore
+	db.WordStore
+	db.UserStore
 }
 
 type hanziStore interface {
@@ -102,6 +104,7 @@ type authStore interface {
 type settingsStore interface {
 	db.UserStore
 	db.ComponentStore
+	HasTraditionalData(ctx context.Context) (bool, error)
 	GetTrainingZhWords(ctx context.Context, userID int64) ([]models.Word, error)
 }
 

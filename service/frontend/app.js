@@ -496,6 +496,12 @@ function traditionalHint(zhText, traditional) {
   return forms.length ? `(${forms.join(' / ')})` : '';
 }
 
+// traditionalHintHTML is traditionalHint as a span with class cls, or ''.
+function traditionalHintHTML(zhText, traditional, cls = 'tr-trad') {
+  const hint = traditionalHint(zhText, traditional);
+  return hint ? `<span class="${cls} font-hanzi">${escHtml(hint)}</span>` : '';
+}
+
 function escHtml(s) {
   return String(s)
     .replace(/&/g, '&amp;')

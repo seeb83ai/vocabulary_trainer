@@ -153,12 +153,13 @@ function wireDisclosures(root) {
 }
 
 // resultWordBlockHTML: big Hanzi, pinyin, meanings and a speaker button.
-function resultWordBlockHTML(zh, pinyin, meanings) {
+function resultWordBlockHTML(zh, pinyin, meanings, traditional) {
   return `<div class="tr-word-row result-word">
       <div class="tr-word-main">
         <div class="tr-word-head">
           <span class="tr-hanzi-lg font-hanzi">${escHtml(zh)}</span>
           ${pinyin ? `<span class="tr-pinyin-lg">${escHtml(pinyin)}</span>` : ''}
+          ${traditionalHintHTML(zh, traditional, 'tr-trad tr-trad-lg')}
         </div>
         <div class="tr-meanings">${meanings.map(escHtml).join(' · ')}</div>
       </div>
@@ -278,7 +279,7 @@ function renderWordAnswerResult(result, answer) {
   const renderCorrect = () => {
     setResultHead('correct');
     renderResultSentence(result.zh_text);
-    breakdown.innerHTML = resultWordBlockHTML(result.zh_text, pinyin, meanings) + moreInfoBoxHTML(moreTexts, 'result-more-info', compMeanings);
+    breakdown.innerHTML = resultWordBlockHTML(result.zh_text, pinyin, meanings, result.traditional) + moreInfoBoxHTML(moreTexts, 'result-more-info', compMeanings);
     wireDisclosures(breakdown);
     breakdown.querySelector('.result-inline-play')?.addEventListener('click', playWord);
     show('word-breakdown');
@@ -345,7 +346,7 @@ function renderWordAnswerResult(result, answer) {
             <div class="tr-box-label">${escHtml(t('result.asked'))}</div>
             <div class="tr-word-row">
               <div class="tr-word-main">
-                <div class="tr-word-head"><span class="tr-hanzi-md font-hanzi">${escHtml(result.zh_text)}</span>${pinyin ? `<span class="tr-pinyin-sm">${escHtml(pinyin)}</span>` : ''}</div>
+                <div class="tr-word-head"><span class="tr-hanzi-md font-hanzi">${escHtml(result.zh_text)}</span>${pinyin ? `<span class="tr-pinyin-sm">${escHtml(pinyin)}</span>` : ''}${traditionalHintHTML(result.zh_text, result.traditional)}</div>
                 <div class="tr-meanings">${meanings.map(escHtml).join(' · ')}</div>
               </div>
               ${speakerButtonHTML('result-inline-play', true)}
@@ -356,7 +357,7 @@ function renderWordAnswerResult(result, answer) {
           <div class="tr-box tr-box-amber mixup-other">
             <div class="tr-word-row">
               <div class="tr-word-main">
-                <div class="tr-word-head"><span class="tr-hanzi-md font-hanzi">${escHtml(cw.confused_with_text)}</span>${cwPinyin}</div>
+                <div class="tr-word-head"><span class="tr-hanzi-md font-hanzi">${escHtml(cw.confused_with_text)}</span>${cwPinyin}${traditionalHintHTML(cw.confused_with_text, cw.confused_with_traditional)}</div>
                 <div class="tr-meanings">${cwList}</div>
               </div>
               ${speakerButtonHTML('btn-confused-play', true)}
@@ -378,7 +379,7 @@ function renderWordAnswerResult(result, answer) {
         breakdown.innerHTML = mixupHtml();
       } else {
         setResultHead('wrong');
-        breakdown.innerHTML = resultWordBlockHTML(result.zh_text, pinyin, meanings) +
+        breakdown.innerHTML = resultWordBlockHTML(result.zh_text, pinyin, meanings, result.traditional) +
           moreInfoBoxHTML(moreTexts, 'result-more-info', compMeanings) + yourAnswerHtml;
       }
       wireDisclosures(breakdown);
@@ -444,10 +445,10 @@ function renderWordAnswerResult(result, answer) {
         hide('accept-correct-btn');
       }
 
-      loadDecomposition(result.zh_text, 'result-decompose', 'result-decompose-toggle');
+      loadDecomposition(result.zh_text, 'result-decompose', 'result-decompose-toggle', result.traditional);
       autoPlayResultAudio(currentCard, result);
 
-      showWrongRetypeGate(result.zh_text, mergeTranslationMaps(result.translations, result.translations_extra));
+      showWrongRetypeGate(result.zh_text, mergeTranslationMaps(result.translations, result.translations_extra), result.traditional);
     };
 
     if (result.ambiguous || result.homophone) {
@@ -507,7 +508,7 @@ function renderWordAnswerResult(result, answer) {
 
       const typedBox = cw ? `
           <div class="tr-box tr-box-amber mixup-other">
-            <div class="tr-word-head"><span class="tr-hanzi-md font-hanzi">${escHtml(cw.confused_with_text)}</span>${cwPinyin}<span class="tr-typed-tag">${escHtml(t('result.youTypedTag'))}</span>${speakerButtonHTML('btn-confused-play', true)}</div>
+            <div class="tr-word-head"><span class="tr-hanzi-md font-hanzi">${escHtml(cw.confused_with_text)}</span>${cwPinyin}${traditionalHintHTML(cw.confused_with_text, cw.confused_with_traditional)}<span class="tr-typed-tag">${escHtml(t('result.youTypedTag'))}</span>${speakerButtonHTML('btn-confused-play', true)}</div>
             <div class="tr-meanings">${cwMeanings.map(escHtml).join(' · ')}</div>
           </div>` : '';
       breakdown.innerHTML = `
@@ -567,7 +568,7 @@ function renderWordAnswerResult(result, answer) {
             hide('result-question');
             hide('result-subtitle');
             renderCorrect();
-            loadDecomposition(result.zh_text, 'result-decompose', 'result-decompose-toggle');
+            loadDecomposition(result.zh_text, 'result-decompose', 'result-decompose-toggle', result.traditional);
             autoPlayResultAudio(currentCard, result);
           } catch (err) {
             disambigFeedback.textContent = 'Error: ' + err.message;
@@ -604,7 +605,7 @@ function renderWordAnswerResult(result, answer) {
   // doesn't give away the answer (issue: "do not show character
   // breakdown on ambiguous screen").
   if (result.correct) {
-    loadDecomposition(result.zh_text, 'result-decompose', 'result-decompose-toggle');
+    loadDecomposition(result.zh_text, 'result-decompose', 'result-decompose-toggle', result.traditional);
   }
 
   // HMM mnemonic scene: folded disclosure on correct; hidden on wrong
@@ -735,7 +736,7 @@ function showSkipResult(resp) {
   } else {
     const langs = orderLangsPrimaryFirst(selectedLangs, userPrimaryLang, userSecondaryLang);
     const { shown, collapsed } = groupTranslationsByLang(resp.translations, resp.translations_extra, langs);
-    breakdown.innerHTML = resultWordBlockHTML(resp.zh_text, resp.pinyin || '', shown) +
+    breakdown.innerHTML = resultWordBlockHTML(resp.zh_text, resp.pinyin || '', shown, resp.traditional) +
       moreInfoBoxHTML(collapsed, 'result-more-info');
     wireDisclosures(breakdown);
     const wordId = currentCard.word_id;
@@ -822,10 +823,10 @@ function showHMMResult(resp) {
 // accepts the answer and advances immediately, intentionally bypassing
 // the retype requirement, since accepting the answer already confirms
 // it without needing a retype.
-function showWrongRetypeGate(zhText, translations) {
+function showWrongRetypeGate(zhText, translations, traditional = '') {
   if (wrongAnswerRetryMode !== 'off') {
     const { requireZh, requireTrans } = wrongRetypeFieldsForCard(wrongAnswerRetryMode, currentCard.mode);
-    wrongRetypeTarget = { zhText, translations, requireZh, requireTrans };
+    wrongRetypeTarget = { zhText, translations, requireZh, requireTrans, traditional };
     $('wrong-retype-zh-input').value = '';
     $('wrong-retype-trans-input').value = '';
     $('wrong-retype-trans-input').placeholder = t(translPlaceholderKey(currentAnswerLang()));
@@ -880,7 +881,7 @@ function showComponentResult(resp) {
       <div class="tr-box tr-box-amber mixup-other">
         <div class="tr-word-row">
           <div class="tr-word-main">
-            <div class="tr-word-head"><span class="tr-hanzi-md font-hanzi">${escHtml(cw.confused_with_text)}</span>${cw.confused_with_pinyin ? `<span class="tr-pinyin-sm">${escHtml(cw.confused_with_pinyin)}</span>` : ''}</div>
+            <div class="tr-word-head"><span class="tr-hanzi-md font-hanzi">${escHtml(cw.confused_with_text)}</span>${cw.confused_with_pinyin ? `<span class="tr-pinyin-sm">${escHtml(cw.confused_with_pinyin)}</span>` : ''}${traditionalHintHTML(cw.confused_with_text, cw.confused_with_traditional)}</div>
             <div class="tr-meanings">${markTypedMeaning(Object.values(cw.confused_with_translations || {}).flat().filter(x => !isNoise(x)), answer)
               .map(m => m.typed ? `<span class="mixup-typed">${escHtml(m.text)}</span>` : `<span>${escHtml(m.text)}</span>`).join(' · ')}</div>
           </div>
@@ -1002,16 +1003,37 @@ function renderCharDecomposition(charData) {
   return html;
 }
 
-async function loadDecomposition(zhText, containerId, toggleId) {
+// traditionalBreakdownChars returns the chars of the traditional form(s)
+// that differ from the simplified text at the same position, each once.
+function traditionalBreakdownChars(zh, traditional) {
+  const zhChars = [...(zh || '')];
+  const out = [];
+  for (const form of (traditional || '').split('/').map(s => s.trim()).filter(Boolean)) {
+    [...form].forEach((c, i) => {
+      if (c !== zhChars[i] && !out.includes(c)) out.push(c);
+    });
+  }
+  return out;
+}
+
+async function loadDecomposition(zhText, containerId, toggleId, traditional) {
   try {
     const data = await apiFetch(`/api/hanzi/decompose?chars=${encodeURIComponent(zhText)}`);
-    if (!data || data.length === 0) return;
+    // Display only: no mark_new, so these components never start training.
+    const tradChars = traditionalBreakdownChars(zhText, traditional);
+    const tradData = tradChars.length
+      ? await apiFetch(`/api/hanzi/decompose?chars=${encodeURIComponent(tradChars.join(''))}`).catch(() => [])
+      : [];
+    if ((!data || data.length === 0) && (!tradData || tradData.length === 0)) return;
 
     show(containerId);
     const toggle = $(toggleId);
     const content = $(containerId + '-content');
 
-    content.innerHTML = data.map(renderCharDecomposition).join('');
+    content.innerHTML = (data || []).map(renderCharDecomposition).join('') +
+      (tradData && tradData.length
+        ? `<div id="${containerId}-traditional"><div class="tr-label">${escHtml(t('result.traditionalBreakdown'))}</div>${tradData.map(renderCharDecomposition).join('')}</div>`
+        : '');
 
     toggle.textContent = `▸ ${t('result.charBreakdown')}`;
     toggle.onclick = () => {

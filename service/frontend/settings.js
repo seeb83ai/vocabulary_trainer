@@ -241,6 +241,12 @@ async function loadSettings() {
     if (sentenceBlankRatioEl) sentenceBlankRatioEl.value = st.sentence_blank_ratio ?? 20;
     const sentenceHighlightEl = document.getElementById('sentence-highlight-enabled');
     if (sentenceHighlightEl) sentenceHighlightEl.checked = st.sentence_highlight_enabled !== false;
+    const showTraditionalEl = document.getElementById('show-traditional');
+    if (showTraditionalEl) {
+      showTraditionalEl.checked = !!st.show_traditional;
+      showTraditionalEl.disabled = st.traditional_available === false;
+      document.getElementById('show-traditional-unavailable')?.classList.toggle('hidden', st.traditional_available !== false);
+    }
     const autoSubwordsEl = document.getElementById('auto-subwords');
     if (autoSubwordsEl) autoSubwordsEl.checked = st.auto_subwords !== false;
     const autofocusDesktopEl = document.getElementById('autofocus-desktop');
@@ -443,6 +449,7 @@ function buildModePayload() {
     sentence_blank_enabled: !!(document.getElementById('sentence-blank-enabled')?.checked),
     sentence_blank_ratio:   parseInt(document.getElementById('sentence-blank-ratio')?.value || '20', 10),
     sentence_highlight_enabled: !!(document.getElementById('sentence-highlight-enabled')?.checked),
+    show_traditional: !!(document.getElementById('show-traditional')?.checked),
     auto_subwords:           !!(document.getElementById('auto-subwords')?.checked),
     autoplay_always:         !!(document.getElementById('autoplay-always')?.checked),
     autofocus_desktop:       !!(document.getElementById('autofocus-desktop')?.checked),

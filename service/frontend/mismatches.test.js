@@ -10,7 +10,13 @@ function escHtml(s) {
     .replace(/"/g, '&quot;');
 }
 
-function wordCell(text, pinyin, translations, kind, wordId, character, other) {
+function traditionalHintHTML(zhText, traditional, cls = 'tr-trad') {
+  const forms = !traditional || traditional === zhText ? [] : traditional.split('/').map(s => s.trim()).filter(s => s && s !== zhText);
+  const hint = forms.length ? `(${forms.join(' / ')})` : '';
+  return hint ? `<span class="${cls} font-hanzi">${escHtml(hint)}</span>` : '';
+}
+
+function wordCell(text, pinyin, translations, kind, wordId, character, other, traditional) {
   const pinyinHtml = pinyin ? `<span class="mm-py">${escHtml(pinyin)}</span>` : '';
   const allTexts = Object.values(translations || {}).flat();
   const transHtml = allTexts.length ? `<span class="mm-en">${allTexts.map(escHtml).join(', ')}</span>` : '';
@@ -20,7 +26,7 @@ function wordCell(text, pinyin, translations, kind, wordId, character, other) {
   } else if (wordId) {
     audioBtn = `<button type="button" class="btn-word-play mm-play" data-kind="word" data-word-id="${wordId}" data-zh-text="${escHtml(text)}" title="Read aloud" aria-label="Read aloud">🔊</button>`;
   }
-  return `<div class="mm-side${other ? ' is-other' : ''}"><span class="mm-word"><span class="hanzi mm-zh">${escHtml(text)}</span>${pinyinHtml}${audioBtn}</span>${transHtml}</div>`;
+  return `<div class="mm-side${other ? ' is-other' : ''}"><span class="mm-word"><span class="hanzi mm-zh">${escHtml(text)}</span>${pinyinHtml}${traditionalHintHTML(text, traditional, 'mm-trad')}${audioBtn}</span>${transHtml}</div>`;
 }
 
 describe('wordCell', () => {
@@ -41,6 +47,12 @@ describe('wordCell', () => {
   it('renders audio button with correct data-zh-text when wordId provided', () => {
     const html = wordCell('手', 'shǒu', {}, 'word', 42);
     expect(html).toContain('data-zh-text="手"');
+  });
+
+  it('shows the traditional form after the hanzi', () => {
+    const html = wordCell('书', 'shū', {}, 'word', 1, undefined, false, '書');
+    expect(html).toContain('<span class="mm-py">shū</span><span class="mm-trad font-hanzi">(書)</span>');
+    expect(wordCell('鞋', 'xié', {}, 'word', 1)).not.toContain('mm-trad');
   });
 
   it('escapes special chars in data-zh-text attribute', () => {
