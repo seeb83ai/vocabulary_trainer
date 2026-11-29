@@ -332,3 +332,31 @@ describe('sentenceHighlightHTML', () => {
     expect(sentenceHighlightHTML('I buy milk', 'buy', 'strong')).toBe('I <strong>buy</strong> milk');
   });
 });
+
+// ── traditionalBreakdownChars ───────────────────────────────────────────────
+
+function traditionalBreakdownChars(zh, traditional) {
+  const zhChars = [...(zh || '')];
+  const out = [];
+  for (const form of (traditional || '').split('/').map(s => s.trim()).filter(Boolean)) {
+    [...form].forEach((c, i) => {
+      if (c !== zhChars[i] && !out.includes(c)) out.push(c);
+    });
+  }
+  return out;
+}
+
+describe('traditionalBreakdownChars', () => {
+  it('lists only the chars that differ from the simplified text', () => {
+    expect(traditionalBreakdownChars('这是', '這是')).toEqual(['這']);
+    expect(traditionalBreakdownChars('说话', '說話')).toEqual(['說', '話']);
+  });
+  it('takes the chars of every form once', () => {
+    expect(traditionalBreakdownChars('干', '乾/幹/干')).toEqual(['乾', '幹']);
+    expect(traditionalBreakdownChars('说说', '說說')).toEqual(['說']);
+  });
+  it('is empty without a form', () => {
+    expect(traditionalBreakdownChars('人', '')).toEqual([]);
+    expect(traditionalBreakdownChars('人', undefined)).toEqual([]);
+  });
+});

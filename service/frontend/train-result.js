@@ -445,10 +445,10 @@ function renderWordAnswerResult(result, answer) {
         hide('accept-correct-btn');
       }
 
-      loadDecomposition(result.zh_text, 'result-decompose', 'result-decompose-toggle');
+      loadDecomposition(result.zh_text, 'result-decompose', 'result-decompose-toggle', result.traditional);
       autoPlayResultAudio(currentCard, result);
 
-      showWrongRetypeGate(result.zh_text, mergeTranslationMaps(result.translations, result.translations_extra));
+      showWrongRetypeGate(result.zh_text, mergeTranslationMaps(result.translations, result.translations_extra), result.traditional);
     };
 
     if (result.ambiguous || result.homophone) {
@@ -568,7 +568,7 @@ function renderWordAnswerResult(result, answer) {
             hide('result-question');
             hide('result-subtitle');
             renderCorrect();
-            loadDecomposition(result.zh_text, 'result-decompose', 'result-decompose-toggle');
+            loadDecomposition(result.zh_text, 'result-decompose', 'result-decompose-toggle', result.traditional);
             autoPlayResultAudio(currentCard, result);
           } catch (err) {
             disambigFeedback.textContent = 'Error: ' + err.message;
@@ -605,7 +605,7 @@ function renderWordAnswerResult(result, answer) {
   // doesn't give away the answer (issue: "do not show character
   // breakdown on ambiguous screen").
   if (result.correct) {
-    loadDecomposition(result.zh_text, 'result-decompose', 'result-decompose-toggle');
+    loadDecomposition(result.zh_text, 'result-decompose', 'result-decompose-toggle', result.traditional);
   }
 
   // HMM mnemonic scene: folded disclosure on correct; hidden on wrong
@@ -823,10 +823,10 @@ function showHMMResult(resp) {
 // accepts the answer and advances immediately, intentionally bypassing
 // the retype requirement, since accepting the answer already confirms
 // it without needing a retype.
-function showWrongRetypeGate(zhText, translations) {
+function showWrongRetypeGate(zhText, translations, traditional = '') {
   if (wrongAnswerRetryMode !== 'off') {
     const { requireZh, requireTrans } = wrongRetypeFieldsForCard(wrongAnswerRetryMode, currentCard.mode);
-    wrongRetypeTarget = { zhText, translations, requireZh, requireTrans };
+    wrongRetypeTarget = { zhText, translations, requireZh, requireTrans, traditional };
     $('wrong-retype-zh-input').value = '';
     $('wrong-retype-trans-input').value = '';
     $('wrong-retype-trans-input').placeholder = t(translPlaceholderKey(currentAnswerLang()));
@@ -1003,16 +1003,37 @@ function renderCharDecomposition(charData) {
   return html;
 }
 
-async function loadDecomposition(zhText, containerId, toggleId) {
+// traditionalBreakdownChars returns the chars of the traditional form(s)
+// that differ from the simplified text at the same position, each once.
+function traditionalBreakdownChars(zh, traditional) {
+  const zhChars = [...(zh || '')];
+  const out = [];
+  for (const form of (traditional || '').split('/').map(s => s.trim()).filter(Boolean)) {
+    [...form].forEach((c, i) => {
+      if (c !== zhChars[i] && !out.includes(c)) out.push(c);
+    });
+  }
+  return out;
+}
+
+async function loadDecomposition(zhText, containerId, toggleId, traditional) {
   try {
     const data = await apiFetch(`/api/hanzi/decompose?chars=${encodeURIComponent(zhText)}`);
-    if (!data || data.length === 0) return;
+    // Display only: no mark_new, so these components never start training.
+    const tradChars = traditionalBreakdownChars(zhText, traditional);
+    const tradData = tradChars.length
+      ? await apiFetch(`/api/hanzi/decompose?chars=${encodeURIComponent(tradChars.join(''))}`).catch(() => [])
+      : [];
+    if ((!data || data.length === 0) && (!tradData || tradData.length === 0)) return;
 
     show(containerId);
     const toggle = $(toggleId);
     const content = $(containerId + '-content');
 
-    content.innerHTML = data.map(renderCharDecomposition).join('');
+    content.innerHTML = (data || []).map(renderCharDecomposition).join('') +
+      (tradData && tradData.length
+        ? `<div id="${containerId}-traditional"><div class="tr-label">${escHtml(t('result.traditionalBreakdown'))}</div>${tradData.map(renderCharDecomposition).join('')}</div>`
+        : '');
 
     toggle.textContent = `▸ ${t('result.charBreakdown')}`;
     toggle.onclick = () => {

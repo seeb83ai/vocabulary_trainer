@@ -162,9 +162,13 @@ function expandVariants(a) {
 // are stripped the same way here as in the checkmark UI — issue #348: the
 // Next button used to stay disabled even after both fields showed a correct ✓
 // checkmark because this file's gate used a different, stricter normalisation.
-function isZhCorrect(inputVal, prompt) {
+// traditional (forms separated by "/") is accepted too; the server sends it
+// only when the user turned on "Show Traditional Chinese".
+function isZhCorrect(inputVal, prompt, traditional = '') {
   if (!inputVal || !inputVal.trim()) return false;
-  return expandVariants(prompt).includes(normalizeAnswer(inputVal));
+  const norm = normalizeAnswer(inputVal);
+  if (expandVariants(prompt).includes(norm)) return true;
+  return (traditional || '').split('/').map(s => s.trim()).filter(Boolean).includes(norm);
 }
 function isTransCorrect(inputVal, translations) {
   if (!inputVal || !inputVal.trim()) return false;
@@ -177,8 +181,8 @@ function isTransCorrect(inputVal, translations) {
 // a wrong answer when the wrong_answer_retry_mode setting is not "off") is
 // satisfied. requireZh/requireTrans (from wrongRetypeFieldsForCard below)
 // say which of the two fields actually need to be retyped correctly.
-function wrongRetypeSatisfied(zhVal, transVal, correctZh, translations, requireZh = true, requireTrans = true) {
-  if (requireZh && !isZhCorrect(zhVal, correctZh)) return false;
+function wrongRetypeSatisfied(zhVal, transVal, correctZh, translations, requireZh = true, requireTrans = true, traditional = '') {
+  if (requireZh && !isZhCorrect(zhVal, correctZh, traditional)) return false;
   if (requireTrans && !isTransCorrect(transVal, translations)) return false;
   return true;
 }

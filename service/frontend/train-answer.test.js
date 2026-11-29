@@ -43,9 +43,11 @@ describe('buildAddTranslationLangOptions', () => {
 // ── New word input validation ──────────────────────────────────────────────────
 // Mirrors the pure helpers added to train.js for the new-word input fields.
 
-function isZhCorrect(inputVal, prompt) {
+function isZhCorrect(inputVal, prompt, traditional = '') {
   if (!inputVal || !inputVal.trim()) return false;
-  return expandVariants(prompt).includes(normalizeAnswer(inputVal));
+  const norm = normalizeAnswer(inputVal);
+  if (expandVariants(prompt).includes(norm)) return true;
+  return (traditional || '').split('/').map(s => s.trim()).filter(Boolean).includes(norm);
 }
 
 function isTransCorrect(inputVal, translations) {
@@ -56,6 +58,13 @@ function isTransCorrect(inputVal, translations) {
 }
 
 describe('isZhCorrect', () => {
+  it('accepts a traditional form when one is given', () => {
+    expect(isZhCorrect('說話', '说话', '說話')).toBe(true);
+    expect(isZhCorrect('幹', '干', '乾/幹/干')).toBe(true);
+    expect(isZhCorrect('說話', '说话')).toBe(false);
+    expect(isZhCorrect('說話', '说话', '')).toBe(false);
+  });
+
   it('returns true for exact match', () => {
     expect(isZhCorrect('你好', '你好')).toBe(true);
   });

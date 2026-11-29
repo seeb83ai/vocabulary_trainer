@@ -233,6 +233,64 @@ func (s *Store) TraditionalOf(ctx context.Context, ids []int64) (map[int64]strin
 	return out, nil
 }
 
+// ToSimplified converts typed traditional chars to simplified with the
+// single-char dictionary entries. A char with more than one simplified form
+// (乾 → 干 or 乾) takes the char of hint at the same position when that is one
+// of its forms, else it stays as typed. Chars the dictionaries do not have
+// stay as typed. hint is the expected answer.
+func (s *Store) ToSimplified(ctx context.Context, text, hint string) (string, error) {
+	runes := []rune(text)
+	seen := map[string]bool{}
+	var args []any
+	for _, r := range runes {
+		if !seen[string(r)] {
+			seen[string(r)] = true
+			args = append(args, string(r))
+		}
+	}
+	if len(args) == 0 {
+		return text, nil
+	}
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT traditional, simplified FROM cedict_entries
+		 WHERE length(simplified) = 1 AND traditional IN (?`+strings.Repeat(",?", len(args)-1)+`)
+		 ORDER BY id`, args...)
+	if err != nil {
+		return "", fmt.Errorf("lookup simplified forms: %w", err)
+	}
+	forms := map[string][]string{}
+	for rows.Next() {
+		var trad, simp string
+		if err := rows.Scan(&trad, &simp); err != nil {
+			rows.Close()
+			return "", err
+		}
+		if !slices.Contains(forms[trad], simp) {
+			forms[trad] = append(forms[trad], simp)
+		}
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return "", err
+	}
+
+	hintRunes := []rune(hint)
+	var b strings.Builder
+	for i, r := range runes {
+		f := forms[string(r)]
+		switch {
+		case i < len(hintRunes) && slices.Contains(f, string(hintRunes[i])):
+			b.WriteRune(hintRunes[i])
+		case len(f) == 1:
+			b.WriteString(f[0])
+		default:
+			b.WriteRune(r)
+		}
+	}
+	return b.String(), nil
+}
+
 // traditionalExpr is the traditional form of the zh word w: its own form, or
 // for a library reference without an override the library word's form.
 const traditionalExpr = `COALESCE(w.traditional, (SELECT l.traditional FROM words l WHERE l.id = w.library_word_id), '')`
