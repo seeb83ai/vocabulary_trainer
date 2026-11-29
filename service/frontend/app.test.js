@@ -749,7 +749,7 @@ describe('isClipLoading', () => {
 
 function traditionalHint(zhText, traditional) {
   if (!traditional || traditional === zhText) return '';
-  return traditional.split('/').map(s => s.trim()).filter(Boolean).join(' / ');
+  return traditional.split('/').map(s => s.trim()).filter(s => s && s !== zhText).join(' / ');
 }
 
 describe('traditionalHint', () => {
@@ -757,7 +757,11 @@ describe('traditionalHint', () => {
     expect(traditionalHint('说话', '說話')).toBe('說話');
   });
   it('separates more than one form with spaced slashes', () => {
-    expect(traditionalHint('干', '乾/幹/干')).toBe('乾 / 幹 / 干');
+    expect(traditionalHint('干', '乾/幹')).toBe('乾 / 幹');
+  });
+  it('leaves out a form that is the same as the simplified text', () => {
+    expect(traditionalHint('干', '乾/幹/干')).toBe('乾 / 幹');
+    expect(traditionalHint('几', '几/幾')).toBe('幾');
   });
   it('is empty without a form or when the form is the same', () => {
     expect(traditionalHint('人', '')).toBe('');

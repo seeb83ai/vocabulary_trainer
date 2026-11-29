@@ -11,7 +11,7 @@ function escHtml(s) {
 }
 
 function traditionalHintHTML(zhText, traditional, cls = 'tr-trad') {
-  const hint = !traditional || traditional === zhText ? '' : traditional.split('/').map(s => s.trim()).filter(Boolean).join(' / ');
+  const hint = !traditional || traditional === zhText ? '' : traditional.split('/').map(s => s.trim()).filter(s => s && s !== zhText).join(' / ');
   return hint ? `<span class="${cls} font-hanzi">${escHtml(hint)}</span>` : '';
 }
 
