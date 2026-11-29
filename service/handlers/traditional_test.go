@@ -183,3 +183,46 @@ func TestWordStats_Traditional(t *testing.T) {
 		t.Fatal(fmt.Sprintf("word %d not in word stats %+v", id, stats))
 	}
 }
+
+func TestQuizAnswer_TraditionalInput(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		on     bool
+		mode   string
+		answer string
+		want   bool
+	}{
+		{"setting on", true, models.ModeTranslToZh, "說話", true},
+		{"mixed scripts", true, models.ModeTranslToZh, "說话", true},
+		{"voice to zh", true, models.ModeVoiceToZh, "說話", true},
+		{"setting off", false, models.ModeTranslToZh, "說話", false},
+		{"translation mode is not converted", true, models.ModeZhToTransl, "說話", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := openTestDB(t)
+			if _, err := s.ImportDictionaryEntries(context.Background(), "en", []models.DictionaryEntry{
+				{Traditional: "說話", Simplified: "说话", Pinyin: "shuō huà", Definition: "to speak"},
+				{Traditional: "說", Simplified: "说", Pinyin: "shuō", Definition: "to say"},
+				{Traditional: "話", Simplified: "话", Pinyin: "huà", Definition: "speech"},
+			}, false); err != nil {
+				t.Fatal(err)
+			}
+			id := seedWord(t, s, "说话", "shuō huà", []string{"to speak"})
+			setShowTraditional(t, s, tc.on)
+			rec := do(t, newRouter(s), "POST", "/api/quiz/answer", map[string]any{
+				"word_id": id, "mode": tc.mode, "answer": tc.answer, "langs": []string{"en"},
+			})
+			if rec.Code != http.StatusOK {
+				t.Fatalf("answer: %d %s", rec.Code, rec.Body)
+			}
+			var resp models.AnswerResponse
+			decodeJSON(t, rec, &resp)
+			if resp.Correct != tc.want {
+				t.Errorf("correct = %v, want %v", resp.Correct, tc.want)
+			}
+			if resp.YourAnswer != tc.answer {
+				t.Errorf("your_answer = %q, want the typed %q", resp.YourAnswer, tc.answer)
+			}
+		})
+	}
+}
