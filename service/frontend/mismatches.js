@@ -13,7 +13,7 @@ function getMismatchModeLabel(mode) {
 // kind is 'word' or 'component' (models.ConfusionKindWord/Component) — a
 // component side plays via /api/audio/component/{char} instead of the
 // per-word endpoint, since it has no word_id (issue #280).
-function wordCell(text, pinyin, translations, kind, wordId, character, other) {
+function wordCell(text, pinyin, translations, kind, wordId, character, other, traditional) {
   const pinyinHtml = pinyin ? `<span class="mm-py">${escHtml(pinyin)}</span>` : '';
   const allTexts = Object.values(translations || {}).flat();
   const transHtml = allTexts.length ? `<span class="mm-en">${allTexts.map(escHtml).join(', ')}</span>` : '';
@@ -23,7 +23,7 @@ function wordCell(text, pinyin, translations, kind, wordId, character, other) {
   } else if (wordId) {
     audioBtn = `<button type="button" class="btn-word-play mm-play" data-kind="word" data-word-id="${wordId}" data-zh-text="${escHtml(text)}" title="Read aloud" aria-label="Read aloud">🔊</button>`;
   }
-  return `<div class="mm-side${other ? ' is-other' : ''}"><span class="mm-word"><span class="hanzi mm-zh">${escHtml(text)}</span>${pinyinHtml}${audioBtn}</span>${transHtml}</div>`;
+  return `<div class="mm-side${other ? ' is-other' : ''}"><span class="mm-word"><span class="hanzi mm-zh">${escHtml(text)}</span>${pinyinHtml}${traditionalHintHTML(text, traditional, 'mm-trad')}${audioBtn}</span>${transHtml}</div>`;
 }
 
 // sortMismatches returns a sorted copy: 'often' = highest count first,
@@ -62,9 +62,9 @@ function renderMismatches() {
     row.className = 'mm-row';
     row.innerHTML = `
       <div class="mm-pair">
-        ${wordCell(item.zh_text, item.zh_pinyin, item.zh_translations, item.zh_kind, item.zh_word_id, item.zh_component)}
+        ${wordCell(item.zh_text, item.zh_pinyin, item.zh_translations, item.zh_kind, item.zh_word_id, item.zh_component, false, item.zh_traditional)}
         <span class="mm-swap">${MIXUP_ICON}</span>
-        ${wordCell(item.confused_with_text, item.confused_with_pinyin, item.confused_with_translations, item.confused_with_kind, item.confused_with_id, item.confused_with_component, true)}
+        ${wordCell(item.confused_with_text, item.confused_with_pinyin, item.confused_with_translations, item.confused_with_kind, item.confused_with_id, item.confused_with_component, true, item.confused_with_traditional)}
       </div>
       <div class="mm-meta">
         <span class="mm-count${item.count >= 5 ? ' is-high' : ''}">${escHtml(t('mismatches.timesConfused', { n: item.count }))}</span>

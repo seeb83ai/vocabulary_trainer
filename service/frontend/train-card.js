@@ -411,6 +411,7 @@ async function loadNextCard(trackCurrent = false) {
     show('new-word-area');
     scrollCardIntoView('new-word-area');
     setText('new-word-zh', currentCard.prompt);
+    showTraditionalHint('new-word-traditional', currentCard.prompt, currentCard.traditional);
     setText('new-word-pinyin', currentCard.pinyin || '');
     // Numbered meaning rows (row i pairs the i-th meaning of each language,
     // primary first); rows beyond 3, noise annotations and cap overflow fold
@@ -508,8 +509,18 @@ function currentAnswerLang() {
   return orderLangsPrimaryFirst(selectedLangs, userPrimaryLang, userSecondaryLang)[0] || userPrimaryLang;
 }
 
+// showTraditionalHint fills the element with the traditional form of zh, or
+// hides it when there is none (setting off, same form, or not a zh prompt).
+function showTraditionalHint(id, zh, traditional) {
+  const hint = traditionalHint(zh, traditional);
+  setText(id, hint);
+  if (hint) show(id); else hide(id);
+}
+
 function showCard() {
   show('card-area');
+  showTraditionalHint('prompt-traditional', currentCard.prompt,
+    !currentCard.card_type && !isVoiceOnlyMode(currentCard.mode) ? currentCard.traditional : '');
   const answerLang = currentCard.card_type === 'sentence' ? currentCard.answer_lang : currentAnswerLang();
   $('answer-input').placeholder = t(placeholderKeyForCard(currentCard.card_type, currentCard.mode, answerLang));
   // Prompt size: Hanzi prompts are larger, sentence prompts smaller.

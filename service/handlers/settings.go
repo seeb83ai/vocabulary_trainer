@@ -39,6 +39,10 @@ func (h *SettingsHandler) Get(w http.ResponseWriter, r *http.Request) {
 	}
 	h.populateMaskedKeys(st, salt, deeplEnc, llmEnc, r)
 	st.LLMLocalAllowed = h.UserLocalLLM
+	if st.TraditionalAvailable, err = h.store.HasTraditionalData(r.Context()); err != nil {
+		internalError(w, err)
+		return
+	}
 	writeJSON(w, http.StatusOK, st)
 }
 
@@ -104,6 +108,7 @@ func (h *SettingsHandler) Patch(w http.ResponseWriter, r *http.Request) {
 		SentenceBlankEnabled             bool     `json:"sentence_blank_enabled"`
 		SentenceBlankRatio               int      `json:"sentence_blank_ratio"`
 		SentenceHighlightEnabled         bool     `json:"sentence_highlight_enabled"`
+		ShowTraditional                  bool     `json:"show_traditional"`
 		AutoSubwords                     bool     `json:"auto_subwords"`
 		TranslationRankingEnabled        bool     `json:"translation_ranking_enabled"`
 		AutoplayAlways                   bool     `json:"autoplay_always"`
@@ -428,6 +433,7 @@ func (h *SettingsHandler) Patch(w http.ResponseWriter, r *http.Request) {
 		SentenceBlankEnabled:             req.SentenceBlankEnabled,
 		SentenceBlankRatio:               req.SentenceBlankRatio,
 		SentenceHighlightEnabled:         req.SentenceHighlightEnabled,
+		ShowTraditional:                  req.ShowTraditional,
 		AutoSubwords:                     req.AutoSubwords,
 		TranslationRankingEnabled:        req.TranslationRankingEnabled,
 		AutoplayAlways:                   req.AutoplayAlways,

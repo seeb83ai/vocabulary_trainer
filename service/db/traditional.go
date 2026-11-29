@@ -190,6 +190,49 @@ func fillOwnTraditional(ctx context.Context, q querier, ids []int64) error {
 	return nil
 }
 
+// HasTraditionalData reports whether the dictionaries have traditional
+// forms, so the "Show Traditional Chinese" setting has something to show.
+func (s *Store) HasTraditionalData(ctx context.Context) (bool, error) {
+	return hasTraditionalData(ctx, s.db)
+}
+
+// TraditionalOf returns the traditional form of the given zh words (a
+// reference without an override uses its library word's form). Words without
+// a form, or with the same form as their text, are left out.
+func (s *Store) TraditionalOf(ctx context.Context, ids []int64) (map[int64]string, error) {
+	out := map[int64]string{}
+	for start := 0; start < len(ids); start += lookupBatchChunk {
+		chunk := ids[start:min(start+lookupBatchChunk, len(ids))]
+		args := make([]any, len(chunk))
+		for i, id := range chunk {
+			args[i] = id
+		}
+		rows, err := s.db.QueryContext(ctx,
+			`SELECT w.id, w.text, `+traditionalExpr+` FROM words w
+			 WHERE w.id IN (?`+strings.Repeat(",?", len(chunk)-1)+`)`, args...)
+		if err != nil {
+			return nil, fmt.Errorf("load traditional forms: %w", err)
+		}
+		for rows.Next() {
+			var id int64
+			var text, trad string
+			if err := rows.Scan(&id, &text, &trad); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			if trad != "" && trad != text {
+				out[id] = trad
+			}
+		}
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
 // traditionalExpr is the traditional form of the zh word w: its own form, or
 // for a library reference without an override the library word's form.
 const traditionalExpr = `COALESCE(w.traditional, (SELECT l.traditional FROM words l WHERE l.id = w.library_word_id), '')`
