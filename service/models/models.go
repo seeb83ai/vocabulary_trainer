@@ -372,6 +372,7 @@ type AnswerResponse struct {
 type CreateWordRequest struct {
 	ZhText             string              `json:"zh_text"`
 	Pinyin             string              `json:"pinyin"`
+	Traditional        string              `json:"traditional"` // empty: from the dictionary
 	Translations       map[string][]string `json:"translations"`
 	TranslationSources map[string][]string `json:"translation_sources"`
 	Tags               []string            `json:"tags"`
@@ -381,6 +382,7 @@ type CreateWordRequest struct {
 type UpdateWordRequest struct {
 	ZhText             string              `json:"zh_text"`
 	Pinyin             string              `json:"pinyin"`
+	Traditional        *string             `json:"traditional"` // nil: keep the current form
 	Translations       map[string][]string `json:"translations"`
 	TranslationSources map[string][]string `json:"translation_sources"`
 	Tags               []string            `json:"tags"`
@@ -391,6 +393,7 @@ type WordDetail struct {
 	ID                 int64               `json:"id"`
 	ZhText             string              `json:"zh_text"`
 	Pinyin             *string             `json:"pinyin"`
+	Traditional        string              `json:"traditional"`
 	Translations       map[string][]string `json:"translations"`
 	TranslationSources map[string][]string `json:"translation_sources"`
 	CreatedAt          time.Time           `json:"created_at"`
@@ -987,14 +990,17 @@ type ImportedList struct {
 // LibraryDiff is what "reset to library" changes on a library reference:
 // Remove holds the glosses only the learner has, Restore the library glosses
 // the learner does not see (both by language), Pinyin the pinyin change when
-// the learner's pinyin differs from the library's.
+// the learner's pinyin differs from the library's, Traditional the change
+// when the learner has an own traditional form.
 type LibraryDiff struct {
-	Remove  map[string][]string `json:"remove"`
-	Restore map[string][]string `json:"restore"`
-	Pinyin  *PinyinChange       `json:"pinyin,omitempty"`
+	Remove      map[string][]string `json:"remove"`
+	Restore     map[string][]string `json:"restore"`
+	Pinyin      *PinyinChange       `json:"pinyin,omitempty"`
+	Traditional *PinyinChange       `json:"traditional,omitempty"`
 }
 
-// PinyinChange is the learner's pinyin next to the library's.
+// PinyinChange is the learner's value next to the library's (pinyin or
+// traditional form).
 type PinyinChange struct {
 	Mine    string `json:"mine"`
 	Library string `json:"library"`
@@ -1014,9 +1020,10 @@ type LibraryConversionReport struct {
 // DictionaryEntry is one parsed CC-CEDICT/HanDeDict line: simplified text,
 // tone-mark pinyin and the definitions joined with "; ".
 type DictionaryEntry struct {
-	Simplified string
-	Pinyin     string
-	Definition string
+	Traditional string
+	Simplified  string
+	Pinyin      string
+	Definition  string
 }
 
 // DictionaryImportReport counts what ImportDictionaryEntries did: Inserted

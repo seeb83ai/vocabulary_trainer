@@ -132,6 +132,7 @@ function renderTable(words) {
         <div class="vb-row-head">
           <span class="vb-row-zh font-hanzi">${escHtml(word.zh_text)}</span>
           ${word.pinyin ? `<span class="vb-row-py">${escHtml(word.pinyin)}</span>` : ''}
+          ${traditionalHint(word.zh_text, word.traditional) ? `<span class="vb-row-trad font-hanzi">${escHtml(traditionalHint(word.zh_text, word.traditional))}</span>` : ''}
           <button type="button" class="btn-play vb-play" data-id="${word.id}" data-zh="${escHtml(word.zh_text)}" title="${escHtml(t('card.readAloud'))}" aria-label="${escHtml(t('card.readAloud'))}"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H3v6h3l5 4zM15.5 8.5a5 5 0 0 1 0 7"/></svg></button>
           ${word.needs_review ? `<span class="vb-badge vb-badge-review">${escHtml(t('vocab.needsReview'))}</span>` : ''}
           ${word.known ? `<span class="vb-badge vb-badge-known">${escHtml(t('vocab.known'))}</span>` : ''}
@@ -514,6 +515,7 @@ document.addEventListener('DOMContentLoaded', () => {
   });
 
   $('word-form').addEventListener('submit', handleFormSubmit);
+  $('form-traditional').addEventListener('input', () => { $('form-traditional').dataset.edited = '1'; });
 
   $('form-tag-input').addEventListener('input', () => {
     const v = $('form-tag-input').value.trim();

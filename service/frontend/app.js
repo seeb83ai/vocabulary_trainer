@@ -486,6 +486,16 @@ document.addEventListener('click', (e) => {
   btn.parentElement.querySelector('.tag-help-pop').classList.toggle('hidden', !open);
 });
 
+// traditionalHint returns the traditional form of a zh word for display in
+// brackets (shown after the pinyin),
+// with more than one form separated by " / " and without a form that is the
+// same as the simplified text, or '' when no other form is left.
+function traditionalHint(zhText, traditional) {
+  if (!traditional || traditional === zhText) return '';
+  const forms = traditional.split('/').map(s => s.trim()).filter(s => s && s !== zhText);
+  return forms.length ? `(${forms.join(' / ')})` : '';
+}
+
 function escHtml(s) {
   return String(s)
     .replace(/&/g, '&amp;')

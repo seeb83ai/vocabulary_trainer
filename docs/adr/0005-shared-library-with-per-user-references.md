@@ -53,3 +53,15 @@ Entries without a dictionary entry (for example sentence cards) stay user-owned 
 - Code that writes glosses must branch on "reference" vs. "own entry".
 - Global lookups that are not per learner (for example the list of translation
   languages) may still read the `translations` table directly.
+
+## Amendment: traditional form (2026-11)
+
+The traditional form of an entry (`words.traditional`) is shared like the
+glosses, not copied like the pinyin. The dictionary refresh sets it on library
+entries from the dictionaries. A reference keeps `traditional` NULL and shows
+the form of its library entry. When the learner edits the form, the reference
+stores the learner's value as an override. "Reset to library" clears the
+override, and the reset diff lists it. A value that is the same as the library
+form stores no override, so a later dictionary fix reaches the learner. Own
+entries store their form. The refresh fills it only when it is NULL, so it
+never overwrites a learner's edit.

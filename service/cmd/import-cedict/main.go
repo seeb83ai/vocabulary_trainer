@@ -5,8 +5,8 @@
 //
 //	traditional simplified [pin1 yin1] /definition 1/definition 2/.../
 //
-// We store simplified text only (this app is simplified-only), pinyin
-// converted from CEDICT's numbered form to tone-mark form (matching the
+// We store the simplified and the traditional text (simplified is the main
+// script; traditional is an optional hint), pinyin converted from CEDICT's numbered form to tone-mark form (matching the
 // convention used everywhere else in the app), and all /-delimited
 // definitions joined into one display string.
 //
@@ -72,17 +72,8 @@ func main() {
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
-		m := cedictLineRE.FindStringSubmatch(line)
-		if m == nil {
-			skipped++
-			continue
-		}
-		e := models.DictionaryEntry{
-			Simplified: m[2],
-			Pinyin:     toneMarkPinyin(m[3]),
-			Definition: strings.Join(splitDefs(m[4]), "; "),
-		}
-		if e.Simplified == "" || e.Definition == "" {
+		e, ok := parseLine(line)
+		if !ok {
 			skipped++
 			continue
 		}
@@ -128,6 +119,23 @@ func main() {
 	}
 	log.Printf("Library: %d words, %d changed, %d glosses added, %d dropped, %d without dictionary entry",
 		lib.Words, lib.Changed, lib.Added, lib.Dropped, lib.Missing)
+}
+
+// parseLine parses one "traditional simplified [pin1 yin1] /def/def/" line.
+// ok is false for a malformed line or one without simplified text or
+// definitions.
+func parseLine(line string) (models.DictionaryEntry, bool) {
+	m := cedictLineRE.FindStringSubmatch(line)
+	if m == nil {
+		return models.DictionaryEntry{}, false
+	}
+	e := models.DictionaryEntry{
+		Traditional: m[1],
+		Simplified:  m[2],
+		Pinyin:      toneMarkPinyin(m[3]),
+		Definition:  strings.Join(splitDefs(m[4]), "; "),
+	}
+	return e, e.Simplified != "" && e.Definition != ""
 }
 
 // checkReplaceSize refuses to replace a stored dictionary of existing

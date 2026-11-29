@@ -19,3 +19,16 @@ func TestCheckReplaceSize(t *testing.T) {
 		}
 	}
 }
+
+func TestParseLine_KeepsTraditional(t *testing.T) {
+	e, ok := parseLine("說話 说话 [shuo1 hua4] /to speak/to talk/")
+	if !ok {
+		t.Fatal("parseLine rejected a valid line")
+	}
+	if e.Traditional != "說話" || e.Simplified != "说话" || e.Pinyin != "shuō huà" || e.Definition != "to speak; to talk" {
+		t.Errorf("parseLine = %+v", e)
+	}
+	if _, ok := parseLine("not a line"); ok {
+		t.Error("parseLine accepted an invalid line")
+	}
+}

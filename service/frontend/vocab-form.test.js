@@ -75,10 +75,19 @@ function libraryDiffLines(diff) {
     }
   }
   if (diff?.pinyin) lines.push({ kind: 'pinyin', mine: diff.pinyin.mine, library: diff.pinyin.library });
+  if (diff?.traditional) lines.push({ kind: 'traditional', mine: diff.traditional.mine, library: diff.traditional.library });
   return lines;
 }
 
 describe('libraryDiffLines', () => {
+  it('lists the traditional form change after the pinyin', () => {
+    const diff = { pinyin: { mine: 'a', library: 'b' }, traditional: { mine: '説話', library: '說話' } };
+    expect(libraryDiffLines(diff)).toEqual([
+      { kind: 'pinyin', mine: 'a', library: 'b' },
+      { kind: 'traditional', mine: '説話', library: '說話' },
+    ]);
+  });
+
   it('lists removed glosses, then glosses that come back, then the pinyin', () => {
     const diff = {
       remove: { en: ['human'], de: ['Mensch!'] },
