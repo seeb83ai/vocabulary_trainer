@@ -116,6 +116,28 @@ test.describe('Show Traditional Chinese', () => {
     await captureForPR(page, 'train-result-traditional');
   });
 
+  test('with pinyin on the card, the hint is on the pinyin line', async ({ page }) => {
+    await registerFreshUser(page, 'trad-pinyin-line');
+    const res = await page.request.post('/api/words', {
+      data: { zh_text: '说话', pinyin: 'shuōhuà', translations: { en: ['to speak'] }, translation_sources: { en: ['user'] }, tags: [], start_training: true },
+    });
+    expect(res.status()).toBe(201);
+    const settings = await (await page.request.get('/api/settings')).json();
+    await page.request.patch('/api/settings', { data: { ...settings, show_traditional: true, blur_pinyin: false } });
+    await useMode(page, 'zh_pinyin_to_transl');
+
+    await page.goto('/train');
+    const pinyin = page.locator('#pinyin-hint');
+    const hint = page.locator('#prompt-traditional');
+    await expect(pinyin).toHaveText('shuōhuà', { timeout: 12_000 });
+    await expect(hint).toHaveText('(說話)');
+    const p = await pinyin.boundingBox();
+    const h = await hint.boundingBox();
+    expect(Math.abs((p.y + p.height / 2) - (h.y + h.height / 2))).toBeLessThan(6);
+    expect(h.x).toBeGreaterThan(p.x + p.width - 1);
+    await captureForPR(page, 'train-card-pinyin-traditional');
+  });
+
   test('no hint before the answer when the prompt is not Chinese', async ({ page }) => {
     await registerFreshUser(page, 'trad-to-zh');
     const res = await page.request.post('/api/words', {
