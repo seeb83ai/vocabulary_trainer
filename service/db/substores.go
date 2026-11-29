@@ -18,6 +18,7 @@ import (
 
 // WordStore: word CRUD, translation links, tag queries, and GetNextCard.
 type WordStore interface {
+	TraditionalOf(ctx context.Context, ids []int64) (map[int64]string, error)
 	GetWords(ctx context.Context, userID int64, q string, page, perPage int, sortBy, sortDir string, tags []string, reviewOnly bool, hideUnseen bool, bucket string, dueFilter string, missingLang string) ([]models.WordDetail, int, error)
 	IsZhWordForUser(ctx context.Context, userID int64, text string) (bool, error)
 	ZhWordTextsByMatchKey(ctx context.Context, userID int64) (map[string]string, error)

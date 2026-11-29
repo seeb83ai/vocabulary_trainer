@@ -1,6 +1,7 @@
 // @ts-check
 import { test, expect } from '@playwright/test';
 import { captureForPR } from './helpers/screenshot.js';
+import { syncNewWordMode } from './helpers/mode.js';
 
 const PASSWORD = 'E2eTraditionalPass123!';
 
@@ -58,5 +59,105 @@ test.describe('Traditional form of a word', () => {
     await expect(box).toBeHidden();
     await expect(page.locator('#form-traditional')).toHaveValue('說話');
     await expect(row('说话').locator('.vb-row-trad')).toHaveText('說話');
+  });
+});
+
+async function useMode(page, mode) {
+  await page.request.patch('/api/training-filters', {
+    data: { mode, langs: ['en'], bucket: '', mnemonics: true, components: true, tags: [] },
+  });
+  await syncNewWordMode(page, mode);
+  await page.addInitScript(m => {
+    localStorage.setItem('quizMode', m);
+    localStorage.setItem('quizLangs', JSON.stringify(['en']));
+  }, mode);
+}
+
+test.describe('Show Traditional Chinese', () => {
+  test('the setting adds the hint to the new-word card, the Chinese prompt and the result', async ({ page }) => {
+    await registerFreshUser(page, 'trad-hint');
+    const res = await page.request.post('/api/words', {
+      data: { zh_text: '说话', pinyin: '', translations: { en: ['to speak'] }, translation_sources: { en: ['user'] }, tags: [] },
+    });
+    expect(res.status()).toBe(201);
+    await useMode(page, 'zh_to_transl');
+
+    // Off by default: no hint.
+    await page.goto('/train');
+    await expect(page.locator('#new-word-zh')).toHaveText('说话', { timeout: 12_000 });
+    await expect(page.locator('#new-word-traditional')).toBeHidden();
+
+    await page.goto('/settings');
+    const toggle = page.locator('#show-traditional');
+    await expect(toggle).toBeEnabled();
+    await expect(toggle).not.toBeChecked();
+    await page.locator('.ui-toggle:has(#show-traditional)').click();
+    await expect.poll(async () => (await (await page.request.get('/api/settings')).json()).show_traditional).toBe(true);
+    await toggle.scrollIntoViewIfNeeded();
+    await captureForPR(page, 'settings-show-traditional');
+
+    await page.goto('/train');
+    await expect(page.locator('#new-word-traditional')).toHaveText('說話', { timeout: 12_000 });
+    await captureForPR(page, 'train-new-word-traditional');
+    await page.locator('#new-word-zh-input').fill('说话');
+    await page.locator('#new-word-zh-input').dispatchEvent('input');
+    await page.locator('#new-word-trans-input').fill('to speak');
+    await page.locator('#new-word-trans-input').dispatchEvent('input');
+    await page.locator('#new-word-got-it-btn').click();
+
+    await expect(page.locator('#prompt-word')).toHaveText('说话', { timeout: 8_000 });
+    await expect(page.locator('#prompt-traditional')).toHaveText('說話');
+    await captureForPR(page, 'train-card-traditional');
+    await page.locator('#answer-input').fill('to speak');
+    await page.locator('#answer-form button[type="submit"]').click();
+    await expect(page.locator('#result-icon')).toBeVisible({ timeout: 8_000 });
+    await expect(page.locator('#word-breakdown .tr-trad')).toHaveText('說話');
+    await captureForPR(page, 'train-result-traditional');
+  });
+
+  test('no hint before the answer when the prompt is not Chinese', async ({ page }) => {
+    await registerFreshUser(page, 'trad-to-zh');
+    const res = await page.request.post('/api/words', {
+      data: { zh_text: '说话', pinyin: '', translations: { en: ['to speak'] }, translation_sources: { en: ['user'] }, tags: [], start_training: true },
+    });
+    expect(res.status()).toBe(201);
+    const settings = await (await page.request.get('/api/settings')).json();
+    await page.request.patch('/api/settings', { data: { ...settings, show_traditional: true } });
+    await useMode(page, 'transl_to_zh');
+
+    await page.goto('/train');
+    await expect(page.locator('#prompt-word')).toHaveText('to speak', { timeout: 12_000 });
+    await expect(page.locator('#prompt-traditional')).toBeHidden();
+    await expect(page.locator('#card-area')).not.toContainText('說話');
+  });
+
+  test('Mismatches show the traditional form of each side', async ({ page }) => {
+    await registerFreshUser(page, 'trad-mismatch');
+    await page.route('**/api/mismatches', r => r.fulfill({
+      json: [{
+        zh_kind: 'word', zh_word_id: 1, zh_text: '鞋', zh_pinyin: 'xié', zh_translations: { en: ['shoe'] },
+        confused_with_kind: 'word', confused_with_id: 2, confused_with_text: '书', confused_with_traditional: '書',
+        confused_with_pinyin: 'shū', confused_with_translations: { en: ['book'] },
+        mode: 'zh_to_transl', count: 2, last_seen: new Date().toISOString(),
+      }],
+    }));
+    await page.goto('/mismatches');
+    const row = page.locator('#mismatches-list .mm-row');
+    await expect(row.locator('.mm-trad')).toHaveText('書', { timeout: 8_000 });
+    await expect(row.locator('.mm-trad')).toHaveCount(1);
+  });
+
+  test('the setting is disabled while the dictionary has no traditional forms', async ({ page }) => {
+    await registerFreshUser(page, 'trad-unavailable');
+    await page.route('**/api/settings', async route => {
+      if (route.request().method() !== 'GET') return route.continue();
+      const response = await route.fetch();
+      route.fulfill({ response, json: { ...(await response.json()), traditional_available: false } });
+    });
+    await page.goto('/settings');
+    await expect(page.locator('#show-traditional')).toBeDisabled({ timeout: 8_000 });
+    await expect(page.locator('#show-traditional-unavailable')).toBeVisible();
+    await page.locator('#show-traditional').scrollIntoViewIfNeeded();
+    await captureForPR(page, 'settings-show-traditional-unavailable');
   });
 });
