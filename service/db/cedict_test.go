@@ -359,6 +359,11 @@ func TestSplitSenses(t *testing.T) {
 		{" , ;; ", nil},
 		{"helfen; Bsp.: 我帮助你学习汉语。 -- Ich helfe dir, Chinesisch zu lernen; Hilfe, Unterstützung",
 			[]string{"helfen", "Bsp.: 我帮助你学习汉语。 -- Ich helfe dir, Chinesisch zu lernen", "Hilfe", "Unterstützung"}},
+		// A measure-word list stays one sense: split at its commas, the parts
+		// after the first lose the CL:/ZEW: prefix and pass as translations.
+		{"CL:位[wei4],個|个[ge4]", []string{"CL:位[wei4],個|个[ge4]"}},
+		{"Mitschüler (S); ZEW: 位[wei4], 个[ge4] (X); zur selben Schule gehen (V)",
+			[]string{"Mitschüler (S)", "ZEW: 位[wei4], 个[ge4] (X)", "zur selben Schule gehen (V)"}},
 	}
 	for _, c := range cases {
 		got := splitSenses(c.in)
