@@ -487,11 +487,11 @@ document.addEventListener('click', (e) => {
 });
 
 // traditionalHint returns the traditional form of a zh word for display,
-// with more than one form separated by " / ", or '' when the word has no
-// traditional form or the same form in both scripts.
+// with more than one form separated by " / " and without a form that is the
+// same as the simplified text, or '' when no other form is left.
 function traditionalHint(zhText, traditional) {
   if (!traditional || traditional === zhText) return '';
-  return traditional.split('/').map(s => s.trim()).filter(Boolean).join(' / ');
+  return traditional.split('/').map(s => s.trim()).filter(s => s && s !== zhText).join(' / ');
 }
 
 function escHtml(s) {
