@@ -158,8 +158,8 @@ function resultWordBlockHTML(zh, pinyin, meanings, traditional) {
       <div class="tr-word-main">
         <div class="tr-word-head">
           <span class="tr-hanzi-lg font-hanzi">${escHtml(zh)}</span>
-          ${traditionalHintHTML(zh, traditional, 'tr-trad tr-trad-lg')}
           ${pinyin ? `<span class="tr-pinyin-lg">${escHtml(pinyin)}</span>` : ''}
+          ${traditionalHintHTML(zh, traditional, 'tr-trad tr-trad-lg')}
         </div>
         <div class="tr-meanings">${meanings.map(escHtml).join(' · ')}</div>
       </div>
@@ -346,7 +346,7 @@ function renderWordAnswerResult(result, answer) {
             <div class="tr-box-label">${escHtml(t('result.asked'))}</div>
             <div class="tr-word-row">
               <div class="tr-word-main">
-                <div class="tr-word-head"><span class="tr-hanzi-md font-hanzi">${escHtml(result.zh_text)}</span>${traditionalHintHTML(result.zh_text, result.traditional)}${pinyin ? `<span class="tr-pinyin-sm">${escHtml(pinyin)}</span>` : ''}</div>
+                <div class="tr-word-head"><span class="tr-hanzi-md font-hanzi">${escHtml(result.zh_text)}</span>${pinyin ? `<span class="tr-pinyin-sm">${escHtml(pinyin)}</span>` : ''}${traditionalHintHTML(result.zh_text, result.traditional)}</div>
                 <div class="tr-meanings">${meanings.map(escHtml).join(' · ')}</div>
               </div>
               ${speakerButtonHTML('result-inline-play', true)}
@@ -357,7 +357,7 @@ function renderWordAnswerResult(result, answer) {
           <div class="tr-box tr-box-amber mixup-other">
             <div class="tr-word-row">
               <div class="tr-word-main">
-                <div class="tr-word-head"><span class="tr-hanzi-md font-hanzi">${escHtml(cw.confused_with_text)}</span>${traditionalHintHTML(cw.confused_with_text, cw.confused_with_traditional)}${cwPinyin}</div>
+                <div class="tr-word-head"><span class="tr-hanzi-md font-hanzi">${escHtml(cw.confused_with_text)}</span>${cwPinyin}${traditionalHintHTML(cw.confused_with_text, cw.confused_with_traditional)}</div>
                 <div class="tr-meanings">${cwList}</div>
               </div>
               ${speakerButtonHTML('btn-confused-play', true)}
@@ -508,7 +508,7 @@ function renderWordAnswerResult(result, answer) {
 
       const typedBox = cw ? `
           <div class="tr-box tr-box-amber mixup-other">
-            <div class="tr-word-head"><span class="tr-hanzi-md font-hanzi">${escHtml(cw.confused_with_text)}</span>${traditionalHintHTML(cw.confused_with_text, cw.confused_with_traditional)}${cwPinyin}<span class="tr-typed-tag">${escHtml(t('result.youTypedTag'))}</span>${speakerButtonHTML('btn-confused-play', true)}</div>
+            <div class="tr-word-head"><span class="tr-hanzi-md font-hanzi">${escHtml(cw.confused_with_text)}</span>${cwPinyin}${traditionalHintHTML(cw.confused_with_text, cw.confused_with_traditional)}<span class="tr-typed-tag">${escHtml(t('result.youTypedTag'))}</span>${speakerButtonHTML('btn-confused-play', true)}</div>
             <div class="tr-meanings">${cwMeanings.map(escHtml).join(' · ')}</div>
           </div>` : '';
       breakdown.innerHTML = `
@@ -881,7 +881,7 @@ function showComponentResult(resp) {
       <div class="tr-box tr-box-amber mixup-other">
         <div class="tr-word-row">
           <div class="tr-word-main">
-            <div class="tr-word-head"><span class="tr-hanzi-md font-hanzi">${escHtml(cw.confused_with_text)}</span>${traditionalHintHTML(cw.confused_with_text, cw.confused_with_traditional)}${cw.confused_with_pinyin ? `<span class="tr-pinyin-sm">${escHtml(cw.confused_with_pinyin)}</span>` : ''}</div>
+            <div class="tr-word-head"><span class="tr-hanzi-md font-hanzi">${escHtml(cw.confused_with_text)}</span>${cw.confused_with_pinyin ? `<span class="tr-pinyin-sm">${escHtml(cw.confused_with_pinyin)}</span>` : ''}${traditionalHintHTML(cw.confused_with_text, cw.confused_with_traditional)}</div>
             <div class="tr-meanings">${markTypedMeaning(Object.values(cw.confused_with_translations || {}).flat().filter(x => !isNoise(x)), answer)
               .map(m => m.typed ? `<span class="mixup-typed">${escHtml(m.text)}</span>` : `<span>${escHtml(m.text)}</span>`).join(' · ')}</div>
           </div>

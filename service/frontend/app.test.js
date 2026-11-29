@@ -749,19 +749,21 @@ describe('isClipLoading', () => {
 
 function traditionalHint(zhText, traditional) {
   if (!traditional || traditional === zhText) return '';
-  return traditional.split('/').map(s => s.trim()).filter(s => s && s !== zhText).join(' / ');
+  const forms = traditional.split('/').map(s => s.trim()).filter(s => s && s !== zhText);
+  return forms.length ? `(${forms.join(' / ')})` : '';
 }
 
 describe('traditionalHint', () => {
   it('shows the traditional form when it differs', () => {
-    expect(traditionalHint('说话', '說話')).toBe('說話');
+    expect(traditionalHint('说话', '說話')).toBe('(說話)');
   });
   it('separates more than one form with spaced slashes', () => {
-    expect(traditionalHint('干', '乾/幹')).toBe('乾 / 幹');
+    expect(traditionalHint('干', '乾/幹')).toBe('(乾 / 幹)');
   });
   it('leaves out a form that is the same as the simplified text', () => {
-    expect(traditionalHint('干', '乾/幹/干')).toBe('乾 / 幹');
-    expect(traditionalHint('几', '几/幾')).toBe('幾');
+    expect(traditionalHint('干', '乾/幹/干')).toBe('(乾 / 幹)');
+    expect(traditionalHint('几', '几/幾')).toBe('(幾)');
+    expect(traditionalHint('几', '几')).toBe('');
   });
   it('is empty without a form or when the form is the same', () => {
     expect(traditionalHint('人', '')).toBe('');
@@ -779,14 +781,14 @@ function traditionalHintHTML(zhText, traditional, cls = 'tr-trad') {
 
 describe('traditionalHintHTML', () => {
   it('wraps the hint in a span with the class', () => {
-    expect(traditionalHintHTML('说话', '說話')).toBe('<span class="tr-trad font-hanzi">說話</span>');
-    expect(traditionalHintHTML('书', '書', 'mm-trad')).toBe('<span class="mm-trad font-hanzi">書</span>');
+    expect(traditionalHintHTML('说话', '說話')).toBe('<span class="tr-trad font-hanzi">(說話)</span>');
+    expect(traditionalHintHTML('书', '書', 'mm-trad')).toBe('<span class="mm-trad font-hanzi">(書)</span>');
   });
   it('is empty without a hint', () => {
     expect(traditionalHintHTML('人', '人')).toBe('');
     expect(traditionalHintHTML('人', undefined)).toBe('');
   });
   it('escapes the form', () => {
-    expect(traditionalHintHTML('说', '<b>')).toBe('<span class="tr-trad font-hanzi">&lt;b&gt;</span>');
+    expect(traditionalHintHTML('说', '<b>')).toBe('<span class="tr-trad font-hanzi">(&lt;b&gt;)</span>');
   });
 });
