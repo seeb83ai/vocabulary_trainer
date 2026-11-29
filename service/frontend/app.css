@@ -447,7 +447,7 @@ label.st-text { cursor: pointer; }
 .tr-pinyin-lg { font-size: 22px; color: #6b7280; }
 .tr-trad { font-size: 18px; color: #6b7280; font-weight: 500; }
 .tr-trad-lg { font-size: 24px; }
-.tr-prompt-trad { text-align: center; margin-top: 2px; }
+.tr-prompt-trad { margin-top: 2px; }
 .tr-pinyin-sm { font-size: 14px; color: #6b7280; }
 .tr-also { margin-top: 16px; font-size: 14.5px; line-height: 1.5; color: #6b7280; }
 .tr-context { margin-top: 12px; font-size: 17px; line-height: 1.5; color: #4b5563; }

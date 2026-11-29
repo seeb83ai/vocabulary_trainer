@@ -145,6 +145,7 @@ test.describe('Show Traditional Chinese', () => {
     const row = page.locator('#mismatches-list .mm-row');
     await expect(row.locator('.mm-trad')).toHaveText('書', { timeout: 8_000 });
     await expect(row.locator('.mm-trad')).toHaveCount(1);
+    await captureForPR(page, 'mismatches-traditional');
   });
 
   test('the setting is disabled while the dictionary has no traditional forms', async ({ page }) => {
