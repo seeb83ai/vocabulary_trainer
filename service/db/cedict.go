@@ -198,7 +198,8 @@ func (s *Store) LookupDictionaryBatch(ctx context.Context, texts, langs []string
 // splitSenses splits a stored dictionary definition into its individual
 // senses on ";" and "," (HanDeDict separates senses with commas). Commas
 // inside brackets, e.g. "(in the capacity of, as)", do not split, and neither
-// do commas inside a "Bsp.:" example sentence (only ";" ends that sense).
+// do commas inside a "Bsp.:" example sentence or a "CL:"/"ZEW:" measure-word
+// list (only ";" ends that sense).
 func splitSenses(def string) []string {
 	var senses []string
 	depth := 0
@@ -217,7 +218,7 @@ func splitSenses(def string) []string {
 				depth--
 			}
 		case ';', ',':
-			if depth == 0 && (r == ';' || !strings.HasPrefix(strings.TrimSpace(def[start:i]), "Bsp.:")) {
+			if depth == 0 && (r == ';' || !isCommaProtected(def[start:i])) {
 				flush(i)
 				start = i + 1
 			}
@@ -225,6 +226,18 @@ func splitSenses(def string) []string {
 	}
 	flush(len(def))
 	return senses
+}
+
+// isCommaProtected reports whether the sense that starts with prefix is an
+// example sentence or a measure-word list, which a comma does not end.
+func isCommaProtected(prefix string) bool {
+	prefix = strings.TrimSpace(prefix)
+	for _, p := range []string{"Bsp.:", "CL:", "ZEW:"} {
+		if strings.HasPrefix(prefix, p) {
+			return true
+		}
+	}
+	return false
 }
 
 // SeedCedictEntryForTest inserts a cedict_entries row. Intended for use in tests only.
