@@ -46,6 +46,9 @@ The help a user had on a quiz card before the answer: hanzi only (`zh_only`), pi
 **Confusion pair**
 A recorded instance where a user's wrong answer is a valid translation of a *different* known vocabulary entry. Tracked to surface systematic mix-ups. Visible on `/mismatches`.
 
+**Reading text**
+A short Chinese story or dialogue the LLM writes from a learner's known vocabulary entries, stored for reuse on `/texts`. A text is not a vocabulary entry: it never enters SM-2 progress or training. Its sentences are split into segments (known word, unknown word, name, punctuation). Each sentence gets its own MP3, made by a throttled background queue.
+
 **Library**
 The shared set of zh vocabulary entries, list tags and glosses owned by the library user (user 1), built from CC-CEDICT and HanDeDict. Read-only in the UI. See ADR-0005.
 

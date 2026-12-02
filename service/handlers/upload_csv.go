@@ -212,6 +212,14 @@ func (h *UploadCSVHandler) UploadCSV(w http.ResponseWriter, r *http.Request) {
 			skipped++
 			continue
 		}
+		// A word in traditional characters becomes the simplified word with
+		// the typed text as its traditional form.
+		traditional := ""
+		if simp, trad, err := h.Store.ChineseForms(ctx, zhText); err != nil {
+			log.Printf("upload-csv ChineseForms %q: %v", zhText, err)
+		} else if simp != zhText {
+			zhText, traditional = simp, trad
+		}
 		if text, ok := existing[db.ZhMatchKey(zhText)]; ok {
 			zhText = text
 		} else {
@@ -258,6 +266,7 @@ func (h *UploadCSVHandler) UploadCSV(w http.ResponseWriter, r *http.Request) {
 			Translations:       translations,
 			TranslationSources: sources,
 			Tags:               tags,
+			Traditional:        traditional,
 		}
 
 		exists, err := h.Store.IsZhWordForUser(ctx, userID, zhText)
@@ -291,6 +300,9 @@ func (h *UploadCSVHandler) UploadCSV(w http.ResponseWriter, r *http.Request) {
 				Translations:       req.Translations,
 				TranslationSources: req.TranslationSources,
 				Tags:               req.Tags,
+			}
+			if traditional != "" {
+				updateReq.Traditional = &traditional
 			}
 			if err := h.Store.UpdateWord(ctx, userID, id, updateReq); err != nil {
 				log.Printf("upload-csv UpdateWord %q: %v", zhText, err)

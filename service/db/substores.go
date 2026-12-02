@@ -24,7 +24,7 @@ type WordStore interface {
 	IsZhWordForUser(ctx context.Context, userID int64, text string) (bool, error)
 	ZhWordTextsByMatchKey(ctx context.Context, userID int64) (map[string]string, error)
 	GetWordIDByZhText(ctx context.Context, userID int64, text string) (int64, error)
-	GetSentenceVocab(ctx context.Context, userID int64, tags []string, focus string, even bool, maxFocus int) (*SentenceVocab, error)
+	GetSentenceVocab(ctx context.Context, userID int64, tags []string, focus string, even bool, maxFocus int, usage string) (*SentenceVocab, error)
 	GetPinyinByZhText(ctx context.Context, userID int64, text string) (*string, error)
 	LookupPinyin(ctx context.Context, simplified string) (string, error)
 	GetZhTextByID(ctx context.Context, userID, wordID int64) (string, error)

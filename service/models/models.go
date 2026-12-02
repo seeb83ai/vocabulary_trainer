@@ -1043,3 +1043,77 @@ type DictionaryImportReport struct {
 	Inserted int
 	Removed  int
 }
+
+// Text formats, lengths, states and segment kinds of a generated reading text.
+const (
+	TextFormatStory    = "story"
+	TextFormatDialogue = "dialogue"
+
+	TextLengthShort  = "short"
+	TextLengthMedium = "medium"
+	TextLengthLong   = "long"
+
+	TextStatusGenerating = "generating" // the LLM job is queued or runs
+	TextStatusAudio      = "audio"      // text ready, sentence audio is made
+	TextStatusReady      = "ready"
+	TextStatusFailed     = "failed"
+
+	TextAudioPending = "pending"
+	TextAudioReady   = "ready"
+	TextAudioFailed  = "failed"
+
+	TextSegmentWord    = "word"    // a known word of the learner
+	TextSegmentUnknown = "unknown" // a word the learner does not know (yet)
+	TextSegmentName    = "name"    // a name the LLM declared
+	TextSegmentPunct   = "punct"
+	TextSegmentOther   = "other" // digits, Latin letters
+)
+
+// Text is a generated Chinese reading text of a learner (see PRD
+// reading-texts). Sentences is only filled by GetText.
+type Text struct {
+	ID                int64             `json:"id"`
+	UserID            int64             `json:"-"`
+	Title             string            `json:"title"`
+	TitleTranslations map[string]string `json:"title_translations"`
+	Topic             string            `json:"topic"`
+	Format            string            `json:"format"`
+	Length            string            `json:"length"`
+	Focus             string            `json:"focus"`
+	Tags              []string          `json:"tags"`
+	Even              bool              `json:"even"`
+	Langs             []string          `json:"langs"`
+	Status            string            `json:"status"`
+	Error             string            `json:"error,omitempty"`
+	SentenceCount     int               `json:"sentence_count"`
+	AudioCount        int               `json:"audio_count"`
+	ReadCount         int               `json:"read_count"`
+	LastReadAt        *time.Time        `json:"last_read_at"`
+	CreatedAt         time.Time         `json:"created_at"`
+	Sentences         []TextSentence    `json:"sentences,omitempty"`
+}
+
+// TextSentence is one sentence of a Text. Audio is TextAudio*.
+type TextSentence struct {
+	Pos          int               `json:"pos"`
+	Speaker      string            `json:"speaker,omitempty"`
+	Zh           string            `json:"zh"`
+	Translations map[string]string `json:"translations"`
+	Segments     []TextSegment     `json:"segments"`
+	Audio        string            `json:"audio"`
+}
+
+// TextSegment is one word or punctuation mark of a TextSentence. Glosses
+// (the translations to show) and GlossesExtra (the rest, folded) are filled
+// on read: the learner's translations of a known word, dictionary glosses of
+// an unknown word. Traditional is filled on read when the learner turned on
+// show_traditional.
+type TextSegment struct {
+	Text         string              `json:"text"`
+	Pinyin       string              `json:"pinyin,omitempty"`
+	WordID       int64               `json:"word_id,omitempty"`
+	Kind         string              `json:"kind"`
+	Glosses      map[string][]string `json:"glosses,omitempty"`
+	GlossesExtra map[string][]string `json:"glosses_extra,omitempty"`
+	Traditional  string              `json:"traditional,omitempty"`
+}

@@ -31,6 +31,7 @@ To run without Docker, use `make dev` (Go 1.25+). For production, see [Self-host
 - **Audio.** Neural text-to-speech for every word, and a pinyin listening trainer for tones and sounds.
 - **Characters.** Radical and component breakdown, component training, and Hanzi Movie Method mnemonics.
 - **Example sentences.** Fill-in-the-blank training with sentences, and AI-generated sentences from words you know.
+- **Reading texts.** AI-written stories and dialogues from words you know, with pinyin and translation on tap and audio at normal or slow speed.
 - **Stats.** Daily history, accuracy tiers, due-date forecast, and your hardest words.
 - **Vocabulary management.** Search, filter by tag groups, CSV upload and download, auto-translate.
 - **Multi-user and multilingual.** Accounts with email verification, UI in English, German and Chinese, phone and desktop layouts.

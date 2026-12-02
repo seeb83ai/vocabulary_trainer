@@ -30,6 +30,7 @@ type uploadCSVStore interface {
 	db.QuizStore
 	db.ComponentStore
 	db.UserStore
+	ChineseForms(ctx context.Context, text string) (simplified, traditional string, err error)
 }
 
 type tagsStore interface {
@@ -94,6 +95,7 @@ type llmStore interface {
 type translateStore interface {
 	db.UserStore
 	LookupDictionary(ctx context.Context, simplified, lang string) ([]string, error)
+	ChineseForms(ctx context.Context, text string) (simplified, traditional string, err error)
 }
 
 type authStore interface {

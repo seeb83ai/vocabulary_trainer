@@ -192,6 +192,7 @@ func newRouterWithUserID(s *db.Store, userID int64) http.Handler {
 	r.Put("/api/tags/{name}", tagsH.Update)
 	r.Get("/api/config", translateH.Config(true, true))
 	r.Post("/api/translate", translateH.Translate)
+	r.Post("/api/chinese-forms", translateH.ChineseForms)
 	ghH := &handlers.GitHubHandler{Store: s, Token: testGitHubToken, Repo: testGitHubRepo, APIBaseURL: testGitHubAPIBaseURL, Labels: []string{"from-app"}}
 	r.Post("/api/github/issues", ghH.Create)
 	r.Get("/api/github/config", ghH.ConfigFlag)
@@ -214,6 +215,8 @@ func newRouterWithUserID(s *db.Store, userID int64) http.Handler {
 	r.Put("/api/components/{char}/hmm", componentH.SaveCompScene)
 	r.Post("/api/components/{char}/hmm/generate-scene", llmH.GenerateCompScene)
 	r.Post("/api/sentences/generate", llmH.GenerateSentences)
+	textsH := &handlers.TextsHandler{Store: s, LLM: llmH, Worker: handlers.NewTextWorker(s, nil, os.TempDir()), DailyLimit: 20}
+	registerTextRoutes(r, textsH)
 	r.Get("/api/hanzi/decompose", hanziH.Decompose)
 	r.Post("/api/hmm-quiz/skip", hmmQuizH.Skip)
 	r.Get("/api/hmm/breakdown", hmmH.GetBreakdown)

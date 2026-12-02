@@ -472,3 +472,33 @@ func TestUploadCSV_DictionaryWordGetsLibraryUpdates(t *testing.T) {
 		t.Errorf("words = %+v, want 墙 with the dictionary update", list.Words)
 	}
 }
+
+func TestUploadCSV_TraditionalWordBecomesSimplified(t *testing.T) {
+	s := openTestDB(t)
+	if _, err := s.ExecForTest(`INSERT INTO cedict_entries (simplified, traditional, lang, pinyin, definition) VALUES ('门', '門', 'en', 'mén', 'door')`); err != nil {
+		t.Fatal(err)
+	}
+	existing := seedWord(t, s, "门", "mén", []string{"door"})
+	r := newRouter(s)
+	csv := "chinese,pinyin,en\n門窗,mén chuāng,doors and windows\n門,mén,gate\n"
+	rec := doMultipart(t, r, "/api/words/upload-csv", map[string]string{"tags": "test", "start_training_count": "0"}, csv)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("want 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var resp map[string]int
+	decodeJSON(t, rec, &resp)
+	if resp["imported"] != 1 || resp["updated"] != 1 {
+		t.Errorf("imported %d updated %d, want 门窗 new and 门 updated", resp["imported"], resp["updated"])
+	}
+	id, err := s.GetWordIDByZhText(context.Background(), 2, "门窗")
+	if err != nil || id == 0 {
+		t.Fatalf("门窗 not stored as simplified: id %d err %v", id, err)
+	}
+	wd, err := s.GetWordByID(context.Background(), 2, id)
+	if err != nil || wd.Traditional != "門窗" {
+		t.Errorf("traditional of 门窗 = %q (%v), want 門窗", wd.Traditional, err)
+	}
+	if wd, _ := s.GetWordByID(context.Background(), 2, existing); wd.Traditional != "門" {
+		t.Errorf("traditional of 门 = %q, want 門", wd.Traditional)
+	}
+}

@@ -107,3 +107,33 @@ describe('libraryDiffLines', () => {
     expect(libraryDiffLines(null)).toEqual([]);
   });
 });
+
+// ── chineseFormsUpdate ────────────────────────────────────────────────────────
+// Inlined from vocab-form.js.
+
+function chineseFormsUpdate(typed, res, trad) {
+  const zh = res.simplified || typed;
+  if (trad.value && !trad.auto) return { zh, trad };
+  return { zh, trad: { value: res.traditional || '', auto: true, edited: zh !== typed } };
+}
+
+describe('chineseFormsUpdate', () => {
+  const empty = { value: '', auto: false, edited: false };
+  it('replaces a traditional input with the simplified form and keeps the typed form', () => {
+    expect(chineseFormsUpdate('說話', { simplified: '说话', traditional: '說話' }, empty))
+      .toEqual({ zh: '说话', trad: { value: '說話', auto: true, edited: true } });
+  });
+  it('fills the dictionary form for a simplified input without marking it edited', () => {
+    expect(chineseFormsUpdate('门窗', { simplified: '门窗', traditional: '門窗' }, empty))
+      .toEqual({ zh: '门窗', trad: { value: '門窗', auto: true, edited: false } });
+  });
+  it('replaces a form it filled itself', () => {
+    const auto = { value: '說話', auto: true, edited: true };
+    expect(chineseFormsUpdate('人', { simplified: '人', traditional: '' }, auto).trad)
+      .toEqual({ value: '', auto: true, edited: false });
+  });
+  it('keeps a form the learner typed or that the word already had', () => {
+    const own = { value: '门窓', auto: false, edited: true };
+    expect(chineseFormsUpdate('门', { simplified: '门', traditional: '門' }, own)).toEqual({ zh: '门', trad: own });
+  });
+});
