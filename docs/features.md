@@ -15,6 +15,7 @@ Everything the app does, grouped by area. For how new words and reviews are sche
 - [Characters and components](#characters-and-components)
 - [Stats](#stats)
 - [Pinyin listening](#pinyin-listening)
+- [Reading texts](#reading-texts)
 - [Mnemonics](#mnemonics)
 - [Settings](#settings)
 - [Self-hosting](#self-hosting)
@@ -135,6 +136,14 @@ Everything the app does, grouped by area. For how new words and reviews are sche
 ## Pinyin listening
 
 - **Pinyin listening training.** The `/pinyin` page trains tone and sound discrimination. You hear a pinyin syllable and identify it: by multiple choice in the learning phase, or by typing an answer, for example `ba1`, in the review phase. SM-2 spaced repetition tracks your progress per sound, across about 1,600 syllable and tone combinations from the public-domain [mp3-chinese-pinyin-sound](https://github.com/davinfifield/mp3-chinese-pinyin-sound) collection. You can filter by consonant group, for example b/p/m/f or zh/ch/sh/r. The page also tracks confusion between commonly mixed-up sounds. A sticky bar shows how many sounds you answered today against the sounds still due, with the group chips below it. After each answer the result card shows the correct syllable, your wrong answer, the sound you confused it with, and all tones of the syllable to play back.
+
+## Reading texts
+
+- **Generated reading texts.** The `/texts` page (**Reading**) makes short Chinese texts that use only words you know (words you reviewed at least once). You can enter a topic, or leave it empty and the AI selects one. Select a story or a dialogue, a length (5, 10 or 20 sentences), the focus (all words, hardest words, mix-ups, most frequent words, or words you learned in the last 30 days), the tags, and *Prefer words that earlier texts used less*. The text is made in the background: the list shows *Generating…*, then *Sound 4 / 12* while the audio is made, then *Ready*. A failed text shows the error and *Try again*. You can make one text at a time. The server sets a daily limit (default 20).
+- **Unknown words.** If the AI uses a word you do not know, the app asks it once to replace the word. If the word stays, the reader underlines it and the popup shows the dictionary entry.
+- **Reader.** Each sentence shows the Chinese text, the pinyin above each word and the translation below. Pinyin and translation each have three modes: **On**, **Off** and **Tap** (tap a sentence to show them). The app keeps your modes. Tap a word to see its pinyin and translation. With *Show Traditional Chinese* on, the reader also shows the traditional form. Reading a text does not change your SM-2 progress.
+- **Player.** The player plays all sentences in a row, highlights the current sentence and has pause, previous, next and repeat. Tap ▶ on a sentence to play only that sentence. *Slow* plays the audio at 0.7× speed. The player skips sentences that have no audio yet.
+- **Saved texts.** The list keeps your texts with format, length, focus, date and how often you read them. Sort by newest or by *Not read for longest*, filter by focus, and delete texts you do not need.
 
 ## Mnemonics
 

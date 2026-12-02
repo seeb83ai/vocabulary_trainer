@@ -12,7 +12,8 @@ All configuration is read from environment variables (or a `.env` file). Copy `.
 | `SESSION_SECRET` | – | Key that seals the settings-key cookie (personal API keys), required in production (`openssl rand -hex 32`) |
 | `APP_URL` | `http://localhost:$PORT` | Public URL, used in verification emails |
 | `MAX_NEW_WORDS` | `5` | Daily new-word cap for new accounts |
-| `AUDIO_DIR` | next to the DB | Cache for generated TTS MP3 files |
+| `AUDIO_DIR` | next to the DB | Cache for generated TTS MP3 files (reading texts: `texts/<id>/`) |
+| `TEXT_DAILY_LIMIT` | `20` | Reading texts a user can create per day; `0` = no limit ([details](#reading-texts)) |
 | `PINYIN_AUDIO_DIR` / `PINYIN_AUDIO_DIRS` | `data/pinyin-audio` | Pinyin listening audio (`DIRS` takes extra `:`-separated directories) |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM` | – | Email for account verification |
 | `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `USER_EMAIL`, `USER_PASSWORD` | – | Seed accounts created by the first migration |
@@ -25,6 +26,17 @@ All configuration is read from environment variables (or a `.env` file). Copy `.
 | `HIBP_API_URL` | `https://api.pwnedpasswords.com/range/` | [Leaked-password check](#leaked-passwords-have-i-been-pwned); `off` turns it off |
 | `IMPRESSUM_NAME`, `IMPRESSUM_ADDRESS`, `IMPRESSUM_EMAIL`, `IMPRESSUM_PHONE` | – | Legal notice at `/impressum` |
 | `RSYNC_DEST` | – | Target of `make release` |
+
+## Reading texts
+
+The **Reading** page (`/texts`) uses the LLM to write texts from the known words of a user. The server makes the texts in the background:
+
+1. The LLM writes the text. The server checks each sentence against the known words of the user and asks the LLM again one time for sentences with unknown words.
+2. A queue makes one MP3 per sentence with the TTS service. The queue makes one TTS request every 3 seconds for all users, so that the server does not trigger the rate limit of the TTS provider. A failed request is tried again later, 5 times at most.
+
+Both steps continue after a restart. A personal LLM key can only be decrypted during a request of the user. If the server restarts while it writes a text with a personal key, the text fails and the user can select *Try again*. With a server LLM key, a plus or admin user does not see this problem.
+
+`TEXT_DAILY_LIMIT` (default `20`) sets how many texts one user can create per day. `0` removes the limit. A user can have one text in generation at a time.
 
 ## Accounts and authentication
 
@@ -146,7 +158,7 @@ The token must be a fine-grained PAT, scoped to the single target repository, wi
 
 ## LLM scene and sentence generation
 
-The Hanzi Movie Method scene builder can call an LLM to generate mnemonic scenes automatically. The same configuration enables **Generate sentences** in Vocabulary. Set one of the following provider configurations to enable the **Generate scene** button:
+The Hanzi Movie Method scene builder can call an LLM to generate mnemonic scenes automatically. The same configuration enables **Generate sentences** in Vocabulary and new texts on the **Reading** page. Set one of the following provider configurations to enable the **Generate scene** button:
 
 **Cloud providers** (one key is enough):
 
