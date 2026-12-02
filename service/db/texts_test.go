@@ -247,3 +247,18 @@ func TestGetText_DeletedWordBecomesUnknown(t *testing.T) {
 		t.Errorf("segment after delete = %+v, want unknown", seg)
 	}
 }
+
+func TestTextSubtitleModes_DefaultTapAndSet(t *testing.T) {
+	s := openTestDB(t)
+	ctx := context.Background()
+	p, tr, err := s.GetTextSubtitleModes(ctx, testUserID)
+	if err != nil || p != "tap" || tr != "tap" {
+		t.Fatalf("defaults = %q %q %v, want tap tap", p, tr, err)
+	}
+	if err := s.SetTextSubtitleModes(ctx, testUserID, "on", "off"); err != nil {
+		t.Fatal(err)
+	}
+	if p, tr, _ = s.GetTextSubtitleModes(ctx, testUserID); p != "on" || tr != "off" {
+		t.Errorf("after set = %q %q, want on off", p, tr)
+	}
+}

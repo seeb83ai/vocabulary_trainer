@@ -438,3 +438,28 @@ func (s *Store) textWordUses(ctx context.Context, userID int64) (map[int64]int, 
 	}
 	return out, rows.Err()
 }
+
+// GetTextSubtitleModes returns how the reader shows pinyin and translations
+// for userID ("on", "off" or "tap"; default "tap").
+func (s *Store) GetTextSubtitleModes(ctx context.Context, userID int64) (pinyin, translation string, err error) {
+	err = s.db.QueryRowContext(ctx,
+		`SELECT text_pinyin_mode, text_translation_mode FROM user_settings WHERE user_id = ?`, userID).Scan(&pinyin, &translation)
+	if err == sql.ErrNoRows {
+		return "tap", "tap", nil
+	}
+	return pinyin, translation, err
+}
+
+// SetTextSubtitleModes stores the reader subtitle modes of userID.
+func (s *Store) SetTextSubtitleModes(ctx context.Context, userID int64, pinyin, translation string) error {
+	if err := s.ensureUserSettings(ctx, userID); err != nil {
+		return err
+	}
+	if _, err := s.db.ExecContext(ctx,
+		`UPDATE user_settings SET text_pinyin_mode = ?, text_translation_mode = ? WHERE user_id = ?`,
+		pinyin, translation, userID); err != nil {
+		return fmt.Errorf("set text subtitle modes: %w", err)
+	}
+	s.invalidateSettingsCache(userID)
+	return nil
+}

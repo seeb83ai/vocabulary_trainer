@@ -230,7 +230,7 @@ func TestGetSentenceVocab_RecentFocusIsFirstSeenInLast30DaysNewestFirst(t *testi
 	}
 	seen("米饭", 20)
 	seen("吃", 2)
-	seen("喝", 40) // too old
+	seen("喝", 40)                                 // too old
 	seedWord(t, s, "面条", "", []string{"noodles"}) // never seen
 
 	v, err := s.GetSentenceVocab(ctx, testUserID, nil, SentenceFocusRecent, false, 30, SentenceUsageSentences)

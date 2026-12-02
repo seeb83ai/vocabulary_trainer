@@ -90,13 +90,8 @@ func (h *LLMHandler) GenerateSentences(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	langs := []string{"en"}
-	if st, _ := h.Store.GetUserSettings(r.Context(), userID); st != nil && st.PrimaryLang != "" {
-		langs = []string{st.PrimaryLang}
-		if st.SecondaryLang != "" {
-			langs = append(langs, st.SecondaryLang)
-		}
-	}
+	st, _ := h.Store.GetUserSettings(r.Context(), userID)
+	langs := userLangs(st)
 
 	userMsg := sentencePrompt(vocab.Focus, vocab.Allowed, vocab.Pairs, langs, (req.Count*3+1)/2)
 
