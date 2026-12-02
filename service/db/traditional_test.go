@@ -331,14 +331,14 @@ func TestChineseForms(t *testing.T) {
 		dictEntry("髮", "发", "hair"),
 	)
 	cases := []struct{ text, simplified, traditional string }{
-		{"说话", "说话", "說話"},   // simplified word in the dictionary
-		{"說話", "说话", "說話"},   // traditional word in the dictionary
-		{"门窗", "门窗", "門窗"},   // not in the dictionary: char by char
-		{"門窗", "门窗", "門窗"},   // traditional, char by char
-		{"頭髮", "头发", "頭髮"},   // the word picks 髮 (发 has two forms)
-		{"干", "干", "乾/幹"},     // all forms of an ambiguous word
-		{"乾", "乾", ""},        // also a simplified word: kept
-		{"人", "人", ""},        // the same in both scripts
+		{"说话", "说话", "說話"}, // simplified word in the dictionary
+		{"說話", "说话", "說話"}, // traditional word in the dictionary
+		{"门窗", "门窗", "門窗"}, // not in the dictionary: char by char
+		{"門窗", "门窗", "門窗"}, // traditional, char by char
+		{"頭髮", "头发", "頭髮"}, // the word picks 髮 (发 has two forms)
+		{"干", "干", "乾/幹"},  // all forms of an ambiguous word
+		{"乾", "乾", ""},     // also a simplified word: kept
+		{"人", "人", ""},     // the same in both scripts
 		{"", "", ""},
 	}
 	for _, c := range cases {
