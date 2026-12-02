@@ -76,7 +76,7 @@ func (h *LLMHandler) GenerateSentences(w http.ResponseWriter, r *http.Request) {
 	}
 	even := req.Even == nil || *req.Even
 
-	vocab, err := h.Store.GetSentenceVocab(r.Context(), userID, req.Tags, req.Focus, even, maxSentenceFocus)
+	vocab, err := h.Store.GetSentenceVocab(r.Context(), userID, req.Tags, req.Focus, even, maxSentenceFocus, db.SentenceUsageSentences)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to load known words")
 		return

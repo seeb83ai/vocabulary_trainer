@@ -2,9 +2,12 @@ package db
 
 import (
 	"context"
+	"fmt"
+	"reflect"
 	"slices"
 	"testing"
 	"time"
+	"vocabulary_trainer/models"
 )
 
 func TestGetSentenceVocab_FocusIsKnownWordsOfTags_AllowedIsAllKnownWords(t *testing.T) {
@@ -19,7 +22,7 @@ func TestGetSentenceVocab_FocusIsKnownWordsOfTags_AllowedIsAllKnownWords(t *test
 	markReviewed(t, s, eat, 1, 1, now)
 	markReviewed(t, s, wo, 1, 1, now)
 
-	v, err := s.GetSentenceVocab(ctx, testUserID, []string{"topic-food"}, SentenceFocusAll, true, 30)
+	v, err := s.GetSentenceVocab(ctx, testUserID, []string{"topic-food"}, SentenceFocusAll, true, 30, SentenceUsageSentences)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,7 +51,7 @@ func TestGetSentenceVocab_FocusPrefersWordsLeastUsedInSentences(t *testing.T) {
 	seedWordWithTags(t, s, "我吃米饭。", "wǒ chī mǐ fàn.", []string{"I eat rice."}, []string{"food_s"})
 	seedWordWithTags(t, s, "米饭，米饭！", "mǐ fàn, mǐ fàn!", []string{"Rice, rice!"}, []string{"food_s"})
 
-	v, err := s.GetSentenceVocab(ctx, testUserID, []string{"topic-food"}, SentenceFocusAll, true, 2)
+	v, err := s.GetSentenceVocab(ctx, testUserID, []string{"topic-food"}, SentenceFocusAll, true, 2, SentenceUsageSentences)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,7 +76,7 @@ func TestSentenceVocabCheck_AcceptsKnownWordsOnlyAndBuildsPinyin(t *testing.T) {
 	seedWordWithTags(t, s, "我吃米饭。", "wǒ chī mǐ fàn.", []string{"I eat rice."}, []string{"food_s"})
 	seedWord(t, s, "你吃", "nǐ chī", []string{"not reviewed yet"})
 
-	v, err := s.GetSentenceVocab(ctx, testUserID, nil, SentenceFocusAll, true, 30)
+	v, err := s.GetSentenceVocab(ctx, testUserID, nil, SentenceFocusAll, true, 30, SentenceUsageSentences)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +115,7 @@ func TestGetSentenceVocab_HardestFocusRanksLowAccuracyThenLowEasinessFirst(t *te
 	setDifficulty(t, s, seedWord(t, s, "面条", "miàn tiáo", []string{"noodles"}), 0, 2, 1.3) // too few attempts
 	setDifficulty(t, s, seedWord(t, s, "喝", "hē", []string{"drink"}), 3, 10, 1.5)
 
-	v, err := s.GetSentenceVocab(ctx, testUserID, nil, SentenceFocusHardest, false, 30)
+	v, err := s.GetSentenceVocab(ctx, testUserID, nil, SentenceFocusHardest, false, 30, SentenceUsageSentences)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -130,7 +133,7 @@ func TestGetSentenceVocab_EvenCoverageComesFirstAndFocusBreaksTies(t *testing.T)
 	seedWordWithTags(t, s, "吃米饭！", "chī mǐ fàn!", []string{"Eat rice!"}, []string{"food_s"})
 	seedWordWithTags(t, s, "吃，吃！", "chī, chī!", []string{"Eat, eat!"}, []string{"food_s"})
 
-	v, err := s.GetSentenceVocab(ctx, testUserID, nil, SentenceFocusHardest, true, 30)
+	v, err := s.GetSentenceVocab(ctx, testUserID, nil, SentenceFocusHardest, true, 30, SentenceUsageSentences)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -155,7 +158,7 @@ func TestGetSentenceVocab_FrequentFocusRanksCommonWordsFirst(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	v, err := s.GetSentenceVocab(ctx, testUserID, nil, SentenceFocusFrequent, false, 30)
+	v, err := s.GetSentenceVocab(ctx, testUserID, nil, SentenceFocusFrequent, false, 30, SentenceUsageSentences)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -194,7 +197,7 @@ func TestGetSentenceVocab_MixUpsFocusUsesKnownPairsMostMixedUpFirst(t *testing.T
 		t.Fatal(err)
 	}
 
-	v, err := s.GetSentenceVocab(ctx, testUserID, nil, SentenceFocusMixUps, false, 30)
+	v, err := s.GetSentenceVocab(ctx, testUserID, nil, SentenceFocusMixUps, false, 30, SentenceUsageSentences)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -211,5 +214,91 @@ func TestGetSentenceVocab_MixUpsFocusUsesKnownPairsMostMixedUpFirst(t *testing.T
 	slices.Sort(pairs)
 	if want := []string{"吃/喝", "吃/米饭", "米饭/面条"}; !slices.Equal(pairs, want) {
 		t.Errorf("pairs = %v, want %v", pairs, want)
+	}
+}
+
+func TestGetSentenceVocab_RecentFocusIsFirstSeenInLast30DaysNewestFirst(t *testing.T) {
+	s := openTestDB(t)
+	ctx := context.Background()
+	seen := func(text string, daysAgo int) {
+		id := seedWord(t, s, text, "", []string{text})
+		markReviewed(t, s, id, 1, 1, time.Now())
+		if _, err := s.db.Exec(`UPDATE sm2_progress SET first_seen_at = datetime('now', ?) WHERE word_id = ?`,
+			fmt.Sprintf("-%d days", daysAgo), id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	seen("米饭", 20)
+	seen("吃", 2)
+	seen("喝", 40) // too old
+	seedWord(t, s, "面条", "", []string{"noodles"}) // never seen
+
+	v, err := s.GetSentenceVocab(ctx, testUserID, nil, SentenceFocusRecent, false, 30, SentenceUsageSentences)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"吃", "米饭"}; !slices.Equal(v.Focus, want) {
+		t.Errorf("focus = %v, want %v", v.Focus, want)
+	}
+	if !slices.Contains(v.Allowed, "喝") {
+		t.Errorf("allowed = %v, want 喝 as allowed word", v.Allowed)
+	}
+}
+
+func TestGetSentenceVocab_TextUsageCountsWordsInTexts(t *testing.T) {
+	s := openTestDB(t)
+	ctx := context.Background()
+	rice := seedWord(t, s, "米饭", "mǐ fàn", []string{"rice"})
+	eat := seedWord(t, s, "吃", "chī", []string{"eat"})
+	for _, id := range []int64{rice, eat} {
+		markReviewed(t, s, id, 1, 1, time.Now())
+	}
+	// 吃 is in a sentence, 米饭 in a text.
+	seedWordWithTags(t, s, "吃，吃！", "chī, chī!", []string{"Eat, eat!"}, []string{"food_s"})
+	id := newTestText(t, s, testUserID)
+	if err := s.SaveTextResult(ctx, id, "米饭", nil, nil, []int64{rice}); err != nil {
+		t.Fatal(err)
+	}
+
+	v, err := s.GetSentenceVocab(ctx, testUserID, nil, SentenceFocusAll, true, 1, SentenceUsageTexts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(v.Focus, []string{"吃"}) {
+		t.Errorf("texts usage focus = %v, want [吃]", v.Focus)
+	}
+	v, _ = s.GetSentenceVocab(ctx, testUserID, nil, SentenceFocusAll, true, 1, SentenceUsageSentences)
+	if !slices.Equal(v.Focus, []string{"米饭"}) {
+		t.Errorf("sentence usage focus = %v, want [米饭]", v.Focus)
+	}
+}
+
+func TestSentenceVocabSegments_MarksKnownUnknownNamesAndPunctuation(t *testing.T) {
+	s := openTestDB(t)
+	ctx := context.Background()
+	wo := seedWord(t, s, "我", "wǒ", []string{"I"})
+	chi := seedWord(t, s, "吃", "chī", []string{"eat"})
+	rice := seedWord(t, s, "米饭", "mǐ fàn", []string{"rice"})
+	for _, id := range []int64{wo, chi, rice} {
+		markReviewed(t, s, id, 1, 1, time.Now())
+	}
+	v, err := s.GetSentenceVocab(ctx, testUserID, nil, SentenceFocusAll, false, 30, SentenceUsageTexts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := v.Segments("小明，我吃3碗米饭和面条。", []string{"小明"})
+	want := []models.TextSegment{
+		{Text: "小明", Kind: models.TextSegmentName},
+		{Text: "，", Kind: models.TextSegmentPunct},
+		{Text: "我", Pinyin: "wǒ", WordID: wo, Kind: models.TextSegmentWord},
+		{Text: "吃", Pinyin: "chī", WordID: chi, Kind: models.TextSegmentWord},
+		{Text: "3", Kind: models.TextSegmentOther},
+		{Text: "碗", Kind: models.TextSegmentUnknown},
+		{Text: "米饭", Pinyin: "mǐ fàn", WordID: rice, Kind: models.TextSegmentWord},
+		{Text: "和面条", Kind: models.TextSegmentUnknown},
+		{Text: "。", Kind: models.TextSegmentPunct},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("Segments =\n%+v\nwant\n%+v", got, want)
 	}
 }
