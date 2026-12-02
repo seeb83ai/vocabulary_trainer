@@ -40,7 +40,7 @@ var templateCache map[string]*template.Template
 
 func initTemplates(fsys fs.FS) {
 	templateCache = make(map[string]*template.Template)
-	pages := []string{"train", "vocab", "stats", "mnemonics", "mismatches", "pinyin", "settings", "admin-dashboard"}
+	pages := []string{"train", "vocab", "stats", "mnemonics", "mismatches", "pinyin", "texts", "settings", "admin-dashboard"}
 	for _, name := range pages {
 		t, err := template.ParseFS(fsys, "layout.html", name+".html")
 		if err != nil {

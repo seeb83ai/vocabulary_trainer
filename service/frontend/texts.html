@@ -1,0 +1,151 @@
+{{template "layout" .}}
+{{define "content"}}
+
+  <main class="page-main tx-main">
+
+    <!-- List view -->
+    <section id="texts-list">
+      <div class="tx-head">
+        <div>
+          <h1 class="page-title" data-i18n="texts.title">Reading</h1>
+          <p class="page-sub" data-i18n="texts.subtitle">Short texts that use only words you know. Read them, tap for help and listen.</p>
+        </div>
+        <button id="texts-generate-btn" type="button" class="ui-btn ui-btn-primary hidden" data-i18n="texts.generate">New text</button>
+      </div>
+      <p id="texts-no-llm" class="hidden tx-note" data-i18n="texts.noLlm">To make new texts, you need a Plus account or your own AI key (Settings → API Keys). You can still read your saved texts.</p>
+      <p id="texts-busy" class="hidden tx-note tx-note-info" data-i18n="texts.busy">A text is being written. You can make the next one when it is done.</p>
+
+      <div id="texts-filters" class="tx-filters hidden">
+        <div class="ui-seg" role="group" data-i18n-aria-label="texts.sort" aria-label="Sort">
+          <button id="texts-sort-newest" type="button" aria-pressed="true" data-i18n="texts.sortNewest">Newest</button>
+          <button id="texts-sort-least" type="button" aria-pressed="false" data-i18n="texts.sortLeastRead">Not read for longest</button>
+        </div>
+        <select id="texts-filter-focus" class="st-select" data-i18n-aria-label="texts.focus" aria-label="Focus">
+          <option value="" data-i18n="texts.filterAllFocus">All focus modes</option>
+          <option value="all" data-i18n="sent.focusAll">All words</option>
+          <option value="hardest" data-i18n="sent.focusHardest">Hardest words</option>
+          <option value="mixups" data-i18n="sent.focusMixups">Mix-ups</option>
+          <option value="frequent" data-i18n="sent.focusFrequent">Most frequent words</option>
+          <option value="recent" data-i18n="texts.focusRecent">Learned in the last 30 days</option>
+        </select>
+      </div>
+
+      <div id="texts-empty" class="hidden tr-card tx-empty">
+        <div class="mm-empty-tile hanzi">读</div>
+        <h2 class="mm-empty-title" data-i18n="texts.emptyTitle">No texts yet</h2>
+        <p class="mm-empty-body" data-i18n="texts.emptyBody">Make your first text. It uses only words you already trained.</p>
+      </div>
+      <div id="texts-items" class="tx-items"></div>
+    </section>
+
+    <!-- Reader view -->
+    <section id="tx-reader" class="hidden">
+      <button id="tx-back" type="button" class="tx-back"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg><span data-i18n="texts.back">All texts</span></button>
+      <h1 id="tx-title" class="tx-title hanzi"></h1>
+      <p id="tx-title-tr" class="page-sub"></p>
+      <p id="tx-audio-progress" class="tx-audio-progress hidden"></p>
+
+      <div class="tx-modes">
+        <div class="tx-mode">
+          <span class="tx-mode-label" data-i18n="texts.pinyin">Pinyin</span>
+          <div class="ui-seg" role="group" data-mode="pinyin">
+            <button id="tx-pinyin-on" type="button" data-value="on" data-i18n="texts.modeOn">On</button>
+            <button id="tx-pinyin-tap" type="button" data-value="tap" data-i18n="texts.modeTap">Tap</button>
+            <button id="tx-pinyin-off" type="button" data-value="off" data-i18n="texts.modeOff">Off</button>
+          </div>
+        </div>
+        <div class="tx-mode">
+          <span class="tx-mode-label" data-i18n="texts.translation">Translation</span>
+          <div class="ui-seg" role="group" data-mode="translation">
+            <button id="tx-trans-on" type="button" data-value="on" data-i18n="texts.modeOn">On</button>
+            <button id="tx-trans-tap" type="button" data-value="tap" data-i18n="texts.modeTap">Tap</button>
+            <button id="tx-trans-off" type="button" data-value="off" data-i18n="texts.modeOff">Off</button>
+          </div>
+        </div>
+      </div>
+      <p class="tr-muted-sm tx-tap-hint" data-i18n="texts.tapHint">Tap a sentence to show its hidden pinyin or translation. Tap a word for its meaning.</p>
+
+      <div id="tx-sentences" class="tx-sentences"></div>
+
+      <div id="tx-player" class="tx-player" role="group" data-i18n-aria-label="texts.player" aria-label="Player">
+        <button id="tx-prev" type="button" class="tx-pbtn" data-i18n-aria-label="texts.prev" aria-label="Previous sentence"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 20 9 12l10-8zM5 19V5"/></svg></button>
+        <button id="tx-play" type="button" class="tx-pbtn tx-pbtn-main" data-i18n-aria-label="texts.playAll" aria-label="Play all"><svg class="tx-icon-play" width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4v16l13-8z"/></svg><svg class="tx-icon-pause hidden" width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg></button>
+        <button id="tx-next" type="button" class="tx-pbtn" data-i18n-aria-label="texts.next" aria-label="Next sentence"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 4 10 8-10 8zM19 5v14"/></svg></button>
+        <button id="tx-repeat" type="button" class="tx-pbtn" data-i18n-aria-label="texts.repeat" aria-label="Repeat sentence"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 2l4 4-4 4M3 11V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4M21 13v2a3 3 0 0 1-3 3H3"/></svg></button>
+        <div class="ui-seg tx-speed" role="group" data-i18n-aria-label="texts.speed" aria-label="Speed">
+          <button id="tx-speed-normal" type="button" aria-pressed="true" data-i18n="texts.speedNormal">Normal</button>
+          <button id="tx-speed-slow" type="button" aria-pressed="false" data-i18n="texts.speedSlow">Slow</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Word popup -->
+    <div id="tx-popup" class="tx-popup hidden" role="dialog" aria-modal="false">
+      <div class="tx-popup-zh hanzi"></div>
+      <div class="tx-popup-pinyin"></div>
+      <div class="tx-popup-gloss"></div>
+      <div class="tx-popup-note tr-muted-sm"></div>
+    </div>
+
+    <!-- Generate sheet -->
+    <div id="tx-gen-sheet" class="tr-sheet hidden" role="dialog" aria-modal="true" data-i18n-aria-label="texts.generate" aria-label="New text">
+      <div id="tx-gen-backdrop" class="tr-sheet-backdrop"></div>
+      <div class="tr-sheet-panel tx-gen-panel">
+        <div class="app-sheet-handle"></div>
+        <h2 class="tr-sheet-title tx-gen-title" data-i18n="texts.generate">New text</h2>
+
+        <label class="tx-field">
+          <span class="tx-field-label" data-i18n="texts.topic">Topic (optional)</span>
+          <input id="tx-topic" type="text" maxlength="100" class="st-input tx-input" data-i18n-placeholder="texts.topicPlaceholder" placeholder="e.g. at the train station – empty: the AI picks one">
+        </label>
+
+        <div class="tx-field">
+          <span class="tx-field-label" data-i18n="texts.format">Format</span>
+          <div class="ui-seg" role="group" id="tx-format">
+            <button id="tx-format-story" type="button" data-value="story" aria-pressed="true" data-i18n="texts.formatStory">Story</button>
+            <button id="tx-format-dialogue" type="button" data-value="dialogue" aria-pressed="false" data-i18n="texts.formatDialogue">Dialogue</button>
+          </div>
+        </div>
+
+        <div class="tx-field">
+          <span class="tx-field-label" data-i18n="texts.length">Length</span>
+          <div class="ui-seg" role="group" id="tx-length">
+            <button id="tx-length-short" type="button" data-value="short" aria-pressed="true" data-i18n="texts.lengthShort">Short (5)</button>
+            <button id="tx-length-medium" type="button" data-value="medium" aria-pressed="false" data-i18n="texts.lengthMedium">Medium (10)</button>
+            <button id="tx-length-long" type="button" data-value="long" aria-pressed="false" data-i18n="texts.lengthLong">Long (20)</button>
+          </div>
+        </div>
+
+        <label class="tx-field">
+          <span class="tx-field-label" data-i18n="texts.focus">Focus</span>
+          <select id="tx-focus" class="st-select st-select-wide">
+            <option value="all" selected data-i18n="sent.focusAll">All words</option>
+            <option value="hardest" data-i18n="sent.focusHardest">Hardest words</option>
+            <option value="mixups" data-i18n="sent.focusMixups">Mix-ups</option>
+            <option value="frequent" data-i18n="sent.focusFrequent">Most frequent words</option>
+            <option value="recent" data-i18n="texts.focusRecent">Learned in the last 30 days</option>
+          </select>
+        </label>
+
+        <div class="tx-field">
+          <span class="tx-field-label"><span data-i18n="filter.tagsShort">Tags</span><span class="tag-help"><button type="button" class="tag-help-btn" aria-expanded="false" aria-label="How tag groups work" data-i18n-aria-label="tags.helpLabel">i</button><span class="tag-help-pop hidden" role="note"><span data-i18n="tags.help">Tags with the same prefix (e.g. topic-food, topic-travel) form a group. Training and the word list show words that match any tag of a group and every selected group. All hsk… tags are one group. Tags without &quot;-&quot; are one group.</span><span class="tag-help-example" data-i18n="tags.helpExample">Example: hsk3-1 + hsk3-2 + topic-food → words from HSK level 1 or 2 that are also tagged topic-food.</span></span></span></span>
+          <div id="tx-tag-groups" class="tag-groups"></div>
+          <p class="tr-muted-sm" data-i18n="sent.tagsHint">No tag selected: all words you know.</p>
+        </div>
+
+        <label class="sent-start tx-field" for="tx-even">
+          <input type="checkbox" id="tx-even" checked>
+          <span data-i18n="texts.even">Prefer words that earlier texts used less</span>
+        </label>
+
+        <p id="tx-gen-error" class="hidden tx-note" role="alert"></p>
+        <div class="tx-gen-actions">
+          <button id="tx-gen-cancel" type="button" class="ui-btn ui-btn-secondary" data-i18n="texts.cancel">Cancel</button>
+          <button id="tx-gen-submit" type="button" class="ui-btn ui-btn-primary" data-i18n="texts.generateSubmit">Write text</button>
+        </div>
+      </div>
+    </div>
+
+  </main>
+
+{{end}}
