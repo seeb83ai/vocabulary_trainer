@@ -230,6 +230,61 @@ test.describe('Reading texts', () => {
     await expect(page.locator('#texts-list')).toBeVisible();
   });
 
+  test('Add word in the popup of an unknown word opens Vocabulary with the word translated', async ({ page, context }) => {
+    const state = { texts: [readyText()] };
+    await mockTexts(page, state);
+    await context.route('**/api/translate', r => r.fulfill({ json: {
+      zh_text: '火车', source_text: 'train', translations: ['train'], pinyin: 'huǒ chē',
+    } }));
+    await page.goto('/texts?id=7');
+    await page.locator('.tx-sent[data-pos="1"] .tx-word.is-unknown').click();
+    const add = page.locator('#tx-popup-add');
+    await expect(add).toBeVisible();
+    await captureForPR(page, 'texts-reader-add-word');
+
+    const [vocab] = await Promise.all([context.waitForEvent('page'), add.click()]);
+    await vocab.waitForLoadState();
+    await expect(vocab).toHaveURL(/\/vocab\?add=/);
+    await expect(vocab.locator('#vocab-sheet')).toBeVisible();
+    await expect(vocab.locator('#form-zh')).toHaveValue('火车');
+    await expect(vocab.locator('#form-pinyin')).toHaveValue('huǒ chē');
+    await expect(vocab.locator('.en-input').first()).toHaveValue('train');
+
+    // Known words and names have no Add word button.
+    await page.keyboard.press('Escape');
+    await page.locator('.tx-sent[data-pos="0"] .tx-word').first().click();
+    await expect(page.locator('#tx-popup')).toBeVisible();
+    await expect(add).toBeHidden();
+  });
+
+  test('the popup with many translations scrolls without closing', async ({ page }) => {
+    const examples = Array.from({ length: 12 }, (_, i) => `Bsp.: 我去${i}。 -- I go ${i}.`);
+    const text = readyText();
+    text.sentences[0].segments[0].glosses_extra = { en: examples };
+    const state = { texts: [text] };
+    await mockTexts(page, state);
+    await page.goto('/texts?id=7');
+    await page.locator('.tx-sent[data-pos="0"] .tx-word').first().click();
+    await page.locator('#tx-popup .tr-more-toggle').click();
+    const popup = page.locator('#tx-popup');
+    const box = await popup.boundingBox();
+
+    // Mouse wheel over the popup scrolls the popup, not the page.
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.wheel(0, 2000);
+    await expect(popup).toBeVisible();
+    await expect.poll(() => popup.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
+    // At the end of the popup, more wheel does not close it either.
+    await page.mouse.wheel(0, 2000);
+    await page.waitForTimeout(200);
+    await expect(popup).toBeVisible();
+
+    // Scrolling the page still closes it.
+    await page.mouse.move(5, 5);
+    await page.evaluate(() => document.querySelectorAll('*').forEach(el => { el.dispatchEvent(new Event('scroll')); }));
+    await expect(popup).toBeHidden();
+  });
+
   test('player: plays all sentences with audio in a row, slow speed, one sentence', async ({ page }) => {
     await fakeAudio(page);
     const state = { texts: [readyText()], pinyinMode: 'on', translationMode: 'on' };

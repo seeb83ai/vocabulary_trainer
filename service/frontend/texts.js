@@ -488,6 +488,10 @@ function openPopup(anchor, sentence, seg) {
   wireDisclosures(more);
   const note = popup.querySelector('.tx-popup-note');
   note.textContent = seg.kind === 'unknown' ? t('texts.unknownWord') : seg.kind === 'name' ? t('texts.nameWord') : '';
+  // An unknown word can be added in Vocabulary (new tab, translated there).
+  const add = $('tx-popup-add');
+  add.href = '/vocab?add=' + encodeURIComponent(seg.text);
+  add.classList.toggle('hidden', seg.kind !== 'unknown');
   popup.classList.remove('hidden');
   positionPopup(anchor);
 }
@@ -637,8 +641,12 @@ function initTextsPage() {
   document.addEventListener('click', (e) => {
     if (!e.target.closest('#tx-popup') && !e.target.closest('.tx-word')) hidePopup();
   });
-  // The popup is fixed to the viewport: close it when the page scrolls.
-  document.addEventListener('scroll', hidePopup, true);
+  // The popup is fixed to the viewport: close it when the page scrolls, but
+  // not when the popup itself scrolls (long "More info").
+  document.addEventListener('scroll', (e) => {
+    if (e.target instanceof Element && e.target.closest('#tx-popup')) return;
+    hidePopup();
+  }, true);
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
     hidePopup();

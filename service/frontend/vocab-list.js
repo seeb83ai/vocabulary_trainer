@@ -405,6 +405,16 @@ document.addEventListener('DOMContentLoaded', () => {
     // Handle ?editComp=<char> for deep-linking to component edit tab
     const editCompParam = new URLSearchParams(window.location.search).get('editComp');
     if (editCompParam) openComponentEdit(editCompParam);
+
+    // Handle ?add=<zh> (e.g. an unknown word of a reading text): open the
+    // Add sheet with the word and look up its pinyin and translations.
+    const addParam = new URLSearchParams(window.location.search).get('add');
+    if (addParam) {
+      resetForm();
+      openVocabSheet('add');
+      $('form-zh').value = addParam;
+      handleTranslate();
+    }
   });
   loadTags();
   renderTierFilter();
