@@ -233,6 +233,41 @@ func (s *Store) TraditionalOf(ctx context.Context, ids []int64) (map[int64]strin
 	return out, nil
 }
 
+// ChineseForms returns the simplified and the traditional form of a Chinese
+// text that the learner typed in either script. A word that the dictionaries
+// have as a simplified headword stays as it is; a traditional headword gives
+// its simplified word; else the text is converted char by char (ToSimplified).
+// The traditional form is the typed text when it was traditional, else the
+// dictionary form (all forms of an ambiguous word, see traditionalForms); ""
+// when it is the same as the simplified text.
+func (s *Store) ChineseForms(ctx context.Context, text string) (simplified, traditional string, err error) {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return "", "", nil
+	}
+	simplified = text
+	var isSimplified int
+	err = s.db.QueryRowContext(ctx, `SELECT 1 FROM cedict_entries WHERE simplified = ? LIMIT 1`, text).Scan(&isSimplified)
+	if err == sql.ErrNoRows {
+		err = s.db.QueryRowContext(ctx,
+			`SELECT simplified FROM cedict_entries WHERE traditional = ? ORDER BY id LIMIT 1`, text).Scan(&simplified)
+		if err == sql.ErrNoRows {
+			simplified, err = s.ToSimplified(ctx, text, "")
+		}
+	}
+	if err != nil {
+		return "", "", fmt.Errorf("chinese forms %q: %w", text, err)
+	}
+	if simplified != text {
+		return simplified, text, nil
+	}
+	forms, err := traditionalForms(ctx, s.db, []string{text})
+	if err != nil {
+		return "", "", err
+	}
+	return text, forms[text], nil
+}
+
 // ToSimplified converts typed traditional chars to simplified with the
 // single-char dictionary entries. A char with more than one simplified form
 // (乾 → 干 or 乾) takes the char of hint at the same position when that is one

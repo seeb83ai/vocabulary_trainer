@@ -192,6 +192,7 @@ func newRouterWithUserID(s *db.Store, userID int64) http.Handler {
 	r.Put("/api/tags/{name}", tagsH.Update)
 	r.Get("/api/config", translateH.Config(true, true))
 	r.Post("/api/translate", translateH.Translate)
+	r.Post("/api/chinese-forms", translateH.ChineseForms)
 	ghH := &handlers.GitHubHandler{Store: s, Token: testGitHubToken, Repo: testGitHubRepo, APIBaseURL: testGitHubAPIBaseURL, Labels: []string{"from-app"}}
 	r.Post("/api/github/issues", ghH.Create)
 	r.Get("/api/github/config", ghH.ConfigFlag)

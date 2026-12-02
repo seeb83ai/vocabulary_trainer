@@ -142,6 +142,28 @@ func (h *TranslateHandler) Translate(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resp)
 }
 
+// ChineseForms handles POST /api/chinese-forms {zh_text}: the simplified and
+// the traditional form of a text typed in either script (dictionary, no LLM).
+func (h *TranslateHandler) ChineseForms(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		ZhText string `json:"zh_text"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	if strings.TrimSpace(req.ZhText) == "" {
+		writeError(w, http.StatusBadRequest, "zh_text is required")
+		return
+	}
+	simplified, traditional, err := h.Store.ChineseForms(r.Context(), req.ZhText)
+	if err != nil {
+		internalError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"simplified": simplified, "traditional": traditional})
+}
+
 func Pinyin(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		ZhText string `json:"zh_text"`

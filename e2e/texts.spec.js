@@ -23,7 +23,7 @@ function readyText(overrides = {}) {
         seg('车站', 'chē zhàn', 'word', { word_id: 103 }), seg('。', '', 'punct')] },
       { pos: 1, speaker: '小红', zh: '你坐火车吗？', translations: { en: 'Do you take the train?' }, audio: 'pending', segments: [
         seg('你', 'nǐ', 'word', { word_id: 104 }), seg('坐', 'zuò', 'word', { word_id: 105 }),
-        seg('火车', 'huǒ chē', 'unknown', { glosses: { en: ['train'] }, glosses_extra: { en: ['CL:列[lie4]'] } }), seg('吗', 'ma', 'word', { word_id: 106 }), seg('？', '', 'punct')] },
+        seg('火车', 'huǒ chē', 'unknown', { glosses: { en: ['train'] }, glosses_extra: { en: ['CL:列[lie4]'] }, traditional: '火車' }), seg('吗', 'ma', 'word', { word_id: 106 }), seg('？', '', 'punct')] },
       { pos: 2, speaker: '小明', zh: '小李去。', translations: { en: 'Xiao Li goes.' }, audio: 'ready', segments: [
         seg('小李', 'Xiǎo Lǐ', 'name'), seg('去', 'qù', 'word', { word_id: 102 }), seg('。', '', 'punct')] },
     ],
@@ -249,6 +249,8 @@ test.describe('Reading texts', () => {
     await expect(vocab.locator('#form-zh')).toHaveValue('火车');
     await expect(vocab.locator('#form-pinyin')).toHaveValue('huǒ chē');
     await expect(vocab.locator('.en-input').first()).toHaveValue('train');
+    // The traditional form comes along from the reader.
+    await expect(vocab.locator('#form-traditional')).toHaveValue('火車');
 
     // Known words and names have no Add word button.
     await page.keyboard.press('Escape');

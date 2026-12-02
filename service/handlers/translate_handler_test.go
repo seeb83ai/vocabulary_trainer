@@ -213,3 +213,31 @@ func TestTranslate_FreeUserDictionaryHit(t *testing.T) {
 		t.Error("expected non-empty pinyin in response")
 	}
 }
+
+// TestChineseForms_ConvertsEitherScript verifies POST /api/chinese-forms.
+func TestChineseForms_ConvertsEitherScript(t *testing.T) {
+	s := openTestDB(t)
+	for _, e := range [][2]string{{"說話", "说话"}, {"門", "门"}} {
+		if _, err := s.ExecForTest(`INSERT INTO cedict_entries (simplified, traditional, lang, pinyin, definition) VALUES (?, ?, 'en', 'x', 'x')`, e[1], e[0]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r := newRouter(s)
+	for _, c := range []struct{ in, simp, trad string }{
+		{"說話", "说话", "說話"},
+		{"门", "门", "門"},
+	} {
+		rec := do(t, r, http.MethodPost, "/api/chinese-forms", map[string]string{"zh_text": c.in})
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s: status %d %s", c.in, rec.Code, rec.Body)
+		}
+		var got map[string]string
+		decodeJSON(t, rec, &got)
+		if got["simplified"] != c.simp || got["traditional"] != c.trad {
+			t.Errorf("%s: got %v, want %s / %s", c.in, got, c.simp, c.trad)
+		}
+	}
+	if rec := do(t, r, http.MethodPost, "/api/chinese-forms", map[string]string{"zh_text": " "}); rec.Code != http.StatusBadRequest {
+		t.Errorf("empty text: status %d, want 400", rec.Code)
+	}
+}

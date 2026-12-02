@@ -490,7 +490,7 @@ function openPopup(anchor, sentence, seg) {
   note.textContent = seg.kind === 'unknown' ? t('texts.unknownWord') : seg.kind === 'name' ? t('texts.nameWord') : '';
   // An unknown word can be added in Vocabulary (new tab, translated there).
   const add = $('tx-popup-add');
-  add.href = '/vocab?add=' + encodeURIComponent(seg.text);
+  add.href = '/vocab?add=' + encodeURIComponent(seg.text) + (seg.traditional ? '&traditional=' + encodeURIComponent(seg.traditional) : '');
   add.classList.toggle('hidden', seg.kind !== 'unknown');
   popup.classList.remove('hidden');
   positionPopup(anchor);

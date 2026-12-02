@@ -86,3 +86,14 @@ test.describe('CSV upload: translation source', () => {
     });
   });
 });
+
+test.describe('CSV upload: traditional Chinese', () => {
+  test('a traditional word becomes the simplified word with its traditional form', async ({ page }) => {
+    const submit = await uploadCsv(page, 'chinese,pinyin,en\n門窗,mén chuāng,doors and windows\n说话,shuōhuà,to speak\n', 'csv-trad', 'user');
+    await submit.click();
+    await expect(page.locator('#csv-upload-status')).toContainText('imported: 2', { timeout: 10_000 });
+    const res = await page.evaluate(() => fetch('/api/words/?per_page=50&tags=csv-trad').then(r => r.json()));
+    const forms = Object.fromEntries(res.words.map(w => [w.zh_text, w.traditional]));
+    expect(forms).toEqual({ '门窗': '門窗', '说话': '說話' });
+  });
+});

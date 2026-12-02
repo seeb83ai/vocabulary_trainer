@@ -236,3 +236,49 @@ test.describe('Traditional input', () => {
     await captureForPR(page, 'train-traditional-breakdown');
   });
 });
+
+test.describe('Simplified and traditional when adding a word', () => {
+  test('leaving the Chinese field converts traditional input and fills the traditional form', async ({ page }) => {
+    await registerFreshUser(page, 'trad-add');
+    await page.goto('/vocab');
+    await page.locator('#open-add-btn').click();
+    const zh = page.locator('#form-zh');
+    const trad = page.locator('#form-traditional');
+
+    // Traditional input: the field gets the simplified form.
+    await zh.fill('說話');
+    await zh.press('Tab');
+    await expect(zh).toHaveValue('说话');
+    await expect(trad).toHaveValue('說話');
+
+    // Simplified input: the traditional form from the dictionary, char by
+    // char for a word the dictionary does not have.
+    await zh.fill('门窗');
+    await zh.press('Tab');
+    await expect(trad).toHaveValue('門窗');
+    await expect(zh).toHaveValue('门窗');
+
+    // A traditional form the learner typed is kept.
+    await trad.fill('门窓');
+    await zh.fill('门');
+    await zh.press('Tab');
+    await expect(trad).toHaveValue('门窓');
+  });
+
+  test('the saved word of a traditional input is the simplified word', async ({ page }) => {
+    await registerFreshUser(page, 'trad-save');
+    await page.goto('/vocab');
+    await page.locator('#open-add-btn').click();
+    await page.locator('#form-zh').fill('門窗');
+    await page.locator('#form-zh').press('Tab');
+    await expect(page.locator('#form-zh')).toHaveValue('门窗');
+    await expect(page.locator('#form-traditional')).toHaveValue('門窗');
+    await page.locator('#form-title').scrollIntoViewIfNeeded();
+    await captureForPR(page, 'vocab-add-traditional-input');
+    await page.locator('.en-input').first().fill('doors and windows');
+    await page.locator('#form-start-training').check();
+    await page.locator('#word-form button[type="submit"]').click();
+    const row = page.locator('#words-tbody .vb-row', { has: page.locator('.vb-row-zh', { hasText: /^门窗$/ }) });
+    await expect(row.locator('.vb-row-trad')).toHaveText('(門窗)');
+  });
+});

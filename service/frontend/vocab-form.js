@@ -64,6 +64,7 @@ function openEditForm(word) {
   $('form-pinyin').value = word.pinyin || '';
   $('form-traditional').value = word.traditional || '';
   $('form-traditional').dataset.edited = '';
+  $('form-traditional').dataset.auto = '';
   const hanziwayLink = $('hanziway-link');
   hanziwayLink.href = 'https://hanziway.com/en/char?q=' + encodeURIComponent(word.zh_text);
   show('hanziway-link');
@@ -222,6 +223,7 @@ function resetForm() {
   $('form-pinyin').value = '';
   $('form-traditional').value = '';
   $('form-traditional').dataset.edited = '';
+  $('form-traditional').dataset.auto = '';
   hide('form-delete-btn');
   hide('form-reset-btn');
   hide('form-known-btn');
@@ -467,6 +469,45 @@ async function fetchAndFillPinyin(zh) {
     });
     await applyPinyin(result.pinyin);
   } catch (_) {}
+}
+
+// chineseFormsUpdate decides the Chinese and the Traditional field after a
+// /api/chinese-forms lookup of the typed text. trad is the Traditional field
+// ({value, auto: filled by this lookup, edited: send it on save}). A form the
+// learner typed, or that the word already had, is kept. A typed traditional
+// text is sent as the word's form; a dictionary form is not (the server fills
+// the same form on save).
+function chineseFormsUpdate(typed, res, trad) {
+  const zh = res.simplified || typed;
+  if (trad.value && !trad.auto) return { zh, trad };
+  return { zh, trad: { value: res.traditional || '', auto: true, edited: zh !== typed } };
+}
+
+const chineseFormsRequest = latestRequest();
+
+// applyChineseForms converts a traditional input in the Chinese field to
+// simplified and fills the Traditional field (when leaving the field).
+async function applyChineseForms() {
+  const zhInput = $('form-zh');
+  const typed = zhInput.value.trim();
+  if (!typed) return;
+  let res;
+  try {
+    res = await apiFetch('/api/chinese-forms', {
+      method: 'POST',
+      body: JSON.stringify({ zh_text: typed }),
+      signal: chineseFormsRequest(),
+    });
+  } catch (_) { return; }
+  if (zhInput.value.trim() !== typed) return;
+  const field = $('form-traditional');
+  const { zh, trad } = chineseFormsUpdate(typed, res, {
+    value: field.value.trim(), auto: field.dataset.auto === '1', edited: !!field.dataset.edited,
+  });
+  zhInput.value = zh;
+  field.value = trad.value;
+  field.dataset.auto = trad.auto ? '1' : '';
+  field.dataset.edited = trad.edited ? '1' : '';
 }
 
 function initTranslateButton() {

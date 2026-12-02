@@ -343,3 +343,19 @@ func TestTexts_GetShowsOnlyTheFirstTraditionalForm(t *testing.T) {
 		t.Errorf("traditional = %q, want only the first form", seg.Traditional)
 	}
 }
+
+func TestTexts_GetTraditionalOfUnknownWords(t *testing.T) {
+	s, r, w := newTextsSetup(t, &mockLLMClient{text: readerTextReply}, 0)
+	if _, err := s.ExecForTest(`INSERT INTO cedict_entries (simplified, traditional, lang, pinyin, definition) VALUES ('面条', '麵條', 'en', 'miàn tiáo', 'noodles')`); err != nil {
+		t.Fatal(err)
+	}
+	id := createText(t, r, shortStory)
+	w.RunOnce(context.Background())
+	if seg := getText(t, r, id).Sentences[0].Segments[2]; seg.Traditional != "" {
+		t.Errorf("setting off: %+v", seg)
+	}
+	setShowTraditional(t, s, true)
+	if seg := getText(t, r, id).Sentences[0].Segments[2]; seg.Text != "面条" || seg.Traditional != "麵條" {
+		t.Errorf("unknown word = %+v, want its traditional form", seg)
+	}
+}

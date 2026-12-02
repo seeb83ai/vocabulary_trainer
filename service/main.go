@@ -428,6 +428,7 @@ func main() {
 		r.Get("/mismatches", mismatchH.List)
 		r.Get("/hanzi/decompose", hanziH.Decompose)
 		r.Post("/pinyin", handlers.Pinyin)
+		r.Post("/chinese-forms", translateH.ChineseForms)
 		r.Route("/hmm", func(r chi.Router) {
 			r.Get("/actors", hmmH.GetActors)
 			r.Put("/actors/{initial}", hmmH.UpdateActor)

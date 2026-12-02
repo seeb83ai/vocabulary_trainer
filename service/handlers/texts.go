@@ -31,6 +31,7 @@ type textsStore interface {
 	GetKnownVocab(ctx context.Context, userID int64) (*db.SentenceVocab, error)
 	LookupPinyin(ctx context.Context, simplified string) (string, error)
 	LookupDictionaryBatch(ctx context.Context, texts, langs []string) (map[string]map[string][]string, error)
+	ChineseForms(ctx context.Context, text string) (simplified, traditional string, err error)
 	translationCandidateStore
 	GetTextSubtitleModes(ctx context.Context, userID int64) (pinyin, translation string, err error)
 	SetTextSubtitleModes(ctx context.Context, userID int64, pinyin, translation string) error
@@ -229,7 +230,7 @@ func (h *TextsHandler) Get(w http.ResponseWriter, r *http.Request) {
 // learner knows now (names stay names) and fills each segment's pinyin
 // (LLM pinyin for names, else the dictionary, else go-pinyin), its glosses
 // (sorted and capped like on a quiz card, the rest in GlossesExtra) and,
-// with show_traditional on, the first traditional form of known words.
+// with show_traditional on, the first traditional form of each word.
 func (h *TextsHandler) prepareForReading(ctx context.Context, userID int64, t *models.Text, st *models.UserSettings) error {
 	vocab, err := h.Store.GetKnownVocab(ctx, userID)
 	if err != nil {
@@ -276,8 +277,13 @@ func (h *TextsHandler) prepareForReading(ctx context.Context, userID int64, t *m
 	if len(langs) == 0 {
 		langs = userLangs(st)
 	}
-	unknownPinyin := map[string]string{}
+	unknownPinyin, unknownTrad := map[string]string{}, map[string]string{}
 	for _, u := range unknown {
+		if st != nil && st.ShowTraditional {
+			if _, trad, err := h.Store.ChineseForms(ctx, u); err == nil {
+				unknownTrad[u], _, _ = strings.Cut(trad, "/")
+			}
+		}
 		if p, err := h.Store.LookupPinyin(ctx, u); err == nil && p != "" {
 			unknownPinyin[u] = p
 		} else {
@@ -313,6 +319,7 @@ func (h *TextsHandler) prepareForReading(ctx context.Context, userID int64, t *m
 			case models.TextSegmentUnknown:
 				seg.Pinyin = unknownPinyin[seg.Text]
 				seg.Glosses, seg.GlossesExtra = unknownGlosses[seg.Text], unknownExtra[seg.Text]
+				seg.Traditional = unknownTrad[seg.Text]
 			case models.TextSegmentWord:
 				seg.Glosses, seg.GlossesExtra = wordGlosses[seg.WordID], wordExtra[seg.WordID]
 				// A word with more than one traditional form ("你/妳") shows

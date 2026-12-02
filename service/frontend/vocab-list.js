@@ -406,14 +406,23 @@ document.addEventListener('DOMContentLoaded', () => {
     const editCompParam = new URLSearchParams(window.location.search).get('editComp');
     if (editCompParam) openComponentEdit(editCompParam);
 
-    // Handle ?add=<zh> (e.g. an unknown word of a reading text): open the
-    // Add sheet with the word and look up its pinyin and translations.
-    const addParam = new URLSearchParams(window.location.search).get('add');
+    // Handle ?add=<zh>[&traditional=<form>] (e.g. an unknown word of a
+    // reading text): open the Add sheet with the word, its simplified and
+    // traditional form, and look up its pinyin and translations.
+    const addParams = new URLSearchParams(window.location.search);
+    const addParam = addParams.get('add');
     if (addParam) {
       resetForm();
       openVocabSheet('add');
       $('form-zh').value = addParam;
-      handleTranslate();
+      applyChineseForms().then(() => {
+        const trad = addParams.get('traditional');
+        if (trad) {
+          $('form-traditional').value = trad;
+          $('form-traditional').dataset.auto = '1';
+        }
+        handleTranslate();
+      });
     }
   });
   loadTags();
@@ -525,7 +534,10 @@ document.addEventListener('DOMContentLoaded', () => {
   });
 
   $('word-form').addEventListener('submit', handleFormSubmit);
-  $('form-traditional').addEventListener('input', () => { $('form-traditional').dataset.edited = '1'; });
+  $('form-traditional').addEventListener('input', () => {
+    $('form-traditional').dataset.edited = '1';
+    $('form-traditional').dataset.auto = '';
+  });
 
   $('form-tag-input').addEventListener('input', () => {
     const v = $('form-tag-input').value.trim();
@@ -562,8 +574,9 @@ document.addEventListener('DOMContentLoaded', () => {
       hide('hanziway-link');
     }
   });
-  $('form-zh').addEventListener('blur', () => {
+  $('form-zh').addEventListener('blur', async () => {
     clearTimeout(pinyinTimer);
+    await applyChineseForms();
     fetchAndFillPinyin($('form-zh').value.trim());
   });
 
