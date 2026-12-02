@@ -28,6 +28,10 @@ type textsStore interface {
 	CountTextsToday(ctx context.Context, userID int64) (int, error)
 	HasGeneratingText(ctx context.Context, userID int64) (bool, error)
 	GetSentenceVocab(ctx context.Context, userID int64, tags []string, focus string, even bool, maxFocus int, usage string) (*db.SentenceVocab, error)
+	GetKnownVocab(ctx context.Context, userID int64) (*db.SentenceVocab, error)
+	LookupPinyin(ctx context.Context, simplified string) (string, error)
+	LookupDictionaryBatch(ctx context.Context, texts, langs []string) (map[string]map[string][]string, error)
+	translationCandidateStore
 	GetTextSubtitleModes(ctx context.Context, userID int64) (pinyin, translation string, err error)
 	SetTextSubtitleModes(ctx context.Context, userID int64, pinyin, translation string) error
 	GetUserSettings(ctx context.Context, userID int64) (*models.UserSettings, error)
@@ -213,26 +217,138 @@ func (h *TextsHandler) Get(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "text not found")
 		return
 	}
-	var ids []int64
+	st, _ := h.Store.GetUserSettings(r.Context(), userID)
+	if err := h.prepareForReading(r.Context(), userID, t, st); err != nil {
+		internalError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, t)
+}
+
+// prepareForReading segments the sentences of t again with the words the
+// learner knows now (names stay names) and fills each segment's pinyin
+// (LLM pinyin for names, else the dictionary, else go-pinyin), its glosses
+// (sorted and capped like on a quiz card, the rest in GlossesExtra) and,
+// with show_traditional on, the first traditional form of known words.
+func (h *TextsHandler) prepareForReading(ctx context.Context, userID int64, t *models.Text, st *models.UserSettings) error {
+	vocab, err := h.Store.GetKnownVocab(ctx, userID)
+	if err != nil {
+		return err
+	}
+	namePinyin := map[string]string{}
+	var names []string
 	for _, s := range t.Sentences {
 		for _, seg := range s.Segments {
-			if seg.WordID != 0 {
-				ids = append(ids, seg.WordID)
+			if _, ok := namePinyin[seg.Text]; !ok && seg.Kind == models.TextSegmentName {
+				namePinyin[seg.Text] = seg.Pinyin
+				names = append(names, seg.Text)
 			}
 		}
 	}
-	st, _ := h.Store.GetUserSettings(r.Context(), userID)
-	if forms := traditionalForms(r.Context(), h.Store, st, ids...); len(forms) > 0 {
-		for i := range t.Sentences {
-			for j := range t.Sentences[i].Segments {
-				seg := &t.Sentences[i].Segments[j]
-				if f := forms[seg.WordID]; f != "" && f != seg.Text {
+	var unknown []string
+	seenUnknown := map[string]bool{}
+	var ids []int64
+	wordPinyin := map[int64]string{}
+	for i := range t.Sentences {
+		t.Sentences[i].Segments = vocab.Segments(t.Sentences[i].Zh, names)
+		for j := range t.Sentences[i].Segments {
+			seg := &t.Sentences[i].Segments[j]
+			switch seg.Kind {
+			case models.TextSegmentName:
+				if seg.Pinyin = namePinyin[seg.Text]; seg.Pinyin == "" {
+					seg.Pinyin = toPinyin(seg.Text)
+				}
+			case models.TextSegmentUnknown:
+				if !seenUnknown[seg.Text] {
+					seenUnknown[seg.Text] = true
+					unknown = append(unknown, seg.Text)
+				}
+			case models.TextSegmentWord:
+				if _, ok := wordPinyin[seg.WordID]; !ok {
+					wordPinyin[seg.WordID] = seg.Pinyin
+					ids = append(ids, seg.WordID)
+				}
+			}
+		}
+	}
+
+	langs := t.Langs
+	if len(langs) == 0 {
+		langs = userLangs(st)
+	}
+	unknownPinyin := map[string]string{}
+	for _, u := range unknown {
+		if p, err := h.Store.LookupPinyin(ctx, u); err == nil && p != "" {
+			unknownPinyin[u] = p
+		} else {
+			unknownPinyin[u] = toPinyin(u)
+		}
+	}
+	dict, err := h.Store.LookupDictionaryBatch(ctx, unknown, langs)
+	if err != nil {
+		return fmt.Errorf("look up unknown words: %w", err)
+	}
+	unknownGlosses, unknownExtra := map[string]map[string][]string{}, map[string]map[string][]string{}
+	for _, u := range unknown {
+		unknownGlosses[u], unknownExtra[u] = capDictionaryGlosses(dict[u], st)
+	}
+	allLangs := map[string][]string{}
+	for _, l := range langs {
+		allLangs[l] = nil
+	}
+	wordGlosses, wordExtra := map[int64]map[string][]string{}, map[int64]map[string][]string{}
+	for _, id := range ids {
+		shown, extra, err := loadTranslationsForResult(ctx, h.Store, id, wordPinyin[id], allLangs, st)
+		if err != nil {
+			return err
+		}
+		wordGlosses[id], wordExtra[id] = shown, extra
+	}
+	forms := traditionalForms(ctx, h.Store, st, ids...)
+
+	for i := range t.Sentences {
+		for j := range t.Sentences[i].Segments {
+			seg := &t.Sentences[i].Segments[j]
+			switch seg.Kind {
+			case models.TextSegmentUnknown:
+				seg.Pinyin = unknownPinyin[seg.Text]
+				seg.Glosses, seg.GlossesExtra = unknownGlosses[seg.Text], unknownExtra[seg.Text]
+			case models.TextSegmentWord:
+				seg.Glosses, seg.GlossesExtra = wordGlosses[seg.WordID], wordExtra[seg.WordID]
+				// A word with more than one traditional form ("你/妳") shows
+				// only the first one in a running text.
+				if f, _, _ := strings.Cut(forms[seg.WordID], "/"); f != "" && f != seg.Text {
 					seg.Traditional = f
 				}
 			}
 		}
 	}
-	writeJSON(w, http.StatusOK, t)
+	return nil
+}
+
+// capDictionaryGlosses splits the dictionary glosses of an unknown word (lang
+// → senses) into the glosses to show and the rest, with the same rules as the
+// dictionary glosses of a quiz card.
+func capDictionaryGlosses(byLang map[string][]string, st *models.UserSettings) (shown, extra map[string][]string) {
+	shown, extra = map[string][]string{}, map[string][]string{}
+	for lang, senses := range byLang {
+		if st == nil || !st.TranslationRankingEnabled {
+			shown[lang] = senses
+			continue
+		}
+		candidates := make([]translationCandidate, len(senses))
+		for i, sense := range senses {
+			candidates[i] = translationCandidate{Text: sense, Source: "cedict"}
+		}
+		s, e := filterTranslationsForDisplay(candidates, st.MaxTranslationsShown, st.TranslationHideUnranked, st.TranslationUserOrder == "last")
+		if len(s) > 0 {
+			shown[lang] = s
+		}
+		if len(e) > 0 {
+			extra[lang] = e
+		}
+	}
+	return shown, extra
 }
 
 // Delete handles DELETE /api/texts/{id}: it deletes the text, its jobs and

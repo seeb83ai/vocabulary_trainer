@@ -51,8 +51,23 @@ type llmTextSentence struct {
 
 type llmText struct {
 	Title     map[string]string `json:"title"`
-	Names     []string          `json:"names"`
+	Names     []llmTextName     `json:"names"`
 	Sentences []llmTextSentence `json:"sentences"`
+}
+
+// llmTextName is a name of the text with its pinyin. A plain string (the name
+// only) is accepted too.
+type llmTextName struct {
+	Zh     string `json:"zh"`
+	Pinyin string `json:"pinyin"`
+}
+
+func (n *llmTextName) UnmarshalJSON(b []byte) error {
+	if len(b) > 0 && b[0] == '"' {
+		return json.Unmarshal(b, &n.Zh)
+	}
+	type plain llmTextName
+	return json.Unmarshal(b, (*plain)(n))
 }
 
 const textSystemPrompt = `You write short reading texts for a learner of Mandarin Chinese (simplified characters). You follow the word rules exactly. Respond with only JSON — no preamble, no explanation, no markdown.`
@@ -70,6 +85,14 @@ func generateText(ctx context.Context, client llm.Client, vocab textVocab, spec 
 	if err := unmarshalLLMJSON(reply, '{', '}', &parsed); err != nil {
 		return nil, err
 	}
+	var names []string
+	namePinyin := map[string]string{}
+	for _, n := range parsed.Names {
+		if zh := strings.TrimSpace(n.Zh); zh != "" {
+			names = append(names, zh)
+			namePinyin[zh] = strings.TrimSpace(n.Pinyin)
+		}
+	}
 	out := &generatedText{Title: strings.TrimSpace(parsed.Title["zh"]), TitleTranslations: map[string]string{}}
 	for _, lang := range spec.Langs {
 		if t := strings.TrimSpace(parsed.Title[lang]); t != "" {
@@ -81,7 +104,7 @@ func generateText(ctx context.Context, client llm.Client, vocab textVocab, spec 
 		if zh == "" {
 			continue
 		}
-		ts := models.TextSentence{Zh: zh, Translations: map[string]string{}, Segments: vocab.Segments(zh, parsed.Names)}
+		ts := models.TextSentence{Zh: zh, Translations: map[string]string{}, Segments: vocab.Segments(zh, names)}
 		if spec.Format == models.TextFormatDialogue {
 			ts.Speaker = strings.TrimSpace(s.Speaker)
 		}
@@ -96,11 +119,14 @@ func generateText(ctx context.Context, client llm.Client, vocab textVocab, spec 
 		return nil, fmt.Errorf("the LLM reply has no sentences")
 	}
 
-	retryText(ctx, client, vocab, spec, parsed.Names, out.Sentences)
+	retryText(ctx, client, vocab, spec, names, out.Sentences)
 
 	seen := map[int64]bool{}
 	for _, s := range out.Sentences {
-		for _, seg := range s.Segments {
+		for j, seg := range s.Segments {
+			if seg.Kind == models.TextSegmentName {
+				s.Segments[j].Pinyin = namePinyin[seg.Text]
+			}
 			if seg.WordID != 0 && !seen[seg.WordID] {
 				seen[seg.WordID] = true
 				out.WordIDs = append(out.WordIDs, seg.WordID)
@@ -224,7 +250,7 @@ func textPrompt(spec textSpec) string {
 		"Write %s (%s) in %d sentences.\n%s\n\n"+
 			"Rules:\n"+
 			"1. Use only words from <focus_words> and <other_words>, plus punctuation. Do not use any other word or character.\n"+
-			"2. You may use one or two short Chinese names for people. List every name you use in \"names\".\n"+
+			"2. You may use one or two short Chinese names for people. List every name you use in \"names\" with its pinyin (tone marks).\n"+
 			"3. Use every focus word at least once.\n"+
 			"4. The sentences form one coherent text with a beginning and an end. Keep them short and natural.\n"+
 			"5. Give the text a short title.\n"+
@@ -233,7 +259,7 @@ func textPrompt(spec textSpec) string {
 			"<focus_words>%s</focus_words>\n"+
 			"<other_words>%s</other_words>\n"+
 			"%s\n"+
-			"Output: a JSON object {\"title\":{\"zh\":\"…\",%s},\"names\":[\"…\"],\"sentences\":[{%s\"zh\":\"…\",\"translations\":{%s}}]}.",
+			"Output: a JSON object {\"title\":{\"zh\":\"…\",%s},\"names\":[{\"zh\":\"…\",\"pinyin\":\"…\"}],\"sentences\":[{%s\"zh\":\"…\",\"translations\":{%s}}]}.",
 		format, spec.Format, spec.Sentences, topic, strings.Join(langList, " and "), pairRule,
 		strings.Join(textWordList(spec.Focus, nil), " "), strings.Join(textWordList(spec.Allowed, spec.Focus), " "), pairData,
 		textLangKeys(spec.Langs), speaker, textLangKeys(spec.Langs),

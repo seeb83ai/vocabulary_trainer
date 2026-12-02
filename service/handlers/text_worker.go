@@ -32,8 +32,6 @@ type textWorkerStore interface {
 	NextTextTTSJob(ctx context.Context, now time.Time) (*db.TextJob, error)
 	RescheduleTextTTSJob(ctx context.Context, jobID int64, attempts int, next time.Time) error
 	FinishTextTTSJob(ctx context.Context, job db.TextJob, ok bool) error
-	LookupPinyin(ctx context.Context, simplified string) (string, error)
-	LookupDictionaryBatch(ctx context.Context, texts, langs []string) (map[string]map[string][]string, error)
 	GetUserRole(ctx context.Context, userID int64) (string, error)
 }
 
@@ -179,50 +177,7 @@ func (w *TextWorker) generate(ctx context.Context, job db.TextJob) (err error) {
 	if err != nil {
 		return err
 	}
-	if err := w.addDictionaryData(ctx, out.Sentences, text.Langs); err != nil {
-		return err
-	}
 	return w.store.SaveTextResult(ctx, job.TextID, out.Title, out.TitleTranslations, out.Sentences, out.WordIDs)
-}
-
-// addDictionaryData fills pinyin and glosses of unknown words from the
-// dictionary, where it has them.
-func (w *TextWorker) addDictionaryData(ctx context.Context, sentences []models.TextSentence, langs []string) error {
-	var words []string
-	seen := map[string]bool{}
-	for _, s := range sentences {
-		for _, seg := range s.Segments {
-			if seg.Kind == models.TextSegmentUnknown && !seen[seg.Text] {
-				seen[seg.Text] = true
-				words = append(words, seg.Text)
-			}
-		}
-	}
-	if len(words) == 0 {
-		return nil
-	}
-	glosses, err := w.store.LookupDictionaryBatch(ctx, words, langs)
-	if err != nil {
-		return fmt.Errorf("look up unknown words: %w", err)
-	}
-	pinyin := map[string]string{}
-	for _, word := range words {
-		if p, err := w.store.LookupPinyin(ctx, word); err == nil {
-			pinyin[word] = p
-		}
-	}
-	for i := range sentences {
-		for j := range sentences[i].Segments {
-			seg := &sentences[i].Segments[j]
-			if seg.Kind == models.TextSegmentUnknown {
-				seg.Pinyin = pinyin[seg.Text]
-				if g := glosses[seg.Text]; len(g) > 0 {
-					seg.Glosses = g
-				}
-			}
-		}
-	}
-	return nil
 }
 
 func (w *TextWorker) runTTS(ctx context.Context) error {

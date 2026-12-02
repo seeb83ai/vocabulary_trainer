@@ -302,3 +302,25 @@ func TestSentenceVocabSegments_MarksKnownUnknownNamesAndPunctuation(t *testing.T
 		t.Errorf("Segments =\n%+v\nwant\n%+v", got, want)
 	}
 }
+
+func TestGetKnownVocab_SegmentsWithTheKnownWordsOnly(t *testing.T) {
+	s := openTestDB(t)
+	ctx := context.Background()
+	wo := seedWord(t, s, "我", "wǒ", []string{"I"})
+	seedWord(t, s, "吃", "chī", []string{"eat"}) // never trained: unknown
+	markReviewed(t, s, wo, 1, 1, time.Now())
+
+	v, err := s.GetKnownVocab(ctx, testUserID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := v.Segments("我吃。", nil)
+	want := []models.TextSegment{
+		{Text: "我", Pinyin: "wǒ", WordID: wo, Kind: models.TextSegmentWord},
+		{Text: "吃", Kind: models.TextSegmentUnknown},
+		{Text: "。", Kind: models.TextSegmentPunct},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("Segments =\n%+v\nwant\n%+v", got, want)
+	}
+}

@@ -186,3 +186,20 @@ func TestGenerateText_DialogueKeepsSpeakers(t *testing.T) {
 		t.Fatalf("got %+v, %v", got, err)
 	}
 }
+
+func TestGenerateText_NamePinyinFromTheLLM(t *testing.T) {
+	client := &scriptLLMClient{replies: []string{`{"title":{"zh":"晚饭","en":"Dinner"},"names":[{"zh":"小明","pinyin":"Xiǎo Míng"}],
+		"sentences":[{"zh":"小明吃米饭。","translations":{"en":"Xiaoming eats rice."}}]}`}}
+
+	got, err := generateText(context.Background(), client, fakeTextVocab{}, testTextSpec())
+	if err != nil {
+		t.Fatal(err)
+	}
+	seg := got.Sentences[0].Segments[0]
+	if seg.Kind != models.TextSegmentName || seg.Pinyin != "Xiǎo Míng" {
+		t.Errorf("name segment = %+v, want 小明 with the LLM pinyin", seg)
+	}
+	if !strings.Contains(client.reqs[0].User, `"names":[{"zh":"…","pinyin":"…"}]`) {
+		t.Errorf("prompt does not ask for name pinyin:\n%s", client.reqs[0].User)
+	}
+}

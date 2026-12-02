@@ -60,11 +60,10 @@ func createTestText(t *testing.T, s *db.Store, focus string) int64 {
 	return id
 }
 
-func TestTextWorker_GeneratesTextWithDictionaryGlossesForUnknownWords(t *testing.T) {
+func TestTextWorker_GeneratesTextAndMarksUnknownWords(t *testing.T) {
 	s := openTestDB(t)
 	ctx := context.Background()
 	seedKnownWords(t, s)
-	seedCedictEntry(t, s, "面条", "en", "noodles")
 	now := time.Now()
 	w, _ := newTestWorker(t, s, &now)
 	w.Interval = time.Hour // no TTS in this test
@@ -81,8 +80,8 @@ func TestTextWorker_GeneratesTextWithDictionaryGlossesForUnknownWords(t *testing
 		t.Fatalf("text = %+v", got)
 	}
 	unknown := got.Sentences[1].Segments[2]
-	if unknown.Text != "面条" || unknown.Kind != models.TextSegmentUnknown || unknown.Glosses["en"][0] != "noodles" {
-		t.Errorf("unknown segment = %+v, want 面条 with the dictionary gloss", unknown)
+	if unknown.Text != "面条" || unknown.Kind != models.TextSegmentUnknown {
+		t.Errorf("unknown segment = %+v, want 面条 marked unknown", unknown)
 	}
 }
 

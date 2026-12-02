@@ -590,7 +590,7 @@ func main() {
 		renderTemplate(w, "texts", PageData{
 			Title:       "Reading · Vocab Trainer",
 			ActiveNav:   "texts",
-			PageScripts: []string{"texts.js"},
+			PageScripts: []string{"train-answer.js", "train-result.js", "texts.js"},
 			IsAdmin:     checkIsAdmin(r, store),
 		})
 	})

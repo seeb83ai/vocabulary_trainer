@@ -242,3 +242,104 @@ func TestTexts_GetAddsTraditionalFormsWhenTurnedOn(t *testing.T) {
 		t.Errorf("setting on: %+v, want 米飯", seg)
 	}
 }
+
+// readerTextReply has a name without pinyin, an unknown word from the
+// dictionary (面条) and unknown words without a dictionary entry (菜和汤).
+const readerTextReply = `{"title":{"zh":"吃饭","en":"Eating"},"names":["小李"],"sentences":[
+	{"zh":"小李吃面条。","translations":{"en":"Xiao Li eats noodles."}},
+	{"zh":"我吃菜和汤。","translations":{"en":"I eat vegetables and soup."}}]}`
+
+func getText(t *testing.T, r http.Handler, id int64) models.Text {
+	t.Helper()
+	var got models.Text
+	decodeJSON(t, do(t, r, http.MethodGet, fmt.Sprintf("/api/texts/%d", id), nil), &got)
+	return got
+}
+
+func TestTexts_GetFillsPinyinForNamesAndUnknownWords(t *testing.T) {
+	s, r, w := newTextsSetup(t, &mockLLMClient{text: readerTextReply}, 0)
+	if err := s.SeedCedictEntryForTest(context.Background(), "面条", "en", "miàn tiáo", "noodles"); err != nil {
+		t.Fatal(err)
+	}
+	id := createText(t, r, shortStory)
+	w.RunOnce(context.Background())
+
+	got := getText(t, r, id)
+	name, noodles := got.Sentences[0].Segments[0], got.Sentences[0].Segments[2]
+	if name.Text != "小李" || name.Kind != models.TextSegmentName || name.Pinyin != "xiǎo lǐ" {
+		t.Errorf("name = %+v, want go-pinyin for a name without LLM pinyin", name)
+	}
+	if noodles.Text != "面条" || noodles.Pinyin != "miàn tiáo" {
+		t.Errorf("unknown word in the dictionary = %+v, want the dictionary pinyin", noodles)
+	}
+	if rest := got.Sentences[1].Segments[2]; rest.Text != "菜和汤" || rest.Kind != models.TextSegmentUnknown || rest.Pinyin != "cài hé tāng" {
+		t.Errorf("unknown words without a dictionary entry = %+v, want go-pinyin", rest)
+	}
+}
+
+func TestTexts_GetSegmentsAgainWithWordsTrainedLater(t *testing.T) {
+	s, r, w := newTextsSetup(t, &mockLLMClient{text: readerTextReply}, 0)
+	id := createText(t, r, shortStory)
+	w.RunOnce(context.Background())
+
+	soup := seedWord(t, s, "汤", "tāng", []string{"soup"})
+	if _, err := s.ExecForTest(`UPDATE sm2_progress SET total_attempts = 1 WHERE word_id = ?`, soup); err != nil {
+		t.Fatal(err)
+	}
+	segs := getText(t, r, id).Sentences[1].Segments
+	if len(segs) != 5 || segs[2].Text != "菜和" || segs[2].Kind != models.TextSegmentUnknown ||
+		segs[3].Text != "汤" || segs[3].WordID != soup || segs[3].Kind != models.TextSegmentWord {
+		t.Errorf("segments = %+v, want 汤 as a known word now", segs)
+	}
+	if name := getText(t, r, id).Sentences[0].Segments[0]; name.Kind != models.TextSegmentName {
+		t.Errorf("name = %+v, want the name kept", name)
+	}
+}
+
+func TestTexts_GetGlossesLikeTrainingWithExtrasFolded(t *testing.T) {
+	s, r, w := newTextsSetup(t, &mockLLMClient{text: readerTextReply}, 0)
+	ctx := context.Background()
+	for _, def := range []string{"noodles", "Bsp.: 我吃面条。 -- I eat noodles."} {
+		if err := s.SeedCedictEntryForTest(ctx, "面条", "en", "miàn tiáo", def); err != nil {
+			t.Fatal(err)
+		}
+	}
+	id := createText(t, r, shortStory)
+	w.RunOnce(ctx)
+	soup := seedWord(t, s, "汤", "tāng", []string{"soup", "broth"})
+	if _, err := s.ExecForTest(`UPDATE sm2_progress SET total_attempts = 1 WHERE word_id = ?`, soup); err != nil {
+		t.Fatal(err)
+	}
+	st, err := s.GetUserSettings(ctx, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.TranslationRankingEnabled = true
+	st.MaxTranslationsShown = 1
+	if err := s.UpdateUserSettings(ctx, 2, *st); err != nil {
+		t.Fatal(err)
+	}
+
+	got := getText(t, r, id)
+	noodles := got.Sentences[0].Segments[2]
+	if fmt.Sprint(noodles.Glosses["en"]) != "[noodles]" || len(noodles.GlossesExtra["en"]) != 1 {
+		t.Errorf("unknown word glosses = %v extra %v, want the example folded", noodles.Glosses, noodles.GlossesExtra)
+	}
+	soupSeg := got.Sentences[1].Segments[3]
+	if fmt.Sprint(soupSeg.Glosses["en"]) != "[soup]" || fmt.Sprint(soupSeg.GlossesExtra["en"]) != "[broth]" {
+		t.Errorf("known word glosses = %v extra %v, want the cap of the settings", soupSeg.Glosses, soupSeg.GlossesExtra)
+	}
+}
+
+func TestTexts_GetShowsOnlyTheFirstTraditionalForm(t *testing.T) {
+	s, r, w := newTextsSetup(t, &mockLLMClient{text: workerTextReply}, 0)
+	id := createText(t, r, shortStory)
+	w.RunOnce(context.Background())
+	if _, err := s.ExecForTest(`UPDATE words SET traditional = '米飯/米飰' WHERE text = '米饭' AND user_id = 2`); err != nil {
+		t.Fatal(err)
+	}
+	setShowTraditional(t, s, true)
+	if seg := getText(t, r, id).Sentences[0].Segments[2]; seg.Traditional != "米飯" {
+		t.Errorf("traditional = %q, want only the first form", seg.Traditional)
+	}
+}

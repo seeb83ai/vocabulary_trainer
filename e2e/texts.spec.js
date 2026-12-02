@@ -18,13 +18,14 @@ function readyText(overrides = {}) {
     created_at: '2026-12-01T10:00:00Z',
     sentences: [
       { pos: 0, speaker: '小明', zh: '我去车站。', translations: { en: 'I go to the station.' }, audio: 'ready', segments: [
-        seg('我', 'wǒ', 'word', { word_id: 101 }), seg('去', 'qù', 'word', { word_id: 102 }),
+        seg('我', 'wǒ', 'word', { word_id: 101, glosses: { en: ['I', 'me'] }, glosses_extra: { en: ['Bsp.: 我去。 -- I go.'] } }),
+        seg('去', 'qù', 'word', { word_id: 102 }),
         seg('车站', 'chē zhàn', 'word', { word_id: 103 }), seg('。', '', 'punct')] },
       { pos: 1, speaker: '小红', zh: '你坐火车吗？', translations: { en: 'Do you take the train?' }, audio: 'pending', segments: [
         seg('你', 'nǐ', 'word', { word_id: 104 }), seg('坐', 'zuò', 'word', { word_id: 105 }),
-        seg('火车', 'huǒ chē', 'unknown', { glosses: { en: ['train'] } }), seg('吗', 'ma', 'word', { word_id: 106 }), seg('？', '', 'punct')] },
-      { pos: 2, speaker: '小明', zh: '我去。', translations: { en: 'I go.' }, audio: 'ready', segments: [
-        seg('我', 'wǒ', 'word', { word_id: 101 }), seg('去', 'qù', 'word', { word_id: 102 }), seg('。', '', 'punct')] },
+        seg('火车', 'huǒ chē', 'unknown', { glosses: { en: ['train'] }, glosses_extra: { en: ['CL:列[lie4]'] } }), seg('吗', 'ma', 'word', { word_id: 106 }), seg('？', '', 'punct')] },
+      { pos: 2, speaker: '小明', zh: '小李去。', translations: { en: 'Xiao Li goes.' }, audio: 'ready', segments: [
+        seg('小李', 'Xiǎo Lǐ', 'name'), seg('去', 'qù', 'word', { word_id: 102 }), seg('。', '', 'punct')] },
     ],
     ...overrides,
   };
@@ -72,9 +73,6 @@ async function mockTexts(page, state) {
     if (sub.endsWith('/audio')) return route.fulfill({ status: 200, contentType: 'audio/mpeg', body: Buffer.alloc(0) });
     return route.fulfill({ status: 404, json: { error: 'not found' } });
   });
-  await page.route('**/api/words/101', r => r.fulfill({ json: {
-    id: 101, zh_text: '我', pinyin: 'wǒ', translations: { en: ['I', 'me'] }, tags: [],
-  } }));
 }
 
 // fakeAudio makes every audio element "play" for a short time and records
@@ -89,6 +87,16 @@ async function fakeAudio(page) {
     };
     HTMLMediaElement.prototype.pause = function () {};
   });
+}
+
+// expectLastSentenceFree scrolls to the end and checks that the player does
+// not cover the last sentence.
+async function expectLastSentenceFree(page) {
+  await page.evaluate(() => document.querySelectorAll('*').forEach(el => { if (el.scrollHeight > el.clientHeight) el.scrollTop = el.scrollHeight; }));
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  const sentBox = await page.locator('.tx-sent').last().boundingBox();
+  const playerBox = await page.locator('#tx-player').boundingBox();
+  expect(sentBox.y + sentBox.height).toBeLessThanOrEqual(playerBox.y);
 }
 
 test.describe('Reading texts', () => {
@@ -195,10 +203,26 @@ test.describe('Reading texts', () => {
     await expect(page.locator('#tx-popup')).toContainText('train');
     await expect(page.locator('#tx-popup')).toContainText('not in your vocabulary');
 
-    // A known word shows the learner's own translations.
+    // The measure word of the unknown word is folded away like in training.
+    await expect(page.locator('#tx-popup .tr-more-body')).toBeHidden();
+    await expect(page.locator('#tx-popup .tr-more-toggle')).toContainText('Measure word');
+
+    // A known word shows the learner's translations; the example sentence is
+    // in the folded "More info" box.
     await s0.locator('.tx-word').first().click();
-    await expect(page.locator('#tx-popup')).toContainText('I, me');
+    await expect(page.locator('#tx-popup .tx-popup-gloss')).toHaveText('I, me');
+    await expect(page.locator('#tx-popup .tx-popup-gloss')).not.toContainText('I go.');
+    await expect(page.locator('#tx-popup .tr-more-body')).toBeHidden();
+    await page.locator('#tx-popup .tr-more-toggle').click();
+    await expect(page.locator('#tx-popup .tr-more-body')).toContainText('我去。');
+    await expect(page.locator('#tx-popup .tr-more-body')).toContainText('I go.');
     await captureForPR(page, 'texts-reader-popup');
+
+    // A name shows its pinyin.
+    await page.keyboard.press('Escape');
+    await page.locator('.tx-sent[data-pos="2"] .tx-word', { hasText: '小李' }).click();
+    await expect(page.locator('#tx-popup .tx-popup-pinyin')).toHaveText('Xiǎo Lǐ');
+    await expect(page.locator('#tx-popup')).toContainText('A name');
 
     await page.keyboard.press('Escape');
     await expect(page.locator('#tx-popup')).toBeHidden();
@@ -232,6 +256,18 @@ test.describe('Reading texts', () => {
     await expect(page.locator('.tx-sent[data-pos="1"] .tx-sent-play')).toBeDisabled();
   });
 
+  test.describe('short window', () => {
+    test.use({ viewport: { width: 1280, height: 500 } });
+
+    test('the player does not cover the last sentence', async ({ page }) => {
+      const state = { texts: [readyText()] };
+      await mockTexts(page, state);
+      await page.goto('/texts?id=7');
+      await expect(page.locator('.tx-sent')).toHaveCount(3);
+      await expectLastSentenceFree(page);
+    });
+  });
+
   test.describe('phone', () => {
     test.use({ viewport: { width: 390, height: 844 } });
 
@@ -246,6 +282,7 @@ test.describe('Reading texts', () => {
       await expect(page.locator('#tx-player')).toBeVisible();
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
       expect(overflow).toBeLessThanOrEqual(0);
+      await expectLastSentenceFree(page);
       await captureForPR(page, 'texts-phone-reader');
     });
   });

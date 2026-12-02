@@ -1103,14 +1103,17 @@ type TextSentence struct {
 	Audio        string            `json:"audio"`
 }
 
-// TextSegment is one word or punctuation mark of a TextSentence. Glosses are
-// dictionary glosses for unknown words; Traditional is filled on read when
-// the learner turned on show_traditional.
+// TextSegment is one word or punctuation mark of a TextSentence. Glosses
+// (the translations to show) and GlossesExtra (the rest, folded) are filled
+// on read: the learner's translations of a known word, dictionary glosses of
+// an unknown word. Traditional is filled on read when the learner turned on
+// show_traditional.
 type TextSegment struct {
-	Text        string              `json:"text"`
-	Pinyin      string              `json:"pinyin,omitempty"`
-	WordID      int64               `json:"word_id,omitempty"`
-	Kind        string              `json:"kind"`
-	Glosses     map[string][]string `json:"glosses,omitempty"`
-	Traditional string              `json:"traditional,omitempty"`
+	Text         string              `json:"text"`
+	Pinyin       string              `json:"pinyin,omitempty"`
+	WordID       int64               `json:"word_id,omitempty"`
+	Kind         string              `json:"kind"`
+	Glosses      map[string][]string `json:"glosses,omitempty"`
+	GlossesExtra map[string][]string `json:"glosses_extra,omitempty"`
+	Traditional  string              `json:"traditional,omitempty"`
 }

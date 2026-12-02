@@ -21,7 +21,6 @@ const textsState = {
   readerPollTimer: null,
   gen: { format: 'story', length: 'short', tags: [] },
   allTags: [],
-  wordCache: new Map(),
 };
 
 const textsPlayer = { audio: null, index: -1, playing: false, single: false, rate: 1 };
@@ -475,36 +474,22 @@ function renderAudioState() {
 
 // ── Word popup ───────────────────────────────────────────────────────────────
 
-async function openPopup(anchor, sentence, seg) {
+function openPopup(anchor, sentence, seg) {
   const popup = $('tx-popup');
   popup.querySelector('.tx-popup-zh').textContent = seg.text + (seg.traditional ? ` (${seg.traditional})` : '');
   popup.querySelector('.tx-popup-pinyin').textContent = seg.pinyin || '';
-  const gloss = popup.querySelector('.tx-popup-gloss');
-  const note = popup.querySelector('.tx-popup-note');
-  gloss.textContent = '';
-  note.textContent = '';
+  // Sorted, capped translations like on the training result screen; the
+  // rest (more meanings, measure words, examples) in a folded box.
   const langs = textsState.current.langs || ['en'];
-  const fromMap = (m) => langs.map(l => (m || {})[l]).filter(x => x && x.length).map(list => list.join(', ')).join(' · ');
-  if (seg.kind === 'unknown') {
-    gloss.textContent = fromMap(seg.glosses);
-    note.textContent = t('texts.unknownWord');
-  } else if (seg.kind === 'name') {
-    note.textContent = t('texts.nameWord');
-  }
+  const { shown, collapsed } = groupTranslationsByLang(seg.glosses, seg.glosses_extra, langs);
+  popup.querySelector('.tx-popup-gloss').textContent = shown.join(', ');
+  const more = popup.querySelector('.tx-popup-more');
+  more.innerHTML = moreInfoBoxHTML(collapsed, 'tx-popup-more');
+  wireDisclosures(more);
+  const note = popup.querySelector('.tx-popup-note');
+  note.textContent = seg.kind === 'unknown' ? t('texts.unknownWord') : seg.kind === 'name' ? t('texts.nameWord') : '';
   popup.classList.remove('hidden');
   positionPopup(anchor);
-  if (seg.kind === 'word' && seg.word_id) {
-    let word = textsState.wordCache.get(seg.word_id);
-    if (!word) {
-      try {
-        word = await apiFetch(`/api/words/${seg.word_id}`);
-        textsState.wordCache.set(seg.word_id, word);
-      } catch (_) { return; }
-    }
-    if (popup.classList.contains('hidden')) return;
-    if (!seg.pinyin && word.pinyin) popup.querySelector('.tx-popup-pinyin').textContent = word.pinyin;
-    gloss.textContent = fromMap(word.translations);
-  }
 }
 
 function positionPopup(anchor) {

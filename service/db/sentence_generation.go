@@ -94,15 +94,9 @@ func (s *Store) knownWords(ctx context.Context, userID int64, tags []string) ([]
 	return out, rows.Err()
 }
 
-// GetSentenceVocab returns the user's known zh words (reviewed at least once,
-// sentences excluded) as Allowed, and the known words that match the tag
-// selection (tag groups, see tagFilterSQL) as Focus, at most maxFocus, in the
-// order of the focus option (SentenceFocus*; ties in random order). With even,
-// words that occur least often in the user's existing sentences come first and
-// the focus option only breaks ties, so repeated runs spread the words evenly.
-// usage (SentenceUsage*) selects where the uses are counted: in the existing
-// sentences or in the reading texts.
-func (s *Store) GetSentenceVocab(ctx context.Context, userID int64, tags []string, focus string, even bool, maxFocus int, usage string) (*SentenceVocab, error) {
+// GetKnownVocab returns the user's known zh words (see GetSentenceVocab)
+// without focus words, for segmenting a saved reading text again.
+func (s *Store) GetKnownVocab(ctx context.Context, userID int64) (*SentenceVocab, error) {
 	all, err := s.knownWords(ctx, userID, nil)
 	if err != nil {
 		return nil, err
@@ -112,6 +106,22 @@ func (s *Store) GetSentenceVocab(ctx context.Context, userID int64, tags []strin
 		v.Allowed = append(v.Allowed, kw.Text)
 		v.known[kw.Text] = kw.ID
 		v.pinyin[kw.Text] = kw.Pinyin
+	}
+	return v, nil
+}
+
+// GetSentenceVocab returns the user's known zh words (reviewed at least once,
+// sentences excluded) as Allowed, and the known words that match the tag
+// selection (tag groups, see tagFilterSQL) as Focus, at most maxFocus, in the
+// order of the focus option (SentenceFocus*; ties in random order). With even,
+// words that occur least often in the user's existing sentences come first and
+// the focus option only breaks ties, so repeated runs spread the words evenly.
+// usage (SentenceUsage*) selects where the uses are counted: in the existing
+// sentences or in the reading texts.
+func (s *Store) GetSentenceVocab(ctx context.Context, userID int64, tags []string, focus string, even bool, maxFocus int, usage string) (*SentenceVocab, error) {
+	v, err := s.GetKnownVocab(ctx, userID)
+	if err != nil {
+		return nil, err
 	}
 	candidates, err := s.knownWords(ctx, userID, tags)
 	if err != nil {
@@ -152,8 +162,8 @@ func (s *Store) GetSentenceVocab(ctx context.Context, userID int64, tags []strin
 		if err != nil {
 			return nil, err
 		}
-		for _, kw := range all {
-			uses[kw.Text] = byID[kw.ID]
+		for text, id := range v.known {
+			uses[text] = byID[id]
 		}
 	} else {
 		sentences, err := s.getSentenceCandidates(ctx, userID)
