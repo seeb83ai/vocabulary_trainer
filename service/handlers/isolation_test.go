@@ -818,67 +818,72 @@ func TestIsolation_ComponentConfusion_OnlyOwnEntities(t *testing.T) {
 	s.InsertComponentProgressForTest(ctx, 1, "扑", time.Now().Add(-time.Hour))
 	s.InsertComponentProgressForTest(ctx, 2, "扑", time.Now().Add(-time.Hour))
 
-	// Only user 1 owns a word whose translation matches the wrong answer below.
-	wordID := seedWordForUser(t, s, 1, "去", "qù", []string{"to go"})
+	// Only user 2 owns a word whose translation matches the wrong answer below.
+	// It must be a seen word: unseen words are never confused with a component.
+	// (User 1 is the shared library user, whose words have no SM-2 progress.)
+	wordID := seedWordForUser(t, s, 2, "去", "qù", []string{"to go"})
+	if err := s.AcknowledgeWord(ctx, 2, wordID); err != nil {
+		t.Fatal(err)
+	}
 
-	r1 := newRouterForUser(s, 1)
-	r2 := newRouterForUser(s, 2)
+	rOwner := newRouterForUser(s, 2)
+	rOther := newRouterForUser(s, 1)
 
-	// User 1 answers wrong with "To go" — must be reported as confused with their own word.
-	rec := do(t, r1, "POST", "/api/component/answer", map[string]string{
+	// The owner answers wrong with "To go" — must be reported as confused with their own word.
+	rec := do(t, rOwner, "POST", "/api/component/answer", map[string]string{
 		"character": "扑",
 		"answer":    "To go",
 	})
 	if rec.Code != http.StatusOK {
-		t.Fatalf("user1 component answer: %d: %s", rec.Code, rec.Body.String())
+		t.Fatalf("owner component answer: %d: %s", rec.Code, rec.Body.String())
 	}
-	var resp1 models.ComponentAnswerResponse
-	decodeJSON(t, rec, &resp1)
-	if resp1.ConfusedWith == nil {
-		t.Fatal("user1: want confused_with to be populated")
+	var respOwner models.ComponentAnswerResponse
+	decodeJSON(t, rec, &respOwner)
+	if respOwner.ConfusedWith == nil {
+		t.Fatal("owner: want confused_with to be populated")
 	}
-	if resp1.ConfusedWith.ConfusedWithKind != models.ConfusionKindWord || resp1.ConfusedWith.ConfusedWithID != wordID {
-		t.Errorf("user1 confused_with: got kind=%s id=%d, want word id=%d", resp1.ConfusedWith.ConfusedWithKind, resp1.ConfusedWith.ConfusedWithID, wordID)
+	if respOwner.ConfusedWith.ConfusedWithKind != models.ConfusionKindWord || respOwner.ConfusedWith.ConfusedWithID != wordID {
+		t.Errorf("owner confused_with: got kind=%s id=%d, want word id=%d", respOwner.ConfusedWith.ConfusedWithKind, respOwner.ConfusedWith.ConfusedWithID, wordID)
 	}
 
-	// User 2 answers the exact same wrong answer — they don't own any word
+	// The other user answers the exact same wrong answer — they don't own any word
 	// with that translation, so no confusion must be detected or leaked.
-	rec = do(t, r2, "POST", "/api/component/answer", map[string]string{
+	rec = do(t, rOther, "POST", "/api/component/answer", map[string]string{
 		"character": "扑",
 		"answer":    "To go",
 	})
 	if rec.Code != http.StatusOK {
-		t.Fatalf("user2 component answer: %d: %s", rec.Code, rec.Body.String())
+		t.Fatalf("other user component answer: %d: %s", rec.Code, rec.Body.String())
 	}
-	var resp2 models.ComponentAnswerResponse
-	decodeJSON(t, rec, &resp2)
-	if resp2.ConfusedWith != nil {
-		t.Errorf("user2: want no confused_with (owns no matching word), got %+v", resp2.ConfusedWith)
-	}
-
-	// User 2's /api/mismatches must not show user 1's component confusion.
-	rec = do(t, r2, "GET", "/api/mismatches", nil)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("user2 mismatches: %d", rec.Code)
-	}
-	var items2 []models.ConfusionDetail
-	decodeJSON(t, rec, &items2)
-	if len(items2) != 0 {
-		t.Errorf("user2 mismatches: want 0, got %d", len(items2))
+	var respOther models.ComponentAnswerResponse
+	decodeJSON(t, rec, &respOther)
+	if respOther.ConfusedWith != nil {
+		t.Errorf("other user: want no confused_with (owns no matching word), got %+v", respOther.ConfusedWith)
 	}
 
-	// User 1's mismatches must contain exactly the one component confusion just recorded.
-	rec = do(t, r1, "GET", "/api/mismatches", nil)
+	// The other user's /api/mismatches must not show the owner's component confusion.
+	rec = do(t, rOther, "GET", "/api/mismatches", nil)
 	if rec.Code != http.StatusOK {
-		t.Fatalf("user1 mismatches: %d", rec.Code)
+		t.Fatalf("other user mismatches: %d", rec.Code)
 	}
-	var items1 []models.ConfusionDetail
-	decodeJSON(t, rec, &items1)
-	if len(items1) != 1 {
-		t.Fatalf("user1 mismatches: want 1, got %d", len(items1))
+	var itemsOther []models.ConfusionDetail
+	decodeJSON(t, rec, &itemsOther)
+	if len(itemsOther) != 0 {
+		t.Errorf("other user mismatches: want 0, got %d", len(itemsOther))
 	}
-	if items1[0].ZhKind != models.ConfusionKindComponent || items1[0].ZhComponent != "扑" {
-		t.Errorf("user1 mismatch entry: got kind=%s component=%q", items1[0].ZhKind, items1[0].ZhComponent)
+
+	// The owner's mismatches must contain exactly the one component confusion just recorded.
+	rec = do(t, rOwner, "GET", "/api/mismatches", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("owner mismatches: %d", rec.Code)
+	}
+	var itemsOwner []models.ConfusionDetail
+	decodeJSON(t, rec, &itemsOwner)
+	if len(itemsOwner) != 1 {
+		t.Fatalf("owner mismatches: want 1, got %d", len(itemsOwner))
+	}
+	if itemsOwner[0].ZhKind != models.ConfusionKindComponent || itemsOwner[0].ZhComponent != "扑" {
+		t.Errorf("owner mismatch entry: got kind=%s component=%q", itemsOwner[0].ZhKind, itemsOwner[0].ZhComponent)
 	}
 }
 

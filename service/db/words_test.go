@@ -620,6 +620,42 @@ func TestGetNextCard_SkipsNewWordAlreadyKnownAsComponent(t *testing.T) {
 	}
 }
 
+// TestGetNextCard_KnownComponentBackfillRespectsTags makes sure the issue #448
+// backfill only promotes single-character words of the active tags. A word of
+// an inactive tag stays unseen until the user trains that tag.
+func TestGetNextCard_KnownComponentBackfillRespectsTags(t *testing.T) {
+	s := openTestDB(t)
+	ctx := context.Background()
+	seedHanziDef(t, s, "口", "mouth")
+	idInactive := seedWordWithTags(t, s, "口", "kǒu", []string{"mouth"}, []string{"hsk2-6"})
+	s.InsertComponentProgressForTest(ctx, int64(2), "口", time.Now().Add(-time.Hour))
+	s.SetComponentSeenForTest(ctx, int64(2), "口")
+	seedWordWithTags(t, s, "二", "èr", []string{"two"}, []string{"hsk2-1"})
+
+	if _, _, _, err := s.GetNextCard(ctx, int64(2), []string{"hsk2-1"}, 100, "", false, nil, nil, true); err != nil {
+		t.Fatal(err)
+	}
+	var firstSeen sql.NullString
+	if err := s.db.QueryRowContext(ctx,
+		`SELECT first_seen_at FROM sm2_progress WHERE word_id = ?`, idInactive).Scan(&firstSeen); err != nil {
+		t.Fatal(err)
+	}
+	if firstSeen.Valid {
+		t.Error("word of an inactive tag was marked as seen")
+	}
+
+	if _, _, _, err := s.GetNextCard(ctx, int64(2), []string{"hsk2-6"}, 100, "", false, nil, nil, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.db.QueryRowContext(ctx,
+		`SELECT first_seen_at FROM sm2_progress WHERE word_id = ?`, idInactive).Scan(&firstSeen); err != nil {
+		t.Fatal(err)
+	}
+	if !firstSeen.Valid {
+		t.Error("word of the active tag should be marked as seen without the new-word screen")
+	}
+}
+
 func TestGetNextCard_DailyNewWordLimit(t *testing.T) {
 	s := openTestDB(t)
 	ctx := context.Background()

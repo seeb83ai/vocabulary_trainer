@@ -1353,6 +1353,9 @@ func TestDetectComponentConfusion_MatchesWordTranslation(t *testing.T) {
 	seedHanziDef(t, s, "扑", "to rap, to tap; script; to let go")
 	s.InsertComponentProgressForTest(ctx, int64(2), "扑", time.Now())
 	wordID := seedWord(t, s, "去", "qù", []string{"to go"})
+	if err := s.AcknowledgeWord(ctx, int64(2), wordID); err != nil {
+		t.Fatal(err)
+	}
 
 	confusedWordID, comp, found, err := s.DetectComponentConfusion(ctx, int64(2), "扑", "to go", []string{"en"})
 	if err != nil {
@@ -1366,6 +1369,25 @@ func TestDetectComponentConfusion_MatchesWordTranslation(t *testing.T) {
 	}
 	if comp != "" {
 		t.Errorf("component: want empty, got %q", comp)
+	}
+}
+
+// TestDetectComponentConfusion_IgnoresUnseenWord: a wrong component answer must
+// not record a mismatch with a word the user has never trained. The mismatch
+// match game would otherwise introduce that word.
+func TestDetectComponentConfusion_IgnoresUnseenWord(t *testing.T) {
+	s := openTestDB(t)
+	ctx := context.Background()
+	seedHanziDef(t, s, "扑", "to rap, to tap; script; to let go")
+	s.InsertComponentProgressForTest(ctx, int64(2), "扑", time.Now())
+	seedWord(t, s, "去", "qù", []string{"to go"})
+
+	_, _, found, err := s.DetectComponentConfusion(ctx, int64(2), "扑", "to go", []string{"en"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if found {
+		t.Error("unseen word reported as a confusion")
 	}
 }
 

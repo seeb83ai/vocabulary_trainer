@@ -1002,7 +1002,7 @@ type unseenCandidate struct {
 //
 // Returns (nil, nil, nil) if there are no unseen candidates.
 func (s *Store) nextUnseenCard(ctx context.Context, userID int64, tagFilter string, tagArgs []any) (*models.Word, *models.SM2Progress, error) {
-	if err := s.backfillWordsCollidingWithKnownComponents(ctx, userID); err != nil {
+	if err := s.backfillWordsCollidingWithKnownComponents(ctx, userID, tagFilter, tagArgs); err != nil {
 		return nil, nil, err
 	}
 
@@ -1138,17 +1138,19 @@ func (s *Store) nextUnseenCard(ctx context.Context, userID int64, tagFilter stri
 // the component is known), it is silently promoted to "seen" via
 // AcknowledgeWord, the same as AcknowledgeRandomWords does when skipping the
 // new-word introduction flow. It still enters the normal due-review rotation,
-// it just never shows its own "new word" screen.
-func (s *Store) backfillWordsCollidingWithKnownComponents(ctx context.Context, userID int64) error {
+// it just never shows its own "new word" screen. Only words of the active
+// tags (tagFilter) are promoted, so training one tag never marks words of
+// another tag as seen.
+func (s *Store) backfillWordsCollidingWithKnownComponents(ctx context.Context, userID int64, tagFilter string, tagArgs []any) error {
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT w.id FROM words w
 		 JOIN sm2_progress p ON p.word_id = w.id
-		 WHERE w.user_id = ? AND w.language = 'zh' AND p.first_seen_at IS NULL
+		 WHERE w.user_id = ? AND w.language = 'zh' AND p.first_seen_at IS NULL`+tagFilter+`
 		   AND LENGTH(w.text) = 1
 		   AND EXISTS (
 		       SELECT 1 FROM component_progress cp
 		       WHERE cp.user_id = w.user_id AND cp.character = w.text AND cp.first_seen_date IS NOT NULL)`,
-		userID)
+		append([]any{userID}, tagArgs...)...)
 	if err != nil {
 		return fmt.Errorf("find words colliding with known components: %w", err)
 	}

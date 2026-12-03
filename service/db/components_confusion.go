@@ -53,14 +53,17 @@ func (s *Store) DetectComponentConfusion(ctx context.Context, userID int64, char
 		}
 	}
 
-	// 2. Scan all of the user's words' translations (excluding a word whose zh
-	// text is the character itself, in case the component is also a word).
+	// 2. Scan the translations of the user's seen words (excluding a word whose
+	// zh text is the character itself, in case the component is also a word).
+	// Unseen words are skipped like in DetectConfusion: a mismatch with one
+	// would bring it into the match game before the user trained it.
 	normalized := sm2.NormalizeAnswer(answer)
 	wRows, qErr := s.db.QueryContext(ctx, `
 		SELECT t.zh_word_id, w.text FROM words w
 		JOIN user_translations t ON t.translation_word_id = w.id
 		JOIN words wz ON wz.id = t.zh_word_id
-		WHERE wz.user_id = ? AND wz.text != ?`, userID, character)
+		JOIN sm2_progress p ON p.word_id = wz.id
+		WHERE wz.user_id = ? AND wz.text != ? AND p.first_seen_at IS NOT NULL`, userID, character)
 	if qErr != nil {
 		return 0, "", false, fmt.Errorf("lookup word confusion: %w", qErr)
 	}
