@@ -193,7 +193,7 @@ func TestQuizAnswer_TraditionalInput(t *testing.T) {
 		want   bool
 	}{
 		{"setting on", true, models.ModeTranslToZh, "說話", true},
-		{"mixed scripts", true, models.ModeTranslToZh, "說话", true},
+		{"mixed scripts are not a stored form", true, models.ModeTranslToZh, "說话", false},
 		{"voice to zh", true, models.ModeVoiceToZh, "說話", true},
 		{"setting off", false, models.ModeTranslToZh, "說話", false},
 		{"translation mode is not converted", true, models.ModeZhToTransl, "說話", false},
@@ -253,5 +253,76 @@ func TestQuizAnswer_TraditionalInputKeepsSimplifiedChars(t *testing.T) {
 		if !resp.Correct {
 			t.Errorf("answer %q: correct = false, want true", answer)
 		}
+	}
+}
+
+// The answer is checked against the stored traditional forms, without a
+// dictionary conversion: every form of "為什麼 / 為甚麼" counts.
+func TestQuizAnswer_TraditionalInputUsesStoredForms(t *testing.T) {
+	s := openTestDB(t)
+	id, err := s.CreateWord(context.Background(), 2, models.CreateWordRequest{
+		ZhText: "为什么", Pinyin: "wèishénme", Traditional: "為什麼 / 為甚麼",
+		Translations: map[string][]string{"en": {"why"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := newRouter(s)
+	answer := func(text string) bool {
+		t.Helper()
+		rec := do(t, r, "POST", "/api/quiz/answer", map[string]any{
+			"word_id": id, "mode": models.ModeTranslToZh, "answer": text, "langs": []string{"en"},
+		})
+		if rec.Code != http.StatusOK {
+			t.Fatalf("answer: %d %s", rec.Code, rec.Body)
+		}
+		var resp models.AnswerResponse
+		decodeJSON(t, rec, &resp)
+		return resp.Correct
+	}
+	if answer("為什麼") {
+		t.Errorf("setting off: 為什麼 correct, want wrong")
+	}
+	setShowTraditional(t, s, true)
+	for _, text := range []string{"为什么", "為什麼", "為甚麼", "為甚麼？"} {
+		if !answer(text) {
+			t.Errorf("answer %q: wrong, want correct", text)
+		}
+	}
+	if answer("為什") {
+		t.Errorf("answer 為什: correct, want wrong")
+	}
+}
+
+// A wrong traditional answer still finds the word the learner mixed up.
+func TestQuizAnswer_WrongTraditionalAnswerFindsMixUp(t *testing.T) {
+	s := openTestDB(t)
+	seedTraditionalDict(t, s)
+	if _, err := s.ImportDictionaryEntries(context.Background(), "en", []models.DictionaryEntry{
+		{Traditional: "說", Simplified: "说", Pinyin: "shuō", Definition: "to say"},
+		{Traditional: "話", Simplified: "话", Pinyin: "huà", Definition: "speech"},
+	}, false); err != nil {
+		t.Fatal(err)
+	}
+	xie := seedWord(t, s, "鞋", "xié", []string{"shoe"})
+	book := seedWord(t, s, "书", "shū", []string{"book"})
+	markWordTrained(t, s, book)
+	setShowTraditional(t, s, true)
+	rec := do(t, newRouter(s), "POST", "/api/quiz/answer", map[string]any{
+		"word_id": xie, "mode": models.ModeTranslToZh, "answer": "書", "langs": []string{"en"},
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("answer: %d %s", rec.Code, rec.Body)
+	}
+	var resp models.AnswerResponse
+	decodeJSON(t, rec, &resp)
+	if resp.Correct {
+		t.Fatal("書 for 鞋: correct, want wrong")
+	}
+	if resp.ConfusedWith == nil || resp.ConfusedWith.ConfusedWithID != book {
+		t.Errorf("confused with = %+v, want 书 (%d)", resp.ConfusedWith, book)
+	}
+	if resp.YourAnswer != "書" {
+		t.Errorf("your_answer = %q, want the typed 書", resp.YourAnswer)
 	}
 }
