@@ -271,8 +271,9 @@ func (s *Store) ChineseForms(ctx context.Context, text string) (simplified, trad
 // ToSimplified converts typed traditional chars to simplified with the
 // single-char dictionary entries. A char with more than one simplified form
 // (乾 → 干 or 乾) takes the char of hint at the same position when that is one
-// of its forms, else it stays as typed. Chars the dictionaries do not have
-// stay as typed. hint is the expected answer.
+// of its forms, else it stays as typed. Chars the dictionaries do not have,
+// and chars that are a simplified form themselves, stay as typed. hint is
+// the expected answer.
 func (s *Store) ToSimplified(ctx context.Context, text, hint string) (string, error) {
 	runes := []rune(text)
 	seen := map[string]bool{}
@@ -310,6 +311,29 @@ func (s *Store) ToSimplified(ctx context.Context, text, hint string) (string, er
 		return "", err
 	}
 
+	// A char that is a simplified form itself stays as typed, e.g. 么, which
+	// the dictionary also has as the traditional form of 幺 (issue #674).
+	simplifiedChars := map[string]bool{}
+	rows, err = s.db.QueryContext(ctx,
+		`SELECT DISTINCT simplified FROM cedict_entries
+		 WHERE simplified IN (?`+strings.Repeat(",?", len(args)-1)+`)`, args...)
+	if err != nil {
+		return "", fmt.Errorf("lookup simplified chars: %w", err)
+	}
+	for rows.Next() {
+		var simp string
+		if err := rows.Scan(&simp); err != nil {
+			rows.Close()
+			return "", err
+		}
+		simplifiedChars[simp] = true
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return "", err
+	}
+
 	hintRunes := []rune(hint)
 	var b strings.Builder
 	for i, r := range runes {
@@ -317,6 +341,8 @@ func (s *Store) ToSimplified(ctx context.Context, text, hint string) (string, er
 		switch {
 		case i < len(hintRunes) && slices.Contains(f, string(hintRunes[i])):
 			b.WriteRune(hintRunes[i])
+		case simplifiedChars[string(r)]:
+			b.WriteRune(r)
 		case len(f) == 1:
 			b.WriteString(f[0])
 		default:

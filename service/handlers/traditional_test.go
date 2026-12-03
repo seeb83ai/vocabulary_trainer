@@ -226,3 +226,32 @@ func TestQuizAnswer_TraditionalInput(t *testing.T) {
 		})
 	}
 }
+
+// A simplified char that the dictionary also has as the traditional form of
+// another char (么 → 幺) stays as typed (issue #674).
+func TestQuizAnswer_TraditionalInputKeepsSimplifiedChars(t *testing.T) {
+	s := openTestDB(t)
+	if _, err := s.ImportDictionaryEntries(context.Background(), "en", []models.DictionaryEntry{
+		{Traditional: "為什麼", Simplified: "为什么", Pinyin: "wèi shén me", Definition: "why?"},
+		{Traditional: "為", Simplified: "为", Pinyin: "wèi", Definition: "because of"},
+		{Traditional: "麼", Simplified: "么", Pinyin: "me", Definition: "interrogative suffix"},
+		{Traditional: "么", Simplified: "幺", Pinyin: "yāo", Definition: "youngest"},
+	}, false); err != nil {
+		t.Fatal(err)
+	}
+	id := seedWord(t, s, "为什么", "wèishénme", []string{"why"})
+	setShowTraditional(t, s, true)
+	for _, answer := range []string{"为什么", "為什麼"} {
+		rec := do(t, newRouter(s), "POST", "/api/quiz/answer", map[string]any{
+			"word_id": id, "mode": models.ModeTranslToZh, "answer": answer, "langs": []string{"en"},
+		})
+		if rec.Code != http.StatusOK {
+			t.Fatalf("answer: %d %s", rec.Code, rec.Body)
+		}
+		var resp models.AnswerResponse
+		decodeJSON(t, rec, &resp)
+		if !resp.Correct {
+			t.Errorf("answer %q: correct = false, want true", answer)
+		}
+	}
+}
