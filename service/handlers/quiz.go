@@ -8,6 +8,7 @@ import (
 	"log"
 	"math/rand"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -489,10 +490,22 @@ func (h *QuizHandler) Answer(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// With show_traditional on, a typed traditional answer counts as its
-	// simplified form. The result still shows what the user typed.
+	// With show_traditional on, the stored traditional forms of the word
+	// count too ("為什麼 / 為甚麼" splits into its forms). The typed answer is
+	// not converted for the check (issue #674).
+	traditional := traditionalForms(r.Context(), h.Store, userSettings, req.WordID)[req.WordID]
+	zhAnswerMode := req.Mode == models.ModeTranslToZh || req.Mode == models.ModeVoiceToZh
+	acceptedTexts := correctTexts
+	if zhAnswerMode && traditional != "" {
+		acceptedTexts = append(slices.Clone(correctTexts), traditional)
+	}
+	correct := sm2.CheckAnswer(req.Answer, acceptedTexts)
+
+	// A wrong traditional answer is converted to simplified, so that the
+	// mix-up detection below finds the word it belongs to. The result still
+	// shows what the user typed.
 	typedAnswer := req.Answer
-	if (req.Mode == models.ModeTranslToZh || req.Mode == models.ModeVoiceToZh) && userSettings != nil && userSettings.ShowTraditional {
+	if !correct && zhAnswerMode && userSettings != nil && userSettings.ShowTraditional {
 		simplified, err := h.Store.ToSimplified(r.Context(), req.Answer, zhWord.ZhText)
 		if err != nil {
 			internalError(w, err)
@@ -500,8 +513,6 @@ func (h *QuizHandler) Answer(w http.ResponseWriter, r *http.Request) {
 		}
 		req.Answer = simplified
 	}
-
-	correct := sm2.CheckAnswer(req.Answer, correctTexts)
 
 	// A word that is also a component is trained as the word only, so it
 	// accepts the component definitions too (issue #651).
@@ -699,7 +710,7 @@ func (h *QuizHandler) Answer(w http.ResponseWriter, r *http.Request) {
 			resp.Homophone = h.isOneWordHomophone(r.Context(), req.Answer, correctTexts, derefPinyin(zhWord.Pinyin))
 		}
 	}
-	resp.Traditional = traditionalForms(r.Context(), h.Store, userSettings, req.WordID)[req.WordID]
+	resp.Traditional = traditional
 	if resp.ConfusedWith != nil {
 		addConfusionTraditional(r.Context(), h.Store, userSettings, []*models.ConfusionDetail{resp.ConfusedWith})
 	}

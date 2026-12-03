@@ -294,6 +294,8 @@ func TestToSimplified(t *testing.T) {
 		dictEntry("乾", "乾", "male principle"),
 		dictEntry("髮", "发", "hair"),
 		dictEntry("說話", "说话", "to speak"),
+		dictEntry("麼", "么", "interrogative suffix"),
+		dictEntry("么", "幺", "youngest"),
 	)
 	cases := []struct{ text, hint, want string }{
 		{"說話", "说话", "说话"},
@@ -304,6 +306,9 @@ func TestToSimplified(t *testing.T) {
 		{"乾", "", "乾"},     // ambiguous without a hint: kept as typed
 		{"髮", "", "发"},     // one simplified form
 		{"說x", "", "说x"},   // a char the dictionary does not have stays
+		{"么", "么", "么"},    // already simplified, also the traditional of 幺 (issue #674)
+		{"什么", "", "什么"},   // the same without a hint
+		{"什麼", "什么", "什么"}, // traditional form still converts
 	}
 	for _, c := range cases {
 		got, err := s.ToSimplified(context.Background(), c.text, c.hint)

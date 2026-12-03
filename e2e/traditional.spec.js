@@ -208,9 +208,15 @@ async function answer(page, text) {
 test.describe('Traditional input', () => {
   test('a traditional answer is correct when the setting is on', async ({ page }) => {
     await setupToZh(page, 'trad-input-on', true);
-    await answer(page, '說话');
+    await answer(page, '說話');
     await expect(page.locator('#result-icon')).toHaveText('Correct');
     await captureForPR(page, 'train-traditional-answer-correct');
+  });
+
+  test('an answer that mixes both scripts is wrong', async ({ page }) => {
+    await setupToZh(page, 'trad-input-mixed', true);
+    await answer(page, '說话');
+    await expect(page.locator('#result-icon')).toHaveText('Not quite');
   });
 
   test('a traditional answer is wrong when the setting is off', async ({ page }) => {
