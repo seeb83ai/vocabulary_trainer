@@ -343,4 +343,36 @@ test.describe('Reading texts', () => {
       await captureForPR(page, 'texts-phone-reader');
     });
   });
+
+  // Issue #673: while the player reads the text, the current sentence must
+  // scroll above the floating player and the tab bar, not behind them.
+  test.describe('small phone', () => {
+    test.use({ viewport: { width: 360, height: 641 } });
+
+    test('the sentence that plays is not behind the player', async ({ page }) => {
+      await page.addInitScript(() => {
+        HTMLMediaElement.prototype.play = function () { return Promise.resolve(); };
+        HTMLMediaElement.prototype.pause = function () {};
+      });
+      const base = readyText().sentences[0];
+      const sentences = Array.from({ length: 12 }, (_, i) => ({ ...base, pos: i, audio: 'ready' }));
+      const state = { texts: [readyText({ sentences, sentence_count: 12, audio_count: 12 })], pinyinMode: 'on', translationMode: 'on' };
+      await mockTexts(page, state);
+      await page.goto('/texts?id=7');
+      await expect(page.locator('.tx-sent')).toHaveCount(12);
+
+      await page.locator('#tx-play').click();
+      const playerTop = (await page.locator('#tx-player').boundingBox()).y;
+      for (let pos = 0; pos < 12; pos++) {
+        const current = page.locator(`.tx-sent[data-pos="${pos}"]`);
+        await expect(current).toHaveClass(/is-current/);
+        await expect.poll(async () => {
+          const box = await current.boundingBox();
+          return box.y + box.height <= playerTop && box.y >= 0;
+        }, { message: `sentence ${pos} is above the player` }).toBe(true);
+        if (pos === 6) await captureForPR(page, 'texts-phone-current-above-player');
+        if (pos < 11) await page.locator('#tx-next').click();
+      }
+    });
+  });
 });
