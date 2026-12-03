@@ -110,6 +110,10 @@ func TestComponentAnswer_WrongAnswer_TriggersMismatch(t *testing.T) {
 	if err != nil {
 		t.Fatalf("seed word: %v", err)
 	}
+	// Only seen words can be confused with a component.
+	if err := s.AcknowledgeWord(ctx, int64(2), wordID); err != nil {
+		t.Fatal(err)
+	}
 
 	r := newRouter(s)
 	rec := do(t, r, http.MethodPost, "/api/component/answer", map[string]string{
