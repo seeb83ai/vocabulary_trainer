@@ -98,6 +98,18 @@ function orderLangsPrimaryFirst(langs, primaryLang, secondaryLang) {
   return [...ordered, ...rest];
 }
 
+// stripHanziParts removes the parts of a gloss that contain Chinese
+// characters: a part in parentheses, or a hanzi run with its traditional form
+// and pinyin ("為什麼|为什么[wei4 shen2 me5]"). Mirrors stripHanziParts in
+// service/handlers/quiz.go (issue #679).
+function stripHanziParts(text) {
+  return text
+    .replace(/\s*[(（][^()（）]*\p{Script=Han}[^()（）]*[)）]/gu, '')
+    .replace(/\p{Script=Han}+(?:\|\p{Script=Han}+)*(?:\[[^\]]*\])?/gu, '')
+    .replace(/\s+/g, ' ')
+    .replace(/^[ ,;:|，；：]+|[ ,;:|，；：]+$/g, '');
+}
+
 // groupTranslationsByLang flattens a {lang: [texts]} translations map (plus
 // its capped-out counterpart, if any) into two arrays ordered by `langs`:
 // every visible text for langs[0], then every visible text for langs[1],
@@ -110,18 +122,23 @@ function orderLangsPrimaryFirst(langs, primaryLang, secondaryLang) {
 // example sentences) entirely instead of moving them into "collapsed" — used
 // on the transl_to_zh question screen, where an example sentence could spoil
 // the zh answer the user is about to type (overflow translations still show).
+// It also removes the hanzi parts of each gloss (stripHanziParts).
 // Within each language, short POS-tag brackets are stripped and duplicate
 // glosses are collapsed for display (issue #439).
 function groupTranslationsByLang(translations, extraTranslations, langs, excludeText, dropNoise = false) {
   const shown = [];
   const collapsed = [];
+  // Hanzi in a gloss would show the zh answer too (issue #679).
+  const hideHanzi = list => dropNoise
+    ? list.map(stripHanziParts).filter(txt => txt && txt !== excludeText)
+    : list;
   for (const lang of langs) {
     const texts = ((translations || {})[lang] || []).filter(txt => txt !== excludeText);
     const extra = ((extraTranslations || {})[lang] || []).filter(txt => txt !== excludeText);
-    const clean = dedupeTranslations(texts.filter(txt => !isNoise(txt)).map(stripPosTag));
+    const clean = dedupeTranslations(hideHanzi(texts.filter(txt => !isNoise(txt))).map(stripPosTag));
     shown.push(...clean);
     if (dropNoise) {
-      collapsed.push(...extra.filter(txt => !isNoise(txt)));
+      collapsed.push(...hideHanzi(extra.filter(txt => !isNoise(txt))));
     } else {
       collapsed.push(...texts.filter(isNoise), ...extra);
     }

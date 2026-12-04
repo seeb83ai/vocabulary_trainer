@@ -8,6 +8,7 @@ import (
 	"log"
 	"math/rand"
 	"net/http"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -1256,16 +1257,47 @@ func (h *QuizHandler) ClearDifficult(w http.ResponseWriter, r *http.Request) {
 // order, that can be a transl_to_zh prompt word: a dictionary example
 // sentence ("Bsp.:") or a measure-word annotation ("CL:"/"ZEW:") never can,
 // since it is no translation and can contain the Chinese answer (issue #475).
+// A gloss with Chinese characters ("warum (siehe 为什么)") can show the
+// answer: a gloss without them comes first, else the first gloss with the
+// hanzi parts removed (issue #679).
 // Returns "" when there is none.
 func firstPromptTranslation(langs []string, translations map[string][]string) string {
 	for _, lang := range langs {
 		for _, text := range translations[lang] {
-			if !isNoiseTranslation(text) {
+			if !isNoiseTranslation(text) && !reHan.MatchString(text) {
 				return text
 			}
 		}
 	}
+	for _, lang := range langs {
+		for _, text := range translations[lang] {
+			if isNoiseTranslation(text) {
+				continue
+			}
+			if stripped := stripHanziParts(text); stripped != "" {
+				return stripped
+			}
+		}
+	}
 	return ""
+}
+
+var (
+	reHan       = regexp.MustCompile(`\p{Han}`)
+	reHanParens = regexp.MustCompile(`\s*[(（][^()（）]*\p{Han}[^()（）]*[)）]`)
+	reHanRun    = regexp.MustCompile(`\p{Han}+(?:\|\p{Han}+)*(?:\[[^\]]*\])?`)
+	reSpaces    = regexp.MustCompile(`\s+`)
+)
+
+// stripHanziParts removes the parts of a gloss that contain Chinese
+// characters: a part in parentheses, or a hanzi run with its traditional form
+// and pinyin ("為什麼|为什么[wei4 shen2 me5]"). Mirrors stripHanziParts in
+// frontend/train-answer.js.
+func stripHanziParts(text string) string {
+	text = reHanParens.ReplaceAllString(text, "")
+	text = reHanRun.ReplaceAllString(text, "")
+	text = reSpaces.ReplaceAllString(text, " ")
+	return strings.Trim(text, " ,;:|，；：")
 }
 
 // isNoiseTranslation mirrors isNoise in frontend/train-answer.js.
