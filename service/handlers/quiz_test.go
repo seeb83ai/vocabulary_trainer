@@ -1632,6 +1632,69 @@ func TestQuizNext_TranslToZh_OnlyNoiseTranslations_FallsBackToZhToTransl(t *test
 	}
 }
 
+// TestQuizNext_TranslToZh_PromptHasNoHanzi covers issue #679: a gloss that
+// contains Chinese characters ("warum (siehe 为什么)") can show the answer, so
+// the prompt is a gloss without them, or with the hanzi parts removed.
+func TestQuizNext_TranslToZh_PromptHasNoHanzi(t *testing.T) {
+	cases := []struct {
+		name         string
+		translations []string
+		want         string
+	}{
+		{"prefers a gloss without hanzi", []string{"warum (siehe 为什么)", "how come, 怎么", "why"}, "why"},
+		{"removes a part in parentheses", []string{"warum (siehe 为什么)"}, "warum"},
+		{"removes hanzi with traditional form and pinyin", []string{"see 為什麼|为什么[wei4 shen2 me5]"}, "see"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s := openTestDB(t)
+			ctx := context.Background()
+			r := newRouter(s)
+
+			id := seedWord(t, s, "为什么", "wèishénme", tc.translations)
+			if err := s.AcknowledgeWord(ctx, int64(2), id); err != nil {
+				t.Fatalf("AcknowledgeWord: %v", err)
+			}
+
+			rec := do(t, r, "GET", "/api/quiz/next?mode=transl_to_zh&langs=en", nil)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("want 200, got %d: %s", rec.Code, rec.Body.String())
+			}
+			var card models.QuizCard
+			decodeJSON(t, rec, &card)
+			if card.Mode != models.ModeTranslToZh {
+				t.Fatalf("want mode %s, got %s", models.ModeTranslToZh, card.Mode)
+			}
+			if card.Prompt != tc.want {
+				t.Errorf("want prompt %q, got %q", tc.want, card.Prompt)
+			}
+		})
+	}
+}
+
+// TestQuizNext_TranslToZh_OnlyHanziTranslation_FallsBackToZhToTransl covers
+// issue #679: a gloss that is only hanzi is no prompt.
+func TestQuizNext_TranslToZh_OnlyHanziTranslation_FallsBackToZhToTransl(t *testing.T) {
+	s := openTestDB(t)
+	ctx := context.Background()
+	r := newRouter(s)
+
+	id := seedWord(t, s, "为什么", "wèishénme", []string{"为什么"})
+	if err := s.AcknowledgeWord(ctx, int64(2), id); err != nil {
+		t.Fatalf("AcknowledgeWord: %v", err)
+	}
+
+	rec := do(t, r, "GET", "/api/quiz/next?mode=transl_to_zh&langs=en", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("want 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var card models.QuizCard
+	decodeJSON(t, rec, &card)
+	if card.Mode != models.ModeZhToTransl {
+		t.Errorf("want mode %s, got %s", models.ModeZhToTransl, card.Mode)
+	}
+}
+
 // TestQuizNext_TranslToZh_HidesPinyinTranslation covers issues #464/#481: a
 // translation that is only the word's pinyin ("Nan (Eig, Fam)" for 南 nán)
 // is neither the prompt nor a hint when a real translation exists.

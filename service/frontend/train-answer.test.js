@@ -237,15 +237,32 @@ function isNoise(text) {
   return /^(CL:|Bsp\.:|ZEW:)/.test(text);
 }
 
+// Mirrors train-answer.js. stripHanziParts removes the parts of a gloss that contain Chinese
+// characters: a part in parentheses, or a hanzi run with its traditional form
+// and pinyin ("為什麼|为什么[wei4 shen2 me5]"). Mirrors stripHanziParts in
+// service/handlers/quiz.go (issue #679).
+function stripHanziParts(text) {
+  return text
+    .replace(/\s*[(（][^()（）]*\p{Script=Han}[^()（）]*[)）]/gu, '')
+    .replace(/\p{Script=Han}+(?:\|\p{Script=Han}+)*(?:\[[^\]]*\])?/gu, '')
+    .replace(/\s+/g, ' ')
+    .replace(/^[ ,;:|，；：]+|[ ,;:|，；：]+$/g, '');
+}
+
 function groupTranslationsByLang(translations, extraTranslations, langs, excludeText, dropNoise = false) {
   const shown = [];
   const collapsed = [];
+  // Hanzi in a gloss would show the zh answer too (issue #679).
+  const hideHanzi = list => dropNoise
+    ? list.map(stripHanziParts).filter(txt => txt && txt !== excludeText)
+    : list;
   for (const lang of langs) {
     const texts = ((translations || {})[lang] || []).filter(txt => txt !== excludeText);
     const extra = ((extraTranslations || {})[lang] || []).filter(txt => txt !== excludeText);
-    shown.push(...texts.filter(txt => !isNoise(txt)));
+    const clean = dedupeTranslations(hideHanzi(texts.filter(txt => !isNoise(txt))).map(stripPosTag));
+    shown.push(...clean);
     if (dropNoise) {
-      collapsed.push(...extra.filter(txt => !isNoise(txt)));
+      collapsed.push(...hideHanzi(extra.filter(txt => !isNoise(txt))));
     } else {
       collapsed.push(...texts.filter(isNoise), ...extra);
     }
@@ -316,6 +333,45 @@ describe('groupTranslationsByLang', () => {
       { en: ['hello'] }, { en: ['hi-extra', 'Bsp.: 你好吗？'] }, ['en'], undefined, true
     );
     expect(collapsed).toEqual(['hi-extra']);
+  });
+
+  // Issue #679: on a card that asks for the Chinese, a gloss with hanzi must
+  // not show the answer.
+  it('removes the hanzi parts when dropNoise is set and leaves out the prompt', () => {
+    const { shown, collapsed } = groupTranslationsByLang(
+      { de: ['warum (Adv)', 'warum (siehe 为什么)', 'wieso, 怎么'] }, { de: ['为什么'] }, ['de'], 'warum (Adv)', true
+    );
+    expect(shown).toEqual(['warum', 'wieso']);
+    expect(collapsed).toEqual([]);
+  });
+
+  it('leaves out a gloss that is the prompt after the hanzi parts are removed', () => {
+    const { shown } = groupTranslationsByLang(
+      { en: ['why (see 为什么)', 'how come'] }, {}, ['en'], 'why', true
+    );
+    expect(shown).toEqual(['how come']);
+  });
+
+  it('keeps the hanzi when dropNoise is not set', () => {
+    const { shown } = groupTranslationsByLang({ de: ['warum (siehe 为什么)'] }, {}, ['de']);
+    expect(shown).toEqual(['warum (siehe 为什么)']);
+  });
+});
+
+// ── stripHanziParts (issue #679) ──────────────────────────────────────────────
+// Mirrors train-answer.js and stripHanziParts in service/handlers/quiz.go.
+describe('stripHanziParts', () => {
+  it('removes a part in parentheses with hanzi', () => {
+    expect(stripHanziParts('warum (siehe 为什么)')).toBe('warum');
+    expect(stripHanziParts('warum（siehe 为什么）')).toBe('warum');
+  });
+  it('removes hanzi with the traditional form and pinyin', () => {
+    expect(stripHanziParts('see 為什麼|为什么[wei4 shen2 me5]')).toBe('see');
+    expect(stripHanziParts('how come, 怎么')).toBe('how come');
+  });
+  it('keeps a gloss without hanzi and returns "" for only hanzi', () => {
+    expect(stripHanziParts('why (adv)')).toBe('why (adv)');
+    expect(stripHanziParts('为什么')).toBe('');
   });
 });
 

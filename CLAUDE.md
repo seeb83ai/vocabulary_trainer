@@ -360,6 +360,7 @@ individual rows in `schema_migrations` on first run after the upgrade.
 | `e2e/submitted-answer.spec.js` | Browser tests: the result screen shows the answer the server checked (`your_answer`), not text typed while the answer is checked (component card, word card, landing-page demo) |
 | `e2e/word-is-component.spec.js` | Browser tests: a character that is a word and a component is trained only as the word, the word accepts the component definitions, *More info* shows the component meanings (issue #651) |
 | `e2e/traditional.spec.js` | Browser tests: traditional form in the Vocabulary list (reference, own word char by char, more than one form), edit in the sheet, reset to library; *Show Traditional Chinese* setting (new-word card, Chinese prompt, result, no hint before a to-Chinese answer, Mismatches, disabled without dictionary data); traditional input (on/off) and the traditional block in the character breakdown |
+| `e2e/gloss-hanzi.spec.js` | Browser tests: a gloss with Chinese characters (`warum (siehe 为什么)`) is not the To-Chinese prompt, and the *Also* line removes its hanzi parts (issue #679) |
 | `e2e/mismatches.spec.js` | Browser tests: component-vs-word mismatch detection UI, mismatches page rendering |
 | `e2e/credits.spec.js` | Browser tests: landing footer and Settings link to `/credits`, sources with licenses, license text opens, page language |
 | `e2e-screenshots/capture.spec.js` | On-demand (`make screenshots-readme`): regenerates the 10 README images in `images/` |
