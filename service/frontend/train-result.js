@@ -551,7 +551,7 @@ function renderWordAnswerResult(result, answer) {
         ev.preventDefault();
         const typed = disambigInput.value.trim();
         if (!typed) return;
-        if (isDisambigCorrect(typed, currentCard.mode, result.zh_text, mergeTranslationMaps(result.translations, result.translations_extra))) {
+        if (isDisambigCorrect(typed, currentCard.mode, result.zh_text, mergeTranslationMaps(result.translations, result.translations_extra), result.traditional)) {
           // Correct — upgrade to correct via AcceptCorrect. One request at a
           // time: a second submit would render the correct screen twice.
           if (ev.target.dataset.busy) return;

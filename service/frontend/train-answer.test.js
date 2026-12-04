@@ -1050,9 +1050,9 @@ describe('isZhAnswerMode', () => {
 // ── isDisambigCorrect (issue #624) ──────────────────────────────────────────
 // Mirrors train-answer.js: the answer typed again on the "Other word" and
 // "Same sound, other word" screens.
-function isDisambigCorrect(typed, mode, zhText, translations) {
+function isDisambigCorrect(typed, mode, zhText, translations, traditional = '') {
   if (mode === 'voice_to_transl') return isTransCorrect(typed, translations);
-  return typed.trim().toLowerCase() === (zhText || '').toLowerCase();
+  return isZhCorrect(typed, zhText, traditional);
 }
 
 describe('isDisambigCorrect', () => {
@@ -1060,6 +1060,12 @@ describe('isDisambigCorrect', () => {
     expect(isDisambigCorrect('角', 'voice_to_zh', '角', { en: ['corner'] })).toBe(true);
     expect(isDisambigCorrect('脚', 'voice_to_zh', '角', { en: ['corner'] })).toBe(false);
     expect(isDisambigCorrect('corner', 'transl_to_zh', '角', { en: ['corner'] })).toBe(false);
+  });
+  it('checks the hanzi like the retype gate: punctuation and traditional (issues #677, #678)', () => {
+    expect(isDisambigCorrect('他在哪儿', 'voice_to_zh', '他在哪儿?', { en: ['Where is he?'] })).toBe(true);
+    expect(isDisambigCorrect('他在哪儿？', 'transl_to_zh', '他在哪儿?', { en: ['Where is he?'] })).toBe(true);
+    expect(isDisambigCorrect('她在哪儿', 'voice_to_zh', '他在哪儿?', { en: ['Where is he?'] })).toBe(false);
+    expect(isDisambigCorrect('說話', 'voice_to_zh', '说话', {}, '說話')).toBe(true);
   });
   it('checks the meaning on voice_to_transl cards (issue #624)', () => {
     const tr = { en: ['corner', 'angle'], de: ['Ecke'] };

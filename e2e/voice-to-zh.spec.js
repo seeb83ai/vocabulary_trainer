@@ -139,6 +139,25 @@ test.describe('Voice → Chinese (issue #571)', () => {
     await expect(page.locator('#result-icon')).toHaveText('Correct', { timeout: 5_000 });
   });
 
+  // Issues #677, #678: the answer typed again is checked like the first
+  // answer, so the word's trailing "?" is not needed.
+  test('the answer typed again on the homophone screen does not need the punctuation', async ({ page }) => {
+    const ids = await setupUser(page, 'voice_to_zh', [{ zh: '他在哪儿?', pinyin: 'tā zài nǎr?', en: ['Where is he?'] }]);
+    await addKnownWords(page, [{ zh: '他', pinyin: 'tā', en: ['he'] }, { zh: '她', pinyin: 'tā', en: ['she'] }]);
+    expect(await nextCard(page, 'voice_to_zh', ids)).toBeTruthy();
+
+    await page.goto('/train');
+    await expect(page.locator('#card-area')).toBeVisible({ timeout: 12_000 });
+    await submit(page, '她在哪儿');
+
+    await expect(page.locator('#result-icon')).toHaveText('Same sound, other word');
+    await page.locator('#disambig-input').fill('他在哪儿');
+    await captureForPR(page, 'train-homophone-retype-without-punctuation');
+    await page.locator('#disambig-form button[type="submit"]').click();
+    await expect(page.locator('#result-icon')).toHaveText('Correct', { timeout: 5_000 });
+    await captureForPR(page, 'train-homophone-retype-accepted');
+  });
+
   // Issue #628: on a Voice → Translation card, a meaning with one other word
   // of the same sound ("he" for "she") shows the homophone screen with the
   // hanzi and a replay button.
