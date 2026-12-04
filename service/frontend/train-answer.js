@@ -209,9 +209,9 @@ function isZhAnswerMode(mode) {
 // isDisambigCorrect checks the answer typed again on the "Other word" and
 // "Same sound, other word" screens: the hanzi, or on a voice_to_transl card
 // a meaning of the word (issue #624).
-function isDisambigCorrect(typed, mode, zhText, translations) {
+function isDisambigCorrect(typed, mode, zhText, translations, traditional = '') {
   if (mode === 'voice_to_transl') return isTransCorrect(typed, translations);
-  return typed.trim().toLowerCase() === (zhText || '').toLowerCase();
+  return isZhCorrect(typed, zhText, traditional);
 }
 
 function wrongRetypeFieldsForCard(retryMode, cardMode) {
