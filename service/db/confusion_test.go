@@ -1286,3 +1286,69 @@ func TestDetectConfusion_VoiceToTransl_SameSoundOnly(t *testing.T) {
 		t.Error("zh_to_transl: want a confusion")
 	}
 }
+
+// A word the learner marked as known (edit sheet, or an import with
+// import_mode "known" such as the onboarding "below-start words") was never
+// trained, but it is known. Its translations must still count as a mismatch
+// (CLAUDE.md: "Known words still count in confusion/mismatch detection").
+func TestDetectConfusion_KnownWord_Found(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		mode, answer string
+	}{
+		{models.ModeZhToTransl, "Buch"},
+		{models.ModeZhPinyinToTransl, "Buch"},
+		{models.ModeTranslToZh, "Buch"},
+		{models.ModeTranslToZh, "书"},
+	} {
+		t.Run(tc.mode+"/"+tc.answer, func(t *testing.T) {
+			s := openTestDB(t)
+			zhID, err := s.CreateWord(ctx, 2, models.CreateWordRequest{
+				ZhText: "鞋", Pinyin: "xié", Translations: map[string][]string{"de": {"Schuh"}},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			bookID, err := s.CreateWord(ctx, 2, models.CreateWordRequest{
+				ZhText: "书", Pinyin: "shū", Translations: map[string][]string{"de": {"Buch"}},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := s.SetWordKnown(ctx, 2, bookID, true); err != nil {
+				t.Fatal(err)
+			}
+
+			got, found, err := s.DetectConfusion(ctx, 2, zhID, tc.answer, tc.mode, []string{"de"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !found || got != bookID {
+				t.Errorf("found=%v id=%d, want the known word %d", found, got, bookID)
+			}
+		})
+	}
+}
+
+// A trained library reference gets its glosses from the library word
+// (user_translations view). A wrong answer that is such a gloss is a mismatch.
+func TestDetectConfusion_TrainedLibraryReference_Found(t *testing.T) {
+	s := openTestDB(t)
+	ctx := context.Background()
+	lib := seedLibraryWord(t, s, "书", "shū", map[string][]string{"en": {"book"}, "de": {"Buch"}})
+	ids, err := s.CreateReferences(ctx, 2, []int64{lib}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := ids[0]
+	markWordTrained(t, s, ref)
+	zhID := seedWord(t, s, "鞋", "xié", []string{"Schuh"})
+
+	got, found, err := s.DetectConfusion(ctx, 2, zhID, "Buch", models.ModeZhToTransl, []string{"de"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !found || got != ref {
+		t.Errorf("found=%v id=%d, want the reference %d", found, got, ref)
+	}
+}

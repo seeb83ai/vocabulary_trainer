@@ -20,12 +20,13 @@ import (
 // that has never actually been trained (repetitions = 0, first_seen_at NULL,
 // the default state right after CreateWord/initSM2) must not be reported as
 // a confusion just because its translation text happens to match (#403).
+// A word marked as known (is_known = 1) counts even when it was never trained.
 const zhToTranslConfusionQuery = `
 	SELECT t.zh_word_id, w.text, COALESCE(wz.pinyin, '') FROM words wz
 	JOIN sm2_progress p ON p.word_id = wz.id
 	JOIN user_translations t ON t.zh_word_id = wz.id
 	JOIN words w ON w.id = t.translation_word_id
-	WHERE wz.user_id = ? AND wz.language = 'zh' AND wz.id != ? AND p.first_seen_at IS NOT NULL`
+	WHERE wz.user_id = ? AND wz.language = 'zh' AND wz.id != ? AND (p.first_seen_at IS NOT NULL OR p.is_known = 1)`
 
 // translToZhConfusionQuery is zhToTranslConfusionQuery restricted to
 // translation words in one of the given languages (for transl_to_zh
@@ -38,7 +39,7 @@ func translToZhConfusionQuery(langPlaceholders string) string {
 	JOIN sm2_progress p ON p.word_id = wz.id
 	JOIN user_translations t ON t.zh_word_id = wz.id
 	JOIN words w ON w.id = t.translation_word_id
-	WHERE wz.user_id = ? AND wz.language = 'zh' AND w.language IN (` + langPlaceholders + `) AND wz.id != ? AND p.first_seen_at IS NOT NULL`
+	WHERE wz.user_id = ? AND wz.language = 'zh' AND w.language IN (` + langPlaceholders + `) AND wz.id != ? AND (p.first_seen_at IS NOT NULL OR p.is_known = 1)`
 }
 
 // DetectConfusion checks if the user's wrong answer matches a different known word.
@@ -106,7 +107,7 @@ func (s *Store) DetectConfusion(ctx context.Context, userID, zhWordID int64, ans
 			JOIN sm2_progress p ON p.word_id = w.id
 			WHERE w.language = 'zh' AND LOWER(TRIM(w.text)) = ?
 			  AND w.id != ? AND w.user_id = ?
-			  AND p.first_seen_at IS NOT NULL
+			  AND (p.first_seen_at IS NOT NULL OR p.is_known = 1)
 			LIMIT 1`, normalized, zhWordID, userID).Scan(&confusedWithID)
 		if err != nil && err != sql.ErrNoRows {
 			return 0, false, fmt.Errorf("lookup confusion: %w", err)
