@@ -774,8 +774,14 @@ func (s *Store) GetComponentList(ctx context.Context, userID int64, search strin
 		LEFT JOIN hanzi_decomposition hd ON hd.character = cp.character
 		LEFT JOIN hanzi_decomposition_translation hdt_en
 		       ON hdt_en.character = cp.character AND hdt_en.lang = 'EN'
+		      AND (hdt_en.user_id = cp.user_id OR (hdt_en.user_id IS NULL AND NOT EXISTS (
+		           SELECT 1 FROM hanzi_decomposition_translation o
+		           WHERE o.character = cp.character AND o.lang = 'EN' AND o.user_id = cp.user_id)))
 		LEFT JOIN hanzi_decomposition_translation hdt_de
 		       ON hdt_de.character = cp.character AND hdt_de.lang = 'DE'
+		      AND (hdt_de.user_id = cp.user_id OR (hdt_de.user_id IS NULL AND NOT EXISTS (
+		           SELECT 1 FROM hanzi_decomposition_translation o
+		           WHERE o.character = cp.character AND o.lang = 'DE' AND o.user_id = cp.user_id)))
 		LEFT JOIN words w ON w.text = cp.character AND w.user_id = cp.user_id AND w.language = 'zh'
 		WHERE cp.user_id = ?`+whereExtra+`
 		ORDER BY cp.due_date ASC
