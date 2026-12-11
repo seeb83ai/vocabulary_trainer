@@ -1508,6 +1508,97 @@ func TestGetComponentList_BasicAndSearch(t *testing.T) {
 	}
 }
 
+// TestGetComponentList_SearchAllLanguages covers issue #683: the search must
+// match the German definition and the user's own overrides, not only the
+// shared English definition. Other users' overrides must not match.
+func TestGetComponentList_SearchAllLanguages(t *testing.T) {
+	s := openTestDB(t)
+	ctx := context.Background()
+	seedHanziDef(t, s, "心", "heart; mind")
+	seedHanziDef(t, s, "日", "sun; day")
+	seedHanziDef(t, s, "女", "woman; female")
+	if _, err := s.db.Exec(
+		`INSERT INTO hanzi_decomposition_translation (character, lang, definition) VALUES ('心', 'DE', 'Herz; Geist')`,
+	); err != nil {
+		t.Fatalf("seed DE: %v", err)
+	}
+	past := time.Now().Add(-time.Hour)
+	for _, c := range []string{"心", "日", "女"} {
+		s.InsertComponentProgressForTest(ctx, int64(2), c, past)
+	}
+	if err := s.StoreComponentTranslation(ctx, 2, "日", "de", "Sonne; Tag"); err != nil {
+		t.Fatalf("override: %v", err)
+	}
+	if err := s.StoreComponentTranslation(ctx, 2, "女", "en", "lady"); err != nil {
+		t.Fatalf("override: %v", err)
+	}
+	if err := s.StoreComponentTranslation(ctx, 1, "女", "de", "Sonnenfrau"); err != nil {
+		t.Fatalf("other user override: %v", err)
+	}
+
+	cases := []struct {
+		search string
+		want   []string
+	}{
+		{"geist", []string{"心"}}, // shared DE definition, other case
+		{"Sonne", []string{"日"}}, // own DE override; other user's override ignored
+		{"lady", []string{"女"}},  // own EN override
+		{"female", nil},          // shared EN text replaced by the own override
+		{"sun", []string{"日"}},   // shared EN still found
+	}
+	for _, c := range cases {
+		items, total, err := s.GetComponentList(ctx, 2, c.search, 1, 20, false)
+		if err != nil {
+			t.Fatalf("search %q: %v", c.search, err)
+		}
+		var got []string
+		for _, it := range items {
+			got = append(got, it.Character)
+		}
+		if total != len(c.want) || strings.Join(got, ",") != strings.Join(c.want, ",") {
+			t.Errorf("search %q: want %v (total %d), got %v (total %d)", c.search, c.want, len(c.want), got, total)
+		}
+	}
+}
+
+// TestGetComponentList_ShowsOwnDefinitionOnce: a component with edited
+// definitions (by the user or by another user) shows once, with the user's
+// own definition, else the shared default.
+func TestGetComponentList_ShowsOwnDefinitionOnce(t *testing.T) {
+	s := openTestDB(t)
+	ctx := context.Background()
+	seedHanziDef(t, s, "女", "woman; female")
+	if _, err := s.db.Exec(
+		`INSERT INTO hanzi_decomposition_translation (character, lang, definition) VALUES ('女', 'DE', 'Frau')`,
+	); err != nil {
+		t.Fatalf("seed DE: %v", err)
+	}
+	s.InsertComponentProgressForTest(ctx, 2, "女", time.Now().Add(-time.Hour))
+	if err := s.StoreComponentTranslation(ctx, 2, "女", "en", "lady"); err != nil {
+		t.Fatalf("own override: %v", err)
+	}
+	if err := s.StoreComponentTranslation(ctx, 1, "女", "en", "other"); err != nil {
+		t.Fatalf("other user EN override: %v", err)
+	}
+	if err := s.StoreComponentTranslation(ctx, 1, "女", "de", "Dame"); err != nil {
+		t.Fatalf("other user DE override: %v", err)
+	}
+
+	items, total, err := s.GetComponentList(ctx, 2, "", 1, 20, false)
+	if err != nil {
+		t.Fatalf("GetComponentList: %v", err)
+	}
+	if total != 1 || len(items) != 1 {
+		t.Fatalf("want 1 item (total 1), got %d items (total %d): %+v", len(items), total, items)
+	}
+	if items[0].DefinitionEN != "lady" {
+		t.Errorf("want own EN definition 'lady', got %q", items[0].DefinitionEN)
+	}
+	if items[0].DefinitionDE != "Frau" {
+		t.Errorf("want shared DE definition 'Frau', got %q", items[0].DefinitionDE)
+	}
+}
+
 // TestGetComponentList_UsesCharLangIndex guards against the search-is-slow
 // regression: the LEFT JOINs to hanzi_decomposition_translation must be able
 // to use an index on (character, lang), not fall back to a full table scan.
