@@ -730,7 +730,15 @@ func (s *Store) GetComponentList(ctx context.Context, userID int64, search strin
 	var args []any
 	whereExtra := ""
 	if search != "" {
-		whereExtra += " AND (cp.character LIKE ? OR LOWER(hdt_en.definition) LIKE LOWER(?))"
+		// Match the definitions the user sees in any language: the user's own
+		// override, else the shared default.
+		whereExtra += ` AND (cp.character LIKE ? OR EXISTS (
+			SELECT 1 FROM hanzi_decomposition_translation t
+			WHERE t.character = cp.character
+			  AND (t.user_id = cp.user_id OR (t.user_id IS NULL AND NOT EXISTS (
+			       SELECT 1 FROM hanzi_decomposition_translation o
+			       WHERE o.character = t.character AND o.lang = t.lang AND o.user_id = cp.user_id)))
+			  AND LOWER(t.definition) LIKE LOWER(?)))`
 		like := "%" + search + "%"
 		args = append(args, like, like)
 	}
@@ -743,8 +751,6 @@ func (s *Store) GetComponentList(ctx context.Context, userID int64, search strin
 	err := s.db.QueryRowContext(ctx, `
 		SELECT COUNT(*)
 		FROM component_progress cp
-		LEFT JOIN hanzi_decomposition_translation hdt_en
-		       ON hdt_en.character = cp.character AND hdt_en.lang = 'EN'
 		WHERE cp.user_id = ?`+whereExtra,
 		countArgs...,
 	).Scan(&total)
