@@ -21,6 +21,8 @@ When more than one never-seen word is eligible to be introduced, the app picks w
 1. **Compound prerequisites.** If an unseen multi-character word is made up of substrings that are themselves existing, not-yet-introduced words in your vocabulary, the app introduces those component words first. For example, if your vocabulary contains 还, 可以, and 还可以, the app introduces 还 and 可以 before 还可以. Once every component word has been introduced, the compound is no longer held back.
 2. **Word frequency.** Among words with the same priority under rule 1, the app prefers the more frequently used word, using a bundled frequency ranking that's imported automatically (see [Word-frequency import](data-import.md#word-frequency-import)). Words without a frequency ranking sort after ranked ones. Ties fall back to the existing due-date ordering.
 
+**Single characters you already know as a component.** A single-character word whose character you already learned as a component gets no new-word screen. The app marks it as seen, and it goes into the normal reviews. The app does this only for words of the tags you train now. A word of an inactive tag stays unseen until you train its tag.
+
 Both rules only reorder *which* new word is shown next — they never change the [daily new-word cap](#daily-new-word-cap), [baseline gates](#baseline-gates), or [cooldown](#cooldown-between-new-words) behavior.
 
 ### Baseline gates
