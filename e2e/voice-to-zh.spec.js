@@ -220,14 +220,14 @@ test.describe('Voice → Chinese (issue #571)', () => {
     await expect(page.locator('#result-icon')).toHaveText('Correct', { timeout: 5_000 });
   });
 
-  // Issue #655: on a Voice → Translation card for 段 duàn, "fast" (爱 ài, 快
-  // kuài) is a normal wrong answer, although 快 sounds like 块 kuài, which also
+  // Issue #655: on a Voice → Translation card for 段 duàn, "fast" (快 kuài) is
+  // not the "Same sound" screen, although 快 sounds like 块 kuài, which also
   // means "piece". On a 块 card, the box shows 快, the word with the same sound.
-  test('Voice → Translation: a meaning of words with other pinyin is a normal wrong answer', async ({ page }) => {
+  // Issue #686: it is still a mix-up with 快, like on the other card modes.
+  test('Voice → Translation: a meaning of a word with other pinyin is a mix-up, not the same sound', async ({ page }) => {
     await setupUser(page, 'voice_to_transl', [{ zh: '段', pinyin: 'duàn', en: ['section', 'piece'] }]);
     await addTrainedKnownWords(page, [
       { zh: '块', pinyin: 'kuài', en: ['piece'] },
-      { zh: '爱', pinyin: 'ài', en: ['love', 'fast'] },
       { zh: '快', pinyin: 'kuài', en: ['fast'] },
     ]);
     await page.route('**/api/audio/**', route => route.fulfill({ status: 200, contentType: 'audio/mpeg', body: Buffer.alloc(0) }));
@@ -236,10 +236,14 @@ test.describe('Voice → Chinese (issue #571)', () => {
     await expect(page.locator('#card-area')).toBeVisible({ timeout: 12_000 });
     await submit(page, 'fast');
 
-    await expect(page.locator('#result-icon')).toHaveText('Not quite');
+    await expect(page.locator('#result-icon')).toHaveText('That’s a different word');
     await expect(page.locator('#disambig-input')).toHaveCount(0);
-    await expect(page.locator('#result-area')).not.toContainText('爱');
-    await expect(page.locator('#result-area')).not.toContainText('快');
+    await expect(page.locator('#result-mixup')).toContainText('快');
+    await captureForPR(page, 'train-voice-mixup-other-sound');
+
+    const mismatches = await page.request.get('/api/mismatches');
+    expect(mismatches.ok()).toBeTruthy();
+    expect(JSON.stringify(await mismatches.json())).toContain('快');
   });
 
   test('Voice → Translation: the box shows the word with the same sound', async ({ page }) => {

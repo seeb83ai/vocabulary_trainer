@@ -1207,8 +1207,8 @@ func TestQuizAnswer_VoiceToTranslHomophone(t *testing.T) {
 // voice_to_transl card, a one-word answer is a homophone only when a word with
 // that meaning sounds like the card word, not like another word that shares a
 // meaning with the card (段 duàn and 块 kuài are both "piece", 快 is kuài). The
-// "you typed" box shows the word with the same sound, and no box is shown for
-// a word with other pinyin.
+// "you typed" box shows the word with the same sound. A word with other
+// pinyin is a normal mix-up box, not the homophone screen (issue #686).
 func TestQuizAnswer_VoiceToTranslHomophoneOfCard(t *testing.T) {
 	s := openTestDB(t)
 	duan := seedWord(t, s, "段", "duàn", []string{"section", "piece"})
@@ -1223,8 +1223,7 @@ func TestQuizAnswer_VoiceToTranslHomophoneOfCard(t *testing.T) {
 		homophone    bool
 		confusedWith string
 	}{
-		{duan, "fast", false, ""},
-		{duan, "love", false, ""},
+		{duan, "love", false, "爱"},
 		{kuai, "fast", true, "快"},
 	}
 	for _, c := range cases {
