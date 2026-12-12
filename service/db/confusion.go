@@ -62,8 +62,9 @@ func (s *Store) DetectConfusion(ctx context.Context, userID, zhWordID int64, ans
 		// it falls back to zh_to_transl, so the typed answer may be in any language.
 		// Go-level matching also handles SQLite LOWER() not folding non-ASCII (umlauts)
 		// and slash-separated alternatives (e.g. "dog / hound").
-		// On voice_to_transl only a word with the card's pinyin counts: the user
-		// heard the sound (issue #655).
+		// On voice_to_transl a word with the card's pinyin is preferred: the user
+		// heard the sound (issue #655). A word with other pinyin still counts
+		// when there is none (issue #686).
 		var cardPinyin string
 		if mode == models.ModeVoiceToTransl {
 			if err := s.db.QueryRowContext(ctx, `SELECT COALESCE(pinyin, '') FROM words WHERE id = ?`, zhWordID).Scan(&cardPinyin); err != nil {
@@ -78,26 +79,28 @@ func (s *Store) DetectConfusion(ctx context.Context, userID, zhWordID int64, ans
 			return 0, false, fmt.Errorf("lookup confusion: %w", qErr)
 		}
 		defer rows.Close()
+		var otherSoundID int64
 		for rows.Next() {
 			var zhID int64
 			var text, pinyin string
 			if sErr := rows.Scan(&zhID, &text, &pinyin); sErr != nil {
 				return 0, false, fmt.Errorf("scan confusion: %w", sErr)
 			}
-			if mode == models.ModeVoiceToTransl && !sm2.SamePinyin(pinyin, cardPinyin) {
+			if !sm2.MayMatch(text, normalized) || !slices.Contains(sm2.ExpandVariants(text), normalized) {
 				continue
 			}
-			if !sm2.MayMatch(text, normalized) {
-				continue
+			if mode != models.ModeVoiceToTransl || sm2.SamePinyin(pinyin, cardPinyin) {
+				_ = rows.Close()
+				return zhID, true, nil
 			}
-			for _, v := range sm2.ExpandVariants(text) {
-				if v == normalized {
-					_ = rows.Close()
-					return zhID, true, nil
-				}
+			if otherSoundID == 0 {
+				otherSoundID = zhID
 			}
 		}
-		return 0, false, rows.Err()
+		if err := rows.Err(); err != nil {
+			return 0, false, err
+		}
+		return otherSoundID, otherSoundID != 0, nil
 
 	case models.ModeTranslToZh, models.ModeVoiceToZh:
 		// First: find a ZH word whose text matches the answer (user typed Chinese).

@@ -1253,14 +1253,16 @@ func BenchmarkDetectConfusion(b *testing.B) {
 	}
 }
 
-// TestDetectConfusion_VoiceToTransl_SameSoundOnly covers issue #655: on a
-// voice_to_transl card only a word with the card's pinyin is a confusion, and
-// it is preferred over an earlier word with the same meaning and other sound.
-func TestDetectConfusion_VoiceToTransl_SameSoundOnly(t *testing.T) {
+// TestDetectConfusion_VoiceToTransl_SameSoundPreferred covers issues #655 and
+// #686: on a voice_to_transl card a word with the card's pinyin is preferred
+// over an earlier word with the same meaning and other sound. A word with
+// other pinyin is still a confusion when no word has the card's pinyin.
+func TestDetectConfusion_VoiceToTransl_SameSoundPreferred(t *testing.T) {
 	s := openTestDB(t)
 	duan := seedWord(t, s, "段", "duàn", []string{"section"})
 	kuaiPiece := seedWord(t, s, "块", "kuài", []string{"piece"})
-	markWordTrained(t, s, seedWord(t, s, "爱", "ài", []string{"love", "fast"}))
+	ai := seedWord(t, s, "爱", "ài", []string{"love", "fast"})
+	markWordTrained(t, s, ai)
 	kuaiFast := seedWord(t, s, "快", "kuài", []string{"fast"})
 	markWordTrained(t, s, kuaiFast)
 	ctx := context.Background()
@@ -1273,17 +1275,12 @@ func TestDetectConfusion_VoiceToTransl_SameSoundOnly(t *testing.T) {
 		t.Errorf("块 card: want 快 (%d), got found=%v id=%d", kuaiFast, found, got)
 	}
 
-	if _, found, err := s.DetectConfusion(ctx, int64(2), duan, "fast", models.ModeVoiceToTransl, []string{"en"}); err != nil {
+	got, found, err = s.DetectConfusion(ctx, int64(2), duan, "love", models.ModeVoiceToTransl, []string{"en"})
+	if err != nil {
 		t.Fatal(err)
-	} else if found {
-		t.Error("段 card: a meaning of words with other pinyin must not be a confusion")
 	}
-
-	// Other modes still find a word with other pinyin.
-	if _, found, err := s.DetectConfusion(ctx, int64(2), duan, "fast", models.ModeZhToTransl, []string{"en"}); err != nil {
-		t.Fatal(err)
-	} else if !found {
-		t.Error("zh_to_transl: want a confusion")
+	if !found || got != ai {
+		t.Errorf("段 card: want 爱 (%d) with other pinyin, got found=%v id=%d", ai, found, got)
 	}
 }
 
