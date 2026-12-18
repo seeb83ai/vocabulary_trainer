@@ -181,7 +181,12 @@ function escHtml(s) {
 function renderCharDecomposition(charData) {
   let html = `<div class="p-3 bg-gray-50 border border-gray-200 rounded-xl mb-2">`;
   html += `<div class="flex items-baseline gap-2 mb-1">`;
+  html += `<span class="flex flex-col items-center">`;
   html += `<span class="text-2xl font-bold">${escHtml(charData.character)}</span>`;
+  if (charData.pinyin && charData.pinyin.length > 0) {
+    html += `<span class="decompose-char-pinyin text-xs text-gray-500">${escHtml(charData.pinyin.join(' / '))}</span>`;
+  }
+  html += `</span>`;
   if (charData.radical) {
     html += `<span class="text-sm text-gray-400">${escHtml(charData.radical)}</span>`;
   }
@@ -251,6 +256,28 @@ describe('renderCharDecomposition component pinyin', () => {
     });
     expect(html).not.toContain('háng');
     expect(html).toContain('woman');
+  });
+});
+
+describe('renderCharDecomposition character pinyin (issue #693)', () => {
+  it('shows the pinyin of the character below it', () => {
+    const html = renderCharDecomposition({ character: '声', pinyin: ['shēng'], components: [] });
+    expect(html).toContain('<span class="decompose-char-pinyin text-xs text-gray-500">shēng</span>');
+  });
+
+  it('joins more than one reading with " / "', () => {
+    const html = renderCharDecomposition({ character: '行', pinyin: ['xíng', 'háng'] });
+    expect(html).toContain('>xíng / háng</span>');
+  });
+
+  it('shows no pinyin element when the character has no pinyin', () => {
+    expect(renderCharDecomposition({ character: '么' })).not.toContain('decompose-char-pinyin');
+    expect(renderCharDecomposition({ character: '么', pinyin: [] })).not.toContain('decompose-char-pinyin');
+  });
+
+  it('escapes the pinyin', () => {
+    const html = renderCharDecomposition({ character: '声', pinyin: ['<b>'] });
+    expect(html).toContain('&lt;b&gt;');
   });
 });
 

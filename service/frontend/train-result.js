@@ -967,7 +967,12 @@ function showComponentResult(resp) {
 function renderCharDecomposition(charData) {
   let html = `<div class="p-3 bg-gray-50 border border-gray-200 rounded-xl mb-2">`;
   html += `<div class="flex items-baseline gap-2 mb-1">`;
+  html += `<span class="flex flex-col items-center">`;
   html += `<span class="text-2xl font-bold">${escHtml(charData.character)}</span>`;
+  if (charData.pinyin && charData.pinyin.length > 0) {
+    html += `<span class="decompose-char-pinyin text-xs text-gray-500">${escHtml(charData.pinyin.join(' / '))}</span>`;
+  }
+  html += `</span>`;
   if (charData.radical) {
     html += `<span class="text-sm text-gray-400">${escHtml(t('decompose.radical', { r: charData.radical }))}</span>`;
   }
