@@ -533,6 +533,7 @@ func main() {
 				"vocab-sentences.js",
 				"import-lists.js",
 				"vocab-import.js",
+				"anki-import.js",
 				"vocab-download.js",
 				"vocab-components.js",
 			},
