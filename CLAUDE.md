@@ -298,6 +298,7 @@ individual rows in `schema_migrations` on first run after the upgrade.
 | `service/frontend/vocab-tags.js` | Tag autocomplete for the edit form |
 | `service/frontend/import-lists.js` | Shared library-list import helpers (multi-select, HSK version quick start, import job polling and progress) for onboarding, the train page banner and Vocabulary → Import |
 | `service/frontend/vocab-import.js` | CSV upload and tag-based import |
+| `service/frontend/anki-import.js` | Anki deck import dialog (builds its own markup, `openAnkiImport({onDone})`): upload once, field mapping per note type, review list with check boxes and edits, add/replace for existing words; pure helpers `splitAnkiTranslations`, `ankiLangs`, `ankiRowsFromNotes`, `ankiImportPayload` |
 | `service/frontend/vocab-sentences.js` | Generate sentences tab (tag selection, results with check boxes, add with a `_s` tag), `normalizeSentenceTag`, `sentenceWordPayload` |
 | `service/frontend/texts.html`, `service/frontend/texts.js` | Reading page: text list (states, sort, focus filter, retry, delete), generate sheet, reader (pinyin/translation on/off/tap, word popup), player (play all, repeat, slow 0.7×); pure helpers `subtitleVisible`, `nextPlayable`, `textStatusLabel`, `generatePayload` |
 | `service/frontend/vocab-download.js` | Vocabulary export/download |
@@ -344,6 +345,7 @@ individual rows in `schema_migrations` on first run after the upgrade.
 | `e2e/stats-redesign.spec.js` | Browser tests: Stats summary tiles (streak vs training time), Levels bar + rows incl. Unseen, folded table, segmented tabs, phone layout |
 | `e2e/train-redesign.spec.js` | Browser tests: Train session bar + session sheet, tier chip, More info box, mix-up layout, new-word card, inline match game, all-done week grid, error card |
 | `e2e/shell.spec.js` | Browser tests: app shell (desktop sidebar, phone tab bar + More sheet, 4-tab variant), app language in Settings |
+| `e2e/anki-import.spec.js` | Browser tests: Anki deck import from the Import tab and the ⋯ menu (real `.apkg` from `service/db/testdata/`), guessed field mapping, unchecked suspended notes, edit and uncheck rows, mapping change, existing words (badge, replace), phone layout |
 | `e2e/csv-upload.spec.js` | Browser tests: CSV upload dialog — default translation source, per-row `source` column, invalid rows skipped |
 | `e2e/skip-after-wrong.spec.js` | Browser tests: *Skip for today* on the wrong-answer screen after 3 wrong answers in a row on a card; a correct or accepted answer resets the count |
 | `e2e/flag-review.spec.js` | Browser tests: *Flag for review* on the result screen shows a flag set before and removes it on a second click |

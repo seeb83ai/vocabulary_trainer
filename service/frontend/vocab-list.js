@@ -643,6 +643,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // CSV upload modal
   $('csv-upload-btn').addEventListener('click', () => { toggleVocabMenu(false); openCsvUploadModal(); });
+  const openAnki = () => openAnkiImport({ onDone: () => { loadWords(); loadTags(); } });
+  $('anki-upload-btn').addEventListener('click', () => { toggleVocabMenu(false); openAnki(); });
+  $('import-anki-btn').addEventListener('click', openAnki);
   $('csv-upload-cancel-btn').addEventListener('click', closeCsvUploadModal);
   $('csv-upload-modal').addEventListener('click', e => {
     if (e.target === $('csv-upload-modal')) closeCsvUploadModal();

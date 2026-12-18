@@ -25,6 +25,7 @@
           <div id="vocab-menu" class="vb-menu hidden" role="menu">
             <button id="download-btn" type="button" role="menuitem" class="vb-menu-item" data-i18n="download.title">Download vocabulary</button>
             <button id="csv-upload-btn" type="button" role="menuitem" class="vb-menu-item" data-i18n="vocab.uploadCsv">Upload CSV</button>
+            <button id="anki-upload-btn" type="button" role="menuitem" class="vb-menu-item" data-i18n="anki.menu">Import Anki deck</button>
             <button id="open-tags-btn" type="button" role="menuitem" class="vb-menu-item" data-i18n="vocab.manageTags">Manage tags</button>
             <button id="open-sentences-btn" type="button" role="menuitem" class="vb-menu-item" data-i18n="sent.menu">Generate sentences</button>
           </div>
@@ -252,6 +253,14 @@
 
         <!-- Step 1: pick a tag -->
         <div id="import-step1">
+          <!-- Anki deck file -->
+          <div class="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-gray-200 p-3">
+            <div class="min-w-0">
+              <div class="text-sm font-medium text-gray-700" data-i18n="anki.cardTitle">From an Anki deck</div>
+              <div class="text-xs text-gray-500" data-i18n="anki.cardText">Upload an .apkg file, check the words, then import them.</div>
+            </div>
+            <button id="import-anki-btn" type="button" class="ui-btn ui-btn-secondary" data-i18n="anki.cardButton">Choose .apkg file</button>
+          </div>
           <!-- Lists the user imported: sync new words, removed words, library changes -->
           <div id="import-my-lists" class="hidden mb-4 rounded-lg border border-gray-200 p-3">
             <div class="text-sm font-medium text-gray-700 mb-2" data-i18n="import.myLists">Your lists</div>
