@@ -291,13 +291,14 @@ individual rows in `schema_migrations` on first run after the upgrade.
 | `service/frontend/train-result.js` | Answer-result rendering, character decomposition |
 | `service/frontend/train-matchgame.js` | Post-answer match-game widget |
 | `service/frontend/train-card.js` | Core load/show/submit quiz loop, page state, init |
-| `service/frontend/onboarding-wizard.js` | First-vocabulary-setup wizard on the Train empty state (HSK version → level → optional topics → pace/preferences, then import) and the shared-library picker ("Import my own list instead") |
+| `service/frontend/onboarding-wizard.js` | First-vocabulary-setup wizard on the Train empty state (HSK version → level → optional topics → pace/preferences, then import) and the shared-library picker ("Import my own list instead", with *Upload CSV* / *Import Anki deck*; `wizardFileLangs` picks the meaning languages of the file) |
 | `service/frontend/app.css` | Shared shell styles (self-hosted Plus Jakarta Sans / Noto Sans SC subset from `service/frontend/fonts/`) and wizard styles |
 | `service/frontend/vocab-list.js` | Word table/pagination/filters, page init |
 | `service/frontend/vocab-form.js` | Add/edit/delete word form, translate/pinyin lookup |
 | `service/frontend/vocab-tags.js` | Tag autocomplete for the edit form |
 | `service/frontend/import-lists.js` | Shared library-list import helpers (multi-select, HSK version quick start, import job polling and progress) for onboarding, the train page banner and Vocabulary → Import |
-| `service/frontend/vocab-import.js` | CSV upload and tag-based import |
+| `service/frontend/vocab-import.js` | Tag-based import from the shared library (Import tab) |
+| `service/frontend/csv-upload.js` | CSV upload dialog (builds its own markup, `openCsvUploadModal({onDone})`, loads the tag list itself) for Vocabulary and the onboarding library screen; pure helper `csvHeaderLangs` |
 | `service/frontend/anki-import.js` | Anki deck import dialog (builds its own markup, `openAnkiImport({onDone})`): upload once, field mapping per note type, review list with check boxes and edits, add/replace for existing words; pure helpers `splitAnkiTranslations`, `ankiLangs`, `ankiRowsFromNotes`, `ankiImportPayload` |
 | `service/frontend/vocab-sentences.js` | Generate sentences tab (tag selection, results with check boxes, add with a `_s` tag), `normalizeSentenceTag`, `sentenceWordPayload` |
 | `service/frontend/texts.html`, `service/frontend/texts.js` | Reading page: text list (states, sort, focus filter, retry, delete), generate sheet, reader (pinyin/translation on/off/tap, word popup), player (play all, repeat, slow 0.7×); pure helpers `subtitleVisible`, `nextPlayable`, `textStatusLabel`, `generatePayload` |
@@ -337,7 +338,7 @@ individual rows in `schema_migrations` on first run after the upgrade.
 | `e2e/pwned-password.spec.js` | Browser tests: leaked password blocked on registration and password change (browser and server check), login warning with *Change password* / *Continue* |
 | `e2e/vocab.spec.js` | Browser tests: word list, add word, delete word |
 | `e2e/quiz.spec.js` | Browser tests: quiz card display, answer submission, next card |
-| `e2e/onboarding.spec.js` | Browser tests: setup wizard (4 steps, topics, known/review below-start words, saved settings), shared-library picker (any/all tags), training starts while the import runs |
+| `e2e/onboarding.spec.js` | Browser tests: setup wizard (4 steps, topics, known/review below-start words, saved settings), shared-library picker (any/all tags), CSV upload and Anki import from the library screen, training starts while the import runs |
 | `e2e/import.spec.js` | Browser tests: Vocabulary → Import multi-select, tagging words the user already has, live import progress, library references (languages from settings, private edits), Your lists (update, include removed, library changes); runs the CLI tools against the E2E DB (`E2E_DB_PATH`) |
 | `e2e/vocab-redesign.spec.js` | Browser tests: Vocabulary header/summary, filter chips, More filters + sort, row list, Add/Edit sheet (known/reset/delete), ⋯ menu, phone layout |
 | `e2e/library-redesign.spec.js` | Browser tests: Mismatches cards + client-side sort + count pill + empty state; Mnemonics tabs with filled counts, actor groups, auto-save (HMM API mocked) |
