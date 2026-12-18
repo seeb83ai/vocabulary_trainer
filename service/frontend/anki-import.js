@@ -307,7 +307,7 @@ async function runAnkiImport() {
     });
     result.textContent = t('anki.done', { imported: data.imported, updated: data.updated, skipped: data.skipped });
     result.className = 'text-sm text-green-600';
-    if (ankiState.onDone) ankiState.onDone(data);
+    if (ankiState.onDone) ankiState.onDone(data, { tags: payload.tags, langs: ankiLangs(ankiState.noteTypes) });
   } catch (err) {
     result.textContent = err.message;
     result.className = 'text-sm text-red-600';
