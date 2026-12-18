@@ -251,6 +251,7 @@ body { font-family: 'Plus Jakarta Sans', 'Noto Sans SC', system-ui, sans-serif; 
 .wz-none { margin: 6px 0 0; font-size: 13.5px; color: #6b7280; }
 
 /* Library screen */
+.wz-own-file { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 20px; }
 .wz-lib-head { padding-top: clamp(20px,4vw,32px); }
 .wz-lib-back { display: inline-flex; align-items: center; gap: 6px; font-size: 13.5px; padding: 6px 0; }
 .wz-lib-title { margin-top: 10px; }

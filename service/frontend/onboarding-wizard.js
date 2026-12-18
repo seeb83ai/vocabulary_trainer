@@ -74,6 +74,13 @@ function wizardSettingsPatch(current, choices) {
 
 // wizardLangSettings turns the "Meaning in" choice into the primary and
 // secondary language, which decide the translations of library words.
+// wizardFileLangs: a CSV or Anki import trains the languages of its file
+// (only en and de are meaning languages), else the picked languages.
+function wizardFileLangs(fileLangs, fallback) {
+  const langs = ['en', 'de'].filter(l => fileLangs.includes(l));
+  return langs.length ? langs : [...fallback];
+}
+
 function wizardLangSettings(current, langs) {
   if (!langs || !langs.length) return {};
   const primary = langs.includes(current.primary_lang) ? current.primary_lang : langs[0];
@@ -167,7 +174,7 @@ function wizardInitialState(tags) {
     topics: [], topicQuery: '',
     // Library screen ("Import my own list instead"). With no HSK lists the
     // library is the only way in.
-    lib: versions.length === 0, libDone: false, sel: [], libLangs: ['en'], match: 'any', libQuery: '',
+    lib: versions.length === 0, libDone: false, fileDone: null, sel: [], libLangs: ['en'], match: 'any', libQuery: '',
   };
 }
 
@@ -234,7 +241,9 @@ function wizardClick(e) {
     case 'sel': return wizardSet({ sel: toggleListSelection(s.sel, value) });
     case 'libClear': return wizardSet({ sel: [] });
     case 'libImport': return s.sel.length ? wizardLibraryImport() : undefined;
-    case 'libChange': return wizardSet({ libDone: false });
+    case 'libChange': return wizardSet({ libDone: false, fileDone: null });
+    case 'libCsv': return openCsvUploadModal({ onDone: (data, file) => wizardFileDone(data, file, closeCsvUploadModal) });
+    case 'libAnki': return openAnkiImport({ onDone: (data, file) => wizardFileDone(data, file, closeAnkiImport) });
     case 'libTrain': return wizard.onDone && wizard.onDone({ langs: s.libLangs });
   }
 }
@@ -287,6 +296,27 @@ async function wizardImport() {
   }
 }
 
+// wizardFileDone runs after a CSV or Anki import from the library screen:
+// it saves the file's languages as settings and shows the done screen. An
+// import without words keeps the dialog open with its result.
+async function wizardFileDone(data, file, closeDialog) {
+  if (!data.total) return;
+  closeDialog();
+  const langs = wizardFileLangs(file.langs, wizard.state.libLangs);
+  try {
+    const current = await apiFetch('/api/settings');
+    await apiFetch('/api/settings', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...current, ...wizardLangSettings(current, langs) }),
+    });
+    await wizardSaveFilters(current, langs);
+  } catch (err) {
+    return wizardSet({ error: t('wz.failed') });
+  }
+  wizardSet({ libDone: true, libLangs: langs, error: '', fileDone: { tags: file.tags, total: data.total } });
+}
+
 async function wizardLibraryImport() {
   const s = wizard.state;
   wizardSet({ busy: true, error: '' });
@@ -302,7 +332,7 @@ async function wizardLibraryImport() {
       : await startListImports(s.sel, s.sel, 'include');
     await waitForImport(jobs, summary => summary.canStart);
     await wizardSaveFilters(current, s.libLangs);
-    wizardSet({ busy: false, libDone: true });
+    wizardSet({ busy: false, libDone: true, fileDone: null });
   } catch (err) {
     wizardSet({ busy: false, error: t('wz.failed') });
   }
@@ -531,6 +561,23 @@ function wizardDoneHTML(s, view) {
 
 // ---- Library screen ("Import my own list instead") ----
 
+function wizardFileDoneHTML(s) {
+  const pills = [
+    ...s.fileDone.tags,
+    s.libLangs.map(l => (l === 'en' ? 'English' : 'Deutsch')).join(' + '),
+  ].map(p => `<span>${escHtml(p)}</span>`).join('');
+  return `<div class="wz-done" id="wz-lib-done">
+    <div class="wz-done-tile" aria-hidden="true">学</div>
+    <h1 class="wz-h1">${escHtml(t('wz.lib.doneTitle'))}</h1>
+    <p>${escHtml(t('wz.lib.fileDoneText', { n: s.fileDone.total }))}</p>
+    <div class="wz-pills">${pills}</div>
+    <div class="wz-done-actions">
+      <button type="button" id="wz-lib-train" class="wz-btn wz-btn-primary" data-wz="libTrain">${escHtml(t('wz.startTraining'))}</button>
+      <button type="button" id="wz-lib-change" class="wz-btn wz-btn-secondary" data-wz="libChange">${escHtml(t('wz.lib.change'))}</button>
+    </div>
+  </div>`;
+}
+
 function wizardLibTagCount(n) {
   return n === 0 ? t('wz.lib.nothing') : t(n === 1 ? 'wz.lib.tagSelected' : 'wz.lib.tagsSelected', { n });
 }
@@ -570,6 +617,11 @@ function wizardLibraryHTML(s) {
     ${hasGuided ? `<button type="button" id="wz-lib-back" class="wz-link wz-lib-back" data-wz="libClose">${escHtml(t('wz.lib.back'))}</button>` : ''}
     <h1 class="wz-h1 wz-lib-title">${escHtml(t('wz.lib.title'))}</h1>
     <p class="wz-sub">${escHtml(t('wz.lib.sub'))}</p>
+    <div class="wz-own-file">
+      <span class="wz-label">${escHtml(t('wz.lib.ownFile'))}</span>
+      <button type="button" id="wz-lib-csv" class="wz-btn wz-btn-secondary" data-wz="libCsv">${escHtml(t('wz.lib.csv'))}</button>
+      <button type="button" id="wz-lib-anki" class="wz-btn wz-btn-secondary" data-wz="libAnki">${escHtml(t('wz.lib.anki'))}</button>
+    </div>
     <div class="wz-filterbar">
       <div class="wz-filter"><span class="wz-label">${escHtml(t('wz.meaningIn'))}</span><div class="wz-seg wz-seg-lib">${langBtns}</div></div>
       <div class="wz-filter"><span class="wz-label">${escHtml(t('wz.lib.tagged'))}</span><div class="wz-seg wz-seg-lib">${matchBtns}</div></div>
@@ -588,6 +640,7 @@ function wizardLibraryHTML(s) {
 }
 
 function wizardLibDoneHTML(s) {
+  if (s.fileDone) return wizardFileDoneHTML(s);
   const pills = [
     ...s.sel.map(wizardTagLabel),
     t(s.match === 'any' ? 'wz.lib.any' : 'wz.lib.all'),
