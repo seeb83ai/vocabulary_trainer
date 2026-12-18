@@ -109,6 +109,32 @@ test.describe('Anki import', () => {
     expect([...words['你好'].en].sort()).toEqual(['hello', 'hi']);
   });
 
+  test('the Import button shows that the import runs', async ({ page }) => {
+    await registerFreshUser(page);
+    await page.goto('/vocab');
+    await page.locator('#vocab-menu-btn').click();
+    await page.locator('#anki-upload-btn').click();
+    await page.locator('#anki-file').setInputFiles(DECK);
+    await expect(page.locator('#anki-review')).toBeVisible({ timeout: 10_000 });
+
+    /** @type {() => void} */
+    let release = () => {};
+    const held = new Promise(resolve => { release = resolve; });
+    await page.route('**/api/words/anki/import', async route => {
+      await held;
+      await route.continue();
+    });
+    const btn = page.locator('#anki-import-btn');
+    await btn.click();
+    await expect(btn).toBeDisabled();
+    await expect(btn).toContainText('Importing');
+    await expect(btn.locator('.anki-spinner')).toBeVisible();
+    await captureForPR(page, 'vocab-anki-importing');
+    release();
+    await expect(page.locator('#anki-result')).toContainText('imported', { timeout: 10_000 });
+    await expect(btn).toHaveText('Import');
+  });
+
   test('phone layout: the review list fits the screen', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await registerFreshUser(page);
