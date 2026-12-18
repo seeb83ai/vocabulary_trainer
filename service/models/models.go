@@ -1117,3 +1117,27 @@ type TextSegment struct {
 	GlossesExtra map[string][]string `json:"glosses_extra,omitempty"`
 	Traditional  string              `json:"traditional,omitempty"`
 }
+
+// AnkiPackage is the content of an Anki deck export (.apkg) that the Anki
+// import uses. Field values are raw Anki field text (HTML included).
+type AnkiPackage struct {
+	NoteTypes []AnkiNoteType
+	Notes     []AnkiNote
+}
+
+type AnkiNoteType struct {
+	ID     int64
+	Name   string
+	Fields []string
+}
+
+type AnkiNote struct {
+	ID         int64
+	NoteTypeID int64
+	Fields     []string
+	Tags       []string
+	// Decks are the full deck names ("Chinese::HSK1") of the note's cards.
+	Decks []string
+	// Suspended is true when all cards of the note are suspended.
+	Suspended bool
+}

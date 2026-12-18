@@ -30,7 +30,7 @@ The repository does not include these files. The tools download them, and the ap
 
 ## Go modules
 
-The Go modules in `service/go.mod` have permissive licenses (MIT, BSD-2-Clause, BSD-3-Clause). The repository does not include their source code. If you give a built binary or image to other people, include their license texts, for example with [go-licenses](https://github.com/google/go-licenses).
+The Go modules in `service/go.mod` have permissive licenses (MIT, BSD-2-Clause, BSD-3-Clause, Apache-2.0). The repository does not include their source code. If you give a built binary or image to other people, include their license texts, for example with [go-licenses](https://github.com/google/go-licenses).
 
 ## npm packages
 

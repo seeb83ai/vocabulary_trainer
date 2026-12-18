@@ -45,6 +45,8 @@ Run `make release` to copy all needed files.
 
 This target cross-compiles for `linux/arm64` and rsyncs the binary, plus `deploy/nginx.conf` and `deploy/vocab-trainer.service`, to the Pi. Follow the printed instructions to install the systemd service, which auto-restarts when the binary updates, and the nginx reverse proxy.
 
+`deploy/nginx.conf` sets `client_max_body_size 50m` for Anki deck uploads. If you change `ANKI_MAX_UPLOAD_MB`, change this value too. If you use your own proxy config, add the setting: the nginx default of 1 MB rejects most deck files.
+
 > If your Pi runs a 32-bit OS, change `GOARCH=arm64` to `GOARCH=arm GOARM=7` in the Makefile.
 
 Copy the `.env.example` file and adjust the settings:

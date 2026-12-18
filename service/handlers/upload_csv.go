@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"encoding/csv"
 	"errors"
 	"fmt"
@@ -180,12 +181,6 @@ func (h *UploadCSVHandler) UploadCSV(w http.ResponseWriter, r *http.Request) {
 
 	var importedIDs []int64
 	var updatedIDs []int64
-	// ttsTask records a deferred TTS (re)generation to run in a bounded pool.
-	type ttsTask struct {
-		id    int64
-		text  string
-		regen bool
-	}
 	var ttsTasks []ttsTask
 	skipped := 0
 	// A variant of a word the learner has (花（动词） for 花 (动词)) updates
@@ -212,19 +207,7 @@ func (h *UploadCSVHandler) UploadCSV(w http.ResponseWriter, r *http.Request) {
 			skipped++
 			continue
 		}
-		// A word in traditional characters becomes the simplified word with
-		// the typed text as its traditional form.
-		traditional := ""
-		if simp, trad, err := h.Store.ChineseForms(ctx, zhText); err != nil {
-			log.Printf("upload-csv ChineseForms %q: %v", zhText, err)
-		} else if simp != zhText {
-			zhText, traditional = simp, trad
-		}
-		if text, ok := existing[db.ZhMatchKey(zhText)]; ok {
-			zhText = text
-		} else {
-			existing[db.ZhMatchKey(zhText)] = zhText
-		}
+		zhText, traditional := canonicalZhText(ctx, h.Store, existing, zhText)
 
 		rowSource := defaultSource
 		if sourceIdx >= 0 && sourceIdx < len(row) {
@@ -316,28 +299,7 @@ func (h *UploadCSVHandler) UploadCSV(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Run the deferred TTS jobs in a background worker pool with bounded
-	// concurrency so a large import can't spawn thousands of TTS goroutines.
-	if h.Audio != nil && len(ttsTasks) > 0 {
-		go func(tasks []ttsTask) {
-			sem := make(chan struct{}, ttsWorkers)
-			var wg sync.WaitGroup
-			for _, t := range tasks {
-				sem <- struct{}{}
-				wg.Add(1)
-				go func(t ttsTask) {
-					defer wg.Done()
-					defer func() { <-sem }()
-					if t.regen {
-						h.Audio.RegenerateAsync(t.id, t.text)
-					} else {
-						h.Audio.GenerateAsync(t.id, t.text)
-					}
-				}(t)
-			}
-			wg.Wait()
-		}(ttsTasks)
-	}
+	runTTSTasks(h.Audio, ttsTasks)
 
 	// Apply start_training to a random subset of all processed words.
 	allIDs := append(importedIDs, updatedIDs...)
@@ -364,4 +326,58 @@ func (h *UploadCSVHandler) UploadCSV(w http.ResponseWriter, r *http.Request) {
 		"total":    len(importedIDs) + len(updatedIDs),
 		"skipped":  skipped,
 	})
+}
+
+// canonicalZhText returns the text an imported word is stored under: a word
+// in traditional characters becomes the simplified word, with the input as
+// its traditional form, and a variant of a word the learner has (花（动词）
+// for 花 (动词)) takes that word's spelling (issue #631). existing maps
+// match keys to texts and gets the new word.
+func canonicalZhText(ctx context.Context, store uploadCSVStore, existing map[string]string, zhText string) (string, string) {
+	traditional := ""
+	if simp, trad, err := store.ChineseForms(ctx, zhText); err != nil {
+		log.Printf("import ChineseForms %q: %v", zhText, err)
+	} else if simp != zhText {
+		zhText, traditional = simp, trad
+	}
+	if text, ok := existing[db.ZhMatchKey(zhText)]; ok {
+		zhText = text
+	} else {
+		existing[db.ZhMatchKey(zhText)] = zhText
+	}
+	return zhText, traditional
+}
+
+// ttsTask records a deferred TTS (re)generation to run in a bounded pool.
+type ttsTask struct {
+	id    int64
+	text  string
+	regen bool
+}
+
+// runTTSTasks runs the deferred TTS jobs in a background worker pool with
+// bounded concurrency so a large import can't spawn thousands of TTS
+// goroutines.
+func runTTSTasks(audio *AudioHandler, tasks []ttsTask) {
+	if audio == nil || len(tasks) == 0 {
+		return
+	}
+	go func() {
+		sem := make(chan struct{}, ttsWorkers)
+		var wg sync.WaitGroup
+		for _, t := range tasks {
+			sem <- struct{}{}
+			wg.Add(1)
+			go func(t ttsTask) {
+				defer wg.Done()
+				defer func() { <-sem }()
+				if t.regen {
+					audio.RegenerateAsync(t.id, t.text)
+				} else {
+					audio.GenerateAsync(t.id, t.text)
+				}
+			}(t)
+		}
+		wg.Wait()
+	}()
 }

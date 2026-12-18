@@ -182,6 +182,9 @@ func newRouterWithUserID(s *db.Store, userID int64) http.Handler {
 	})
 	uploadCSVH := &handlers.UploadCSVHandler{Store: s}
 	r.Post("/api/words/upload-csv", uploadCSVH.UploadCSV)
+	ankiH := &handlers.AnkiHandler{Store: s}
+	r.Post("/api/words/anki/parse", ankiH.Parse)
+	r.Post("/api/words/anki/import", ankiH.Import)
 	r.Get("/api/import/source-tags", importH.SourceTags)
 	r.Get("/api/import/preview", importH.Preview)
 	r.Post("/api/import", importH.Import)
