@@ -244,6 +244,14 @@ func main() {
 		MaxBytes: int64(csvMaxMB) << 20,
 		MaxRows:  csvMaxRows,
 	}
+	ankiMaxMB := envInt("ANKI_MAX_UPLOAD_MB", 50)
+	log.Printf("Anki upload limit: max=%dMB notes=%d (set ANKI_MAX_UPLOAD_MB / CSV_MAX_ROWS to change)", ankiMaxMB, csvMaxRows)
+	ankiH := &handlers.AnkiHandler{
+		Store:    store,
+		Audio:    audioH,
+		MaxBytes: int64(ankiMaxMB) << 20,
+		MaxRows:  csvMaxRows,
+	}
 	importWorker := handlers.NewImportWorker(store)
 	importH := &handlers.ImportHandler{Store: store, Worker: importWorker}
 	tagsH := &handlers.TagsHandler{Store: store}
@@ -488,6 +496,14 @@ func main() {
 		With(githubIssueIPLimit).
 		With(githubIssueUserLimit).
 		Post("/api/github/issues", githubH.Create)
+
+	// The Anki import is registered outside the /api group so it can carry a
+	// larger body limit than MAX_BODY_BYTES (a deck file, or the reviewed
+	// words of a big deck). Parse caps its own upload.
+	r.With(expensiveLimit).Post("/api/words/anki/parse", ankiH.Parse)
+	r.With(handlers.MaxBytes(int64(ankiMaxMB)<<20)).
+		With(expensiveLimit).
+		Post("/api/words/anki/import", ankiH.Import)
 
 	// Static frontend files
 	sub, err := fs.Sub(frontendFS, "frontend")

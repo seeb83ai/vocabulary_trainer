@@ -125,3 +125,8 @@ type componentIniter interface {
 	CreateSubwordsForWord(ctx context.Context, userID, zhWordID int64, zhText string) error
 	GetUserSettings(ctx context.Context, userID int64) (*models.UserSettings, error)
 }
+
+type ankiStore interface {
+	uploadCSVStore
+	GuessTranslationLang(ctx context.Context, texts []string) (string, error)
+}

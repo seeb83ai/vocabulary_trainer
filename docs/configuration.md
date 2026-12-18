@@ -17,7 +17,7 @@ All configuration is read from environment variables (or a `.env` file). Copy `.
 | `PINYIN_AUDIO_DIR` / `PINYIN_AUDIO_DIRS` | `data/pinyin-audio` | Pinyin listening audio (`DIRS` takes extra `:`-separated directories) |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM` | – | Email for account verification |
 | `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `USER_EMAIL`, `USER_PASSWORD` | – | Seed accounts created by the first migration |
-| `RATE_LIMIT_*`, `MAX_BODY_BYTES`, `CSV_MAX_*` | see below | [Production hardening](#production-hardening) |
+| `RATE_LIMIT_*`, `MAX_BODY_BYTES`, `CSV_MAX_*`, `ANKI_MAX_UPLOAD_MB` | see below | [Production hardening](#production-hardening) |
 | `DEEPL_API_KEY`, `DEEPL_TARGET_LANGUAGE`, `DEEPL_API_BASE_URL` | – | [DeepL translation](#auto-translate-free-dictionary-lookup--deepl) |
 | `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `LOCAL_LLM_*` | – | [LLM features](#llm-scene-and-sentence-generation) |
 | `LLM_USER_LOCAL_ENABLED` | `false` | `true` lets users select the *Local* LLM provider with their own URL ([details](#local-llm-url-per-user)) |
@@ -97,7 +97,10 @@ RATE_LIMIT_EXPENSIVE_PER_MIN=20   # budget for /api/translate, /api/change-passw
 RATE_LIMIT_GITHUB_ISSUE_PER_MIN=5 # budget for issue reports, enforced per user AND per IP
 CSV_MAX_UPLOAD_MB=8               # max CSV upload body size; oversized uploads are rejected (413)
 CSV_MAX_ROWS=5000                 # max data rows per CSV upload; over-cap uploads are rejected (400)
+ANKI_MAX_UPLOAD_MB=50             # max Anki deck file (.apkg) and reviewed-words body; oversized uploads are rejected (413)
 ```
+
+The Anki import (`POST /api/words/anki/parse` and `/api/words/anki/import`) uses `ANKI_MAX_UPLOAD_MB` instead of `MAX_BODY_BYTES`, and `CSV_MAX_ROWS` as the maximum number of notes. The app does not import media. If a deck file is too large, export the deck again in Anki without *Include media*. Behind a reverse proxy, the proxy must also accept the file size (nginx: `client_max_body_size`, see [`deploy/nginx.conf`](../deploy/nginx.conf)).
 
 The CSV import endpoint (`POST /api/words/upload-csv`) also uses the expensive-request rate limiter. Its per-row text-to-speech generation runs in a bounded background worker pool, so a large import cannot exhaust resources.
 
