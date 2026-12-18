@@ -135,7 +135,7 @@ function ensureAnkiModal() {
       </div>
       <div class="flex gap-3 pt-1">
         <button id="anki-import-btn" type="button" disabled
-          class="bg-blue-600 hover:bg-blue-700 text-white font-medium px-6 py-2 rounded-lg transition disabled:opacity-40 disabled:cursor-not-allowed">${escHtml(t('anki.import'))}</button>
+          class="bg-blue-600 hover:bg-blue-700 text-white font-medium px-6 py-2 rounded-lg transition disabled:opacity-40 disabled:cursor-not-allowed aria-busy:opacity-100 aria-busy:cursor-wait">${escHtml(t('anki.import'))}</button>
         <button id="anki-cancel-btn" type="button"
           class="text-gray-600 hover:text-gray-800 font-medium px-4 py-2 rounded-lg border border-gray-300 hover:border-gray-400 transition">${escHtml(t('anki.close'))}</button>
       </div>
@@ -297,8 +297,10 @@ async function runAnkiImport() {
     result.className = 'text-sm text-red-600';
     return;
   }
-  result.textContent = t('anki.importing');
-  result.className = 'text-sm text-gray-500';
+  const btn = $('anki-import-btn');
+  btn.setAttribute('aria-busy', 'true');
+  btn.innerHTML = `<span class="inline-flex items-center gap-2"><span class="anki-spinner inline-block w-4 h-4 rounded-full border-2 border-white/60 border-t-transparent animate-spin" aria-hidden="true"></span>${escHtml(t('anki.importing'))}</span>`;
+  hide('anki-result');
   try {
     const data = await apiFetch('/api/words/anki/import', {
       method: 'POST', body: JSON.stringify(payload), timeoutMs: API_SLOW_TIMEOUT_MS,
@@ -309,5 +311,9 @@ async function runAnkiImport() {
   } catch (err) {
     result.textContent = err.message;
     result.className = 'text-sm text-red-600';
+  } finally {
+    btn.textContent = t('anki.import');
+    btn.removeAttribute('aria-busy');
+    result.scrollIntoView({ block: 'nearest' });
   }
 }
