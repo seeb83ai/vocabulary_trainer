@@ -8,7 +8,7 @@
 // 120-self-hosted/01-self_hosted.png (a terminal).
 import { test, expect } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { dirname, join } from 'node:path';
 import { seedWords, seedConfusions, runGoSeedTool, patchSettings, openCard, answer } from './seed.js';
 
 const OUT = 'service/frontend/landing/teasers';
@@ -202,6 +202,22 @@ test.describe.serial('landing teasers', () => {
     await page.locator('#csv-upload-btn').click();
     await shot(page, '070-vendor-lock-in/02-upload_csv.png', [page.locator('#csv-upload-modal > div')]);
     await page.locator('#csv-upload-cancel-btn').click();
+
+    await page.locator('#vocab-menu-btn').click();
+    await page.locator('#anki-upload-btn').click();
+    await page.locator('#anki-file').setInputFiles(join(process.cwd(), 'service/db/testdata/anki-modern.apkg'));
+    await expect(page.locator('#anki-review')).toBeVisible({ timeout: 10_000 });
+    // Show the review list: let the dialog grow instead of scrolling inside it.
+    await page.evaluate(() => {
+      const modal = document.getElementById('anki-modal');
+      modal.style.position = 'absolute';
+      modal.style.alignItems = 'flex-start';
+      modal.style.height = 'auto';
+      Object.assign(modal.firstElementChild.style, { maxHeight: 'none', overflow: 'visible' });
+    });
+    await shot(page, '070-vendor-lock-in/03-import_anki.png',
+      [page.locator('#anki-count').locator('..'), page.locator('#anki-rows .anki-row').nth(3)], 16, 4);
+    await page.locator('#anki-cancel-btn').click();
 
     await page.locator('#open-add-btn').click();
     await expect(page.locator('#word-form-panel')).toBeVisible();

@@ -25,6 +25,20 @@ test.describe('Landing page', () => {
     await expect(page.locator('#btn-signup')).toBeVisible();
   });
 
+  test('the "Your data" box mentions the Anki and CSV import and shows the Anki import', async ({ page }) => {
+    await page.goto('/');
+    const card = page.locator('article', { has: page.locator('[data-i18n="landing.teaser.vendor-lock-in.summary"]') });
+    await expect(card.locator('[data-i18n="landing.teaser.vendor-lock-in.summary"]')).toContainText('Anki');
+    await expect(card.locator('[data-i18n="landing.teaser.vendor-lock-in.summary"]')).toContainText('CSV');
+    await card.scrollIntoViewIfNeeded();
+    await card.locator('.carousel-dot[data-slide="2"]').click();
+    const anki = card.locator('img[data-slide="2"]');
+    await expect(anki).toHaveAttribute('src', '/landing/teasers/070-vendor-lock-in/03-import_anki.png');
+    await expect(anki).toHaveClass(/opacity-100/);
+    await page.waitForTimeout(600); // fade-in
+    await captureForPR(card, 'landing-your-data-anki');
+  });
+
   test('page has SEO and Open Graph meta tags', async ({ page }) => {
     await page.goto('/');
 

@@ -124,8 +124,12 @@ test.describe('Tag groups – desktop', () => {
 
     // The other three places carry the same button.
     await expect(page.locator('#import-tags-help .tag-help-btn')).toHaveCount(1);
-    await expect(page.locator('#csv-upload-tags-help .tag-help-btn')).toHaveCount(1);
     await expect(page.locator('#panel-tags-help .tag-help-btn')).toHaveCount(1);
+    // The CSV dialog builds its markup when it opens.
+    await page.keyboard.press('Escape');
+    await page.locator('#vocab-menu-btn').click();
+    await page.locator('#csv-upload-btn').click();
+    await expect(page.locator('#csv-upload-tags-help .tag-help-btn')).toHaveCount(1);
   });
 });
 

@@ -26,6 +26,7 @@ To run without Docker, use `make dev` (Go 1.25+). For production, see [Self-host
 - **Spaced repetition.** SM-2 scheduling, a daily new-word cap, and gates that pause new words when reviews pile up.
 - **Eight quiz modes.** Chinese → meaning, meaning → Chinese, with or without pinyin, voice-only, and modes that change with your progress.
 - **Ready-made word lists.** HSK 2.0 and HSK 3.0 (levels 1–9) and topic lists, with translations from CC-CEDICT and HanDeDict.
+- **Bring your own words.** Import an Anki deck (`.apkg`) or a CSV file, during setup or later. You check and edit the words before the import.
 - **Forgiving answer checking.** Optional parts in brackets, alternatives, typo acceptance, and one-click "add my answer as a translation".
 - **Mix-up detection.** The app notices when you typed the meaning of another word and tracks these pairs.
 - **Audio.** Neural text-to-speech for every word, and a pinyin listening trainer for tones and sounds.
@@ -33,7 +34,7 @@ To run without Docker, use `make dev` (Go 1.25+). For production, see [Self-host
 - **Example sentences.** Fill-in-the-blank training with sentences, and AI-generated sentences from words you know.
 - **Reading texts.** AI-written stories and dialogues from words you know, with pinyin and translation on tap and audio at normal or slow speed.
 - **Stats.** Daily history, accuracy tiers, due-date forecast, and your hardest words.
-- **Vocabulary management.** Search, filter by tag groups, CSV upload and download, auto-translate.
+- **Vocabulary management.** Search, filter by tag groups, Anki import, CSV upload and download, auto-translate.
 - **Multi-user and multilingual.** Accounts with email verification, UI in English, German and Chinese, phone and desktop layouts.
 
 See [all features](docs/features.md) for the details.

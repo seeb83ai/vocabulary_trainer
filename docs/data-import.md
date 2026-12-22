@@ -4,6 +4,8 @@ Command-line tools that fill the database: word lists, dictionaries, frequency d
 
 To set up the shared library from scratch, run them in this order: `import-cedict` / `import-handedict` → `import-hsk` (both versions) → `classify-topics` (optional) → `import-topics`. `import-hanzi` and `import-pinyin` are independent.
 
+Users import their own words in the app, not with these tools: an Anki deck (`.apkg`) or a CSV file, in onboarding or in **Vocabulary**. See *Anki import* and *CSV upload* in [features](features.md).
+
 ## Bulk import
 
 You can import vocabulary from a plain-text file, in this format (3 lines per entry, blank lines ignored):

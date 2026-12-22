@@ -1,5 +1,6 @@
 // @ts-check
 import { test, expect } from '@playwright/test';
+import path from 'node:path';
 import { captureForPR } from './helpers/screenshot.js';
 
 const PASSWORD = 'E2eOnboardingPass123!';
@@ -262,6 +263,67 @@ test.describe('First vocabulary setup wizard', () => {
 
     await page.locator('#wz-lib-train').click();
     await expect(page.locator('#new-word-area')).toBeVisible({ timeout: 15_000 });
+  });
+
+  test('the library screen imports an Anki deck, then training starts', async ({ page }) => {
+    await registerFreshUser(page);
+    await expect(page.locator('#ob-quickstart')).toBeVisible({ timeout: 10_000 });
+    await page.locator('#ob-qs-custom').click();
+    await expect(page.locator('#wz-lib-anki')).toBeVisible();
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.locator('#wz-lib-anki').scrollIntoViewIfNeeded();
+    await captureForPR(page, 'library-own-file');
+
+    await page.locator('#wz-lib-anki').click();
+    await page.locator('#anki-file').setInputFiles(path.join(process.cwd(), 'service/db/testdata/anki-modern.apkg'));
+    await expect(page.locator('#anki-review')).toBeVisible({ timeout: 10_000 });
+    await page.locator('#anki-import-btn').click();
+
+    await expect(page.locator('#wz-lib-done')).toBeVisible({ timeout: 15_000 });
+    await expect(page.locator('#anki-modal')).toBeHidden();
+    await expect(page.locator('#wz-lib-done')).toContainText('anki-chinese-hsk1');
+    await captureForPR(page, 'library-anki-done');
+    await page.locator('#wz-lib-train').click();
+    await expect(page.locator('#new-word-area')).toBeVisible({ timeout: 15_000 });
+  });
+
+  test('the library screen uploads a CSV file, then training starts', async ({ page }) => {
+    await registerFreshUser(page);
+    await expect(page.locator('#ob-quickstart')).toBeVisible({ timeout: 10_000 });
+    await page.locator('#ob-qs-custom').click();
+    await page.locator('#wz-lib-csv').click();
+    await page.locator('#csv-upload-file').setInputFiles({
+      name: 'words.csv', mimeType: 'text/csv', buffer: Buffer.from('chinese,pinyin,en\n茶,chá,tea\n酒,jiǔ,wine\n'),
+    });
+    await page.locator('#csv-upload-tag-input').fill('my-csv');
+    await page.locator('#csv-upload-tag-input').press('Enter');
+    await page.locator('#csv-upload-submit-btn').click();
+
+    await expect(page.locator('#wz-lib-done')).toBeVisible({ timeout: 15_000 });
+    await expect(page.locator('#csv-upload-modal')).toBeHidden();
+    await expect(page.locator('#wz-lib-done')).toContainText('my-csv');
+    await page.locator('#wz-lib-train').click();
+    await expect(page.locator('#new-word-area')).toBeVisible({ timeout: 15_000 });
+  });
+
+  test('the CSV dialog is in the app language', async ({ page }) => {
+    await registerFreshUser(page);
+    const res = await page.request.put('/api/settings/ui-lang', { data: { ui_lang: 'de' } });
+    expect(res.ok()).toBeTruthy();
+    await page.reload();
+    await expect(page.locator('#ob-quickstart')).toBeVisible({ timeout: 10_000 });
+    await page.locator('#ob-qs-custom').click();
+    await page.locator('#wz-lib-csv').click();
+    const modal = page.locator('#csv-upload-modal');
+    await expect(modal.locator('h3')).toHaveText('CSV-Vokabeln hochladen');
+    await expect(page.locator('#csv-upload-submit-btn')).toHaveText('Importieren');
+    await expect(page.locator('#csv-upload-cancel-btn')).toHaveText('Abbrechen');
+    await expect(page.locator('#csv-upload-tag-input')).toHaveAttribute('placeholder', 'Tag hinzufügen…');
+    await page.locator('#csv-upload-file').setInputFiles({
+      name: 'words.csv', mimeType: 'text/csv', buffer: Buffer.from('chinese,pinyin,en\n茶,chá,tea\n'),
+    });
+    await expect(page.locator('#csv-upload-preview-info')).toHaveText('1 Wortzeile erkannt');
+    await captureForPR(page, 'library-csv-dialog-de');
   });
 
   test('"All tags" imports only words that have every selected tag', async ({ page }) => {

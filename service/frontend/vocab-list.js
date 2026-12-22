@@ -42,9 +42,6 @@ let importFilterMode = 'any';    // 'any' | 'all'
 let tagsLoaded = false;
 
 // CSV upload state
-let csvUploadTags = [];
-let csvUploadWordCount = 0;
-let csvUploadFile = null;
 
 // Search and filters reload the list; the newest request wins, so older
 // results can't render over newer ones.
@@ -642,31 +639,13 @@ document.addEventListener('DOMContentLoaded', () => {
   });
 
   // CSV upload modal
-  $('csv-upload-btn').addEventListener('click', () => { toggleVocabMenu(false); openCsvUploadModal(); });
-  $('csv-upload-cancel-btn').addEventListener('click', closeCsvUploadModal);
-  $('csv-upload-modal').addEventListener('click', e => {
-    if (e.target === $('csv-upload-modal')) closeCsvUploadModal();
+  $('csv-upload-btn').addEventListener('click', () => {
+    toggleVocabMenu(false);
+    openCsvUploadModal({ onDone: () => { loadWords(); loadTags(); setTimeout(closeCsvUploadModal, 2000); } });
   });
-  $('csv-upload-file').addEventListener('change', e => {
-    onCsvFileChange(e.target.files[0] || null);
-  });
-  $('csv-upload-slider').addEventListener('input', () => {
-    $('csv-upload-slider-val').textContent = $('csv-upload-slider').value;
-  });
-  $('csv-upload-tag-input').addEventListener('input', e => {
-    showCsvUploadTagAutocomplete(e.target.value.trim());
-  });
-  $('csv-upload-tag-input').addEventListener('keydown', e => {
-    if (e.key === 'Enter') {
-      e.preventDefault();
-      const v = $('csv-upload-tag-input').value.trim();
-      if (v) addCsvUploadTag(v);
-    }
-  });
-  $('csv-upload-tag-input').addEventListener('blur', () => {
-    setTimeout(() => $('csv-upload-tag-autocomplete').classList.add('hidden'), 150);
-  });
-  $('csv-upload-submit-btn').addEventListener('click', executeCsvUpload);
+  const openAnki = () => openAnkiImport({ onDone: () => { loadWords(); loadTags(); } });
+  $('anki-upload-btn').addEventListener('click', () => { toggleVocabMenu(false); openAnki(); });
+  $('import-anki-btn').addEventListener('click', openAnki);
 
   // Import tab
   $('tab-add').addEventListener('click', () => switchTab('add'));

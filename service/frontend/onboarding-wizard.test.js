@@ -338,3 +338,24 @@ describe('wizardTagLabel', () => {
     expect(wizardTagLabel('topic-food')).toBe('Food');
   });
 });
+
+// ── wizardFileLangs ──────────────────────────────────────────────────────────
+// Inlined from onboarding-wizard.js. A CSV or Anki import trains the
+// languages of its file (only en and de are meaning languages), else the
+// languages picked on the library screen.
+
+function wizardFileLangs(fileLangs, fallback) {
+  const langs = ['en', 'de'].filter(l => fileLangs.includes(l));
+  return langs.length ? langs : [...fallback];
+}
+
+describe('wizardFileLangs', () => {
+  it('uses English and German from the file, English first', () => {
+    expect(wizardFileLangs(['de', 'fr', 'en'], ['en'])).toEqual(['en', 'de']);
+    expect(wizardFileLangs(['de'], ['en'])).toEqual(['de']);
+  });
+  it('falls back to the picked languages when the file has neither', () => {
+    expect(wizardFileLangs(['fr'], ['en'])).toEqual(['en']);
+    expect(wizardFileLangs([], ['de'])).toEqual(['de']);
+  });
+});
