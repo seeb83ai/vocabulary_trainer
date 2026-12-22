@@ -243,6 +243,8 @@ individual rows in `schema_migrations` on first run after the upgrade.
 | `service/db/sentence_generation.go` | `GetSentenceVocab` — focus words (known words of the tags, ordered by a `SentenceFocus*` option — all/hardest/mix-ups/frequent/recent — and, with even coverage, least used in sentences or texts first), mix-up pairs and allowed words for LLM sentence generation; `SentenceVocab.Check` (known words only, not a duplicate, builds pinyin), `SentenceVocab.Segments` (text segments for reading texts) |
 | `service/db/texts.go` | Reading texts: `CreateText`, `GetText` (deleted words become unknown), `ListTexts`, `DeleteText`, `SaveTextResult`, `RetryText`, `MarkTextRead`, daily count, text jobs (`ListTextGenerateJobs`, `NextTextTTSJob`, `FinishTextTTSJob`), `textWordUses` (even coverage), subtitle modes |
 | `service/db/funnel.go` | Signup → activation → retention funnel (`GetFunnelReport`) |
+| `service/db/anki.go` | `ReadAnkiPackage` (Anki `.apkg`: `collection.anki21b` with zstd before `anki21`/`anki2`; schema 18 tables or schema 11 JSON; `unicase` collation), `GuessTranslationLang` (en/de by frequency rank) |
+| `service/db/testdata/make_anki_fixtures.py` | Builds the real Anki test decks `anki-modern.apkg` / `anki-legacy.apkg` with the official `anki` Python package |
 
 ### Handlers (`service/handlers/`)
 | Path | Purpose |
@@ -268,6 +270,7 @@ individual rows in `schema_migrations` on first run after the upgrade.
 | `service/handlers/translate.go` | DeepL translation proxy handler |
 | `service/handlers/mismatches.go` | Mismatch detection handler |
 | `service/handlers/traditional.go` | `traditionalForms` (traditional forms when the user turned on `show_traditional`), `zhPromptModes` (card modes that show the hint before the answer), `addConfusionTraditional` |
+| `service/handlers/anki.go` | `AnkiHandler`: `Parse` (upload once, cleaned notes, guessed field mapping, deck tag, existing words), `Import` (reviewed words, `existing` = add/replace) |
 | `service/handlers/import.go` | Word list import handler — `Import` queues a job (202), `Job` and `ActiveJobs` report progress |
 | `service/handlers/import_worker.go` | `ImportWorker` — runs queued import jobs in chunks, resumes interrupted jobs at startup |
 | `service/handlers/demo.go` | Public landing-page demo quiz (stateless `Cards`, `Answer`) |

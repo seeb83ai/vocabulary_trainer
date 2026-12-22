@@ -13,6 +13,8 @@ require (
 
 require golang.org/x/term v0.47.0
 
+require github.com/klauspost/compress v1.21.0
+
 require (
 	github.com/dustin/go-humanize v1.0.1 // indirect
 	github.com/google/uuid v1.6.0 // indirect
