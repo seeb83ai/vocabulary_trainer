@@ -256,9 +256,10 @@ test.describe('Vocabulary → Import', () => {
     await row.getByText('1 new · Update').click();
     await expect(row).toContainText('Up to date', { timeout: 15_000 });
     await row.getByText('1 removed earlier · Include again').click();
-    await expect(row).not.toContainText('removed earlier', { timeout: 15_000 });
-    words = await wordsOf();
-    expect(Object.keys(words).sort()).toEqual(['椅子', '桌子', '门'].sort());
+    // The button shows "Importing…" at once, so wait for the words, not for the text.
+    await expect.poll(async () => Object.keys(await wordsOf()).sort(), { timeout: 15_000 })
+      .toEqual(['椅子', '桌子', '门'].sort());
+    await expect(row).not.toContainText('removed earlier');
   });
 
   test('words added by hand or by CSV that are in the dictionary get later dictionary updates', async ({ page }) => {
