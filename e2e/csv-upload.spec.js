@@ -97,3 +97,17 @@ test.describe('CSV upload: traditional Chinese', () => {
     expect(forms).toEqual({ '门窗': '門窗', '说话': '說話' });
   });
 });
+
+test.describe('CSV upload: file size', () => {
+  test('a CSV file larger than 1 MB is imported', async ({ page }) => {
+    const rows = ['chinese,pinyin,en'];
+    for (let i = 0; i < 200; i++) {
+      rows.push(`${String.fromCharCode(0x4E00 + i)}词,cí,${'long meaning '.repeat(580)}${i}`);
+    }
+    const csv = rows.join('\n') + '\n';
+    expect(Buffer.byteLength(csv)).toBeGreaterThan(1.4 * (1 << 20));
+    const submit = await uploadCsv(page, csv, 'csv-big', 'user');
+    await submit.click();
+    await expect(page.locator('#csv-upload-status')).toContainText('imported: 200', { timeout: 30_000 });
+  });
+});

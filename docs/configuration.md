@@ -102,7 +102,7 @@ ANKI_MAX_UPLOAD_MB=50             # max Anki deck file (.apkg) and reviewed-word
 
 The Anki import (`POST /api/words/anki/parse` and `/api/words/anki/import`) uses `ANKI_MAX_UPLOAD_MB` instead of `MAX_BODY_BYTES`, and `CSV_MAX_ROWS` as the maximum number of notes. The app does not import media. If a deck file is too large, export the deck again in Anki without *Include media*. Behind a reverse proxy, the proxy must also accept the file size (nginx: `client_max_body_size`, see [`deploy/nginx.conf`](../deploy/nginx.conf)).
 
-The CSV import endpoint (`POST /api/words/upload-csv`) also uses the expensive-request rate limiter. Its per-row text-to-speech generation runs in a bounded background worker pool, so a large import cannot exhaust resources.
+The CSV import endpoint (`POST /api/words/upload-csv`) uses `CSV_MAX_UPLOAD_MB` instead of `MAX_BODY_BYTES`. It also uses the expensive-request rate limiter. Its per-row text-to-speech generation runs in a bounded background worker pool, so a large import cannot exhaust resources.
 
 The app has a built-in lockout for failed logins: five wrong passwords lock the account for 15 minutes. The next successful login clears the lockout.
 

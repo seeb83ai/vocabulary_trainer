@@ -394,7 +394,6 @@ func main() {
 			r.Get("/", wordsH.List)
 			r.Post("/", wordsH.Create)
 			r.Get("/export", wordsH.Export)
-			r.With(expensiveLimit).Post("/upload-csv", uploadCSVH.UploadCSV)
 			r.Route("/{id}", func(r chi.Router) {
 				r.Get("/", wordsH.GetByID)
 				r.Put("/", wordsH.Update)
@@ -496,6 +495,11 @@ func main() {
 		With(githubIssueIPLimit).
 		With(githubIssueUserLimit).
 		Post("/api/github/issues", githubH.Create)
+
+	// The CSV upload is registered outside the /api group so it can carry a
+	// larger body limit than MAX_BODY_BYTES. It caps its own upload with
+	// CSV_MAX_UPLOAD_MB.
+	r.With(expensiveLimit).Post("/api/words/upload-csv", uploadCSVH.UploadCSV)
 
 	// The Anki import is registered outside the /api group so it can carry a
 	// larger body limit than MAX_BODY_BYTES (a deck file, or the reviewed
