@@ -306,6 +306,26 @@ test.describe('First vocabulary setup wizard', () => {
     await expect(page.locator('#new-word-area')).toBeVisible({ timeout: 15_000 });
   });
 
+  test('the CSV dialog is in the app language', async ({ page }) => {
+    await registerFreshUser(page);
+    const res = await page.request.put('/api/settings/ui-lang', { data: { ui_lang: 'de' } });
+    expect(res.ok()).toBeTruthy();
+    await page.reload();
+    await expect(page.locator('#ob-quickstart')).toBeVisible({ timeout: 10_000 });
+    await page.locator('#ob-qs-custom').click();
+    await page.locator('#wz-lib-csv').click();
+    const modal = page.locator('#csv-upload-modal');
+    await expect(modal.locator('h3')).toHaveText('CSV-Vokabeln hochladen');
+    await expect(page.locator('#csv-upload-submit-btn')).toHaveText('Importieren');
+    await expect(page.locator('#csv-upload-cancel-btn')).toHaveText('Abbrechen');
+    await expect(page.locator('#csv-upload-tag-input')).toHaveAttribute('placeholder', 'Tag hinzufügen…');
+    await page.locator('#csv-upload-file').setInputFiles({
+      name: 'words.csv', mimeType: 'text/csv', buffer: Buffer.from('chinese,pinyin,en\n茶,chá,tea\n'),
+    });
+    await expect(page.locator('#csv-upload-preview-info')).toHaveText('1 Wortzeile erkannt');
+    await captureForPR(page, 'library-csv-dialog-de');
+  });
+
   test('"All tags" imports only words that have every selected tag', async ({ page }) => {
     await registerFreshUser(page);
     await expect(page.locator('#ob-quickstart')).toBeVisible({ timeout: 10_000 });
