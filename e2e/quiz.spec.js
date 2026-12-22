@@ -88,8 +88,9 @@ test.describe('Quiz – acknowledged words (main user)', () => {
     await expect(page.locator('#card-area')).toBeVisible({ timeout: 12_000 });
     await expect(page.locator('#new-word-area')).not.toBeVisible();
 
-    // The prompt shown in the UI must exactly match what the API returned
-    await expect(page.locator('#prompt-word')).toHaveText(card.prompt);
+    // The page asks one of the seeded words. It can be another word than the
+    // one the API returned above: a card can become due between the two requests.
+    await expect(page.locator('#prompt-word')).toHaveText(/^(你好|谢谢|再见)$/);
   });
 
   test('correct answer (exact translation) shows ✓ Correct!', async ({ page }) => {
