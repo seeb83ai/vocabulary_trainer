@@ -1,9 +1,10 @@
 {
   "category": "Your data",
   "title": "No vendor lock-in",
-  "summary": "Import new words at any time, export all your words and translations and progress, for free.",
+  "summary": "Import your own words from Anki or a CSV file, or add word lists at any time. Export all your words, translations and progress, for free.",
   "imageAlt": [
     "Download all your words and progress",
-    "Upload new word lists"
+    "Upload your own words as a CSV file",
+    "Import an Anki deck and check the words"
   ]
 }
