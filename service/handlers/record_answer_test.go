@@ -1,0 +1,183 @@
+package handlers_test
+
+import (
+	"context"
+	"net/http"
+	"reflect"
+	"testing"
+
+	"vocabulary_trainer/db"
+	"vocabulary_trainer/models"
+)
+
+// savedAnswer holds everything that an answer can change (issue #705).
+type savedAnswer struct {
+	Correct, Attempts, Known int
+	Lapses, LapseRun         int
+	AttemptedToday           bool // last_attempt_at is stamped
+	WrongStamped             bool // last_wrong_at is stamped
+	Pending                  bool // prev_state is set: "Accept as correct" is possible
+	Pin                      string
+	DrillFlag                bool
+	Buckets                  map[string]db.AnswerBucketCount
+	DayAttempts, DayMistakes int
+	DayStreak                int
+}
+
+func readSavedAnswer(t *testing.T, s *db.Store, wordID int64) savedAnswer {
+	t.Helper()
+	ctx := context.Background()
+	fatal := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	p, err := s.GetSM2Progress(ctx, wordID)
+	fatal(err)
+	prev, err := s.GetSM2PrevState(ctx, wordID)
+	fatal(err)
+	pin, err := s.GetCyclePinMode(ctx, wordID)
+	fatal(err)
+	attemptAt, wrongAt, err := s.GetAnswerTimestampsForTest(ctx, wordID)
+	fatal(err)
+	flags, err := s.CountDrillFlags(ctx, 2)
+	fatal(err)
+	days, err := s.GetDailyStatsHistory(ctx, 2)
+	fatal(err)
+	got := savedAnswer{
+		Correct: p.TotalCorrect, Attempts: p.TotalAttempts, Known: p.KnownCorrectCount,
+		Lapses: p.Lapses, LapseRun: p.ConsecutiveLapses,
+		AttemptedToday: attemptAt.String != reviewWordAttemptAt, WrongStamped: wrongAt.Valid,
+		Pending: prev != nil, Pin: pin, DrillFlag: flags > 0,
+		Buckets: todayBuckets(t, s, wordID),
+	}
+	if len(days) > 0 {
+		day := days[len(days)-1]
+		got.DayAttempts, got.DayMistakes, got.DayStreak = day.Attempts, day.Mistakes, day.CorrectStreak
+	}
+	return got
+}
+
+const reviewWordAttemptAt = "2026-01-02 03:04:05"
+
+// TestAnswerWrites pins which writes each entry point makes: the main quiz,
+// the difficult-words drill, "Accept as correct" and the match game. The word
+// starts as a due review word with 7 of 10 answers correct, 4 known answers,
+// one lapse and a drill flag.
+func TestAnswerWrites(t *testing.T) {
+	type step struct {
+		path string
+		body map[string]any
+	}
+	answer := func(text string, drill bool) step {
+		return step{"/api/quiz/answer", map[string]any{"mode": models.ModeZhToTransl, "answer": text,
+			"drill": drill, "pinyin_seen": false, "audio_played": false}}
+	}
+	accept := func(drill bool) step {
+		return step{"/api/quiz/accept-correct", map[string]any{"mode": models.ModeZhToTransl,
+			"drill": drill, "pinyin_seen": false, "audio_played": false}}
+	}
+	match := func(correct bool) step {
+		return step{"/api/quiz/match-answer", map[string]any{"correct": correct}}
+	}
+	quizOK, quizWrong := answer("remember", false), answer("xyz", false)
+	drillOK, drillWrong := answer("remember", true), answer("xyz", true)
+	bucket := func(attempts, errors int) map[string]db.AnswerBucketCount {
+		return map[string]db.AnswerBucketCount{"zh_only": {Attempts: attempts, Errors: errors}}
+	}
+	none := map[string]db.AnswerBucketCount{}
+	const pin = models.ModeZhToTransl
+
+	cases := []struct {
+		name     string
+		matchSM2 string // match_game_sm2_update
+		steps    []step
+		want     savedAnswer
+	}{
+		{"quiz correct", "always", []step{quizOK}, savedAnswer{
+			Correct: 8, Attempts: 11, Known: 5, Lapses: 1, LapseRun: 0, AttemptedToday: true,
+			Buckets: bucket(1, 0), DayAttempts: 1, DayStreak: 1}},
+		{"quiz wrong", "always", []step{quizWrong}, savedAnswer{
+			Correct: 7, Attempts: 11, Known: 4, Lapses: 2, LapseRun: 2, AttemptedToday: true, WrongStamped: true,
+			Pending: true, Pin: pin, DrillFlag: true,
+			Buckets: bucket(1, 1), DayAttempts: 1, DayMistakes: 1}},
+		{"quiz wrong, then correct", "always", []step{quizWrong, quizOK}, savedAnswer{
+			Correct: 8, Attempts: 12, Known: 4, Lapses: 2, LapseRun: 2, AttemptedToday: true, WrongStamped: true,
+			Buckets: bucket(2, 1), DayAttempts: 2, DayMistakes: 1, DayStreak: 1}},
+
+		// The drill does not count as a review: no lapses and no buckets.
+		{"drill correct", "always", []step{drillOK}, savedAnswer{
+			Correct: 8, Attempts: 11, Known: 5, Lapses: 1, LapseRun: 1, AttemptedToday: true,
+			Buckets: none, DayAttempts: 1, DayStreak: 1}},
+		{"drill wrong", "always", []step{drillWrong}, savedAnswer{
+			Correct: 7, Attempts: 11, Known: 4, Lapses: 1, LapseRun: 1, AttemptedToday: true, WrongStamped: true,
+			Pending: true, Pin: pin, DrillFlag: true,
+			Buckets: none, DayAttempts: 1, DayMistakes: 1}},
+
+		{"quiz wrong, then accept", "always", []step{quizWrong, accept(false)}, savedAnswer{
+			Correct: 8, Attempts: 11, Known: 4, Lapses: 1, LapseRun: 0, AttemptedToday: true, WrongStamped: true,
+			Buckets: bucket(1, 0), DayAttempts: 1, DayStreak: 1}},
+		{"drill wrong, then accept", "always", []step{drillWrong, accept(true)}, savedAnswer{
+			Correct: 8, Attempts: 11, Known: 4, Lapses: 1, LapseRun: 1, AttemptedToday: true, WrongStamped: true,
+			Buckets: none, DayAttempts: 1, DayStreak: 1}},
+		// The accepted drill answer keeps the error of the quiz answer.
+		{"quiz wrong, drill wrong, then accept", "always", []step{quizWrong, drillWrong, accept(true)}, savedAnswer{
+			Correct: 8, Attempts: 12, Known: 4, Lapses: 2, LapseRun: 2, AttemptedToday: true, WrongStamped: true,
+			Buckets: bucket(1, 1), DayAttempts: 2, DayMistakes: 1, DayStreak: 1}},
+
+		// The match game changes the progress only, without timestamps (issue #449).
+		{"match correct", "always", []step{match(true)}, savedAnswer{
+			Correct: 8, Attempts: 11, Known: 4, Lapses: 1, LapseRun: 1, DrillFlag: true, Buckets: none}},
+		{"match wrong", "always", []step{match(false)}, savedAnswer{
+			Correct: 7, Attempts: 11, Known: 4, Lapses: 1, LapseRun: 1, DrillFlag: true, Buckets: none}},
+		// With match_game_sm2_update off it writes the timestamps only (issue #472).
+		{"match correct without progress", "never", []step{match(true)}, savedAnswer{
+			Correct: 7, Attempts: 10, Known: 4, Lapses: 1, LapseRun: 1, AttemptedToday: true, DrillFlag: true, Buckets: none}},
+		{"match wrong without progress", "never", []step{match(false)}, savedAnswer{
+			Correct: 7, Attempts: 10, Known: 4, Lapses: 1, LapseRun: 1, AttemptedToday: true, WrongStamped: true,
+			DrillFlag: true, Buckets: none}},
+
+		{"quiz wrong, then match", "always", []step{quizWrong, match(true)}, savedAnswer{
+			Correct: 8, Attempts: 12, Known: 4, Lapses: 2, LapseRun: 2, AttemptedToday: true, WrongStamped: true,
+			Pending: true, Pin: pin, DrillFlag: true,
+			Buckets: bucket(1, 1), DayAttempts: 1, DayMistakes: 1}},
+		{"quiz wrong, then match without progress", "never", []step{quizWrong, match(true)}, savedAnswer{
+			Correct: 7, Attempts: 11, Known: 4, Lapses: 2, LapseRun: 2, AttemptedToday: true, WrongStamped: true,
+			Pending: true, Pin: pin, DrillFlag: true,
+			Buckets: bucket(1, 1), DayAttempts: 1, DayMistakes: 1}},
+		// The match game does not end the encounter: the correct answer after
+		// it is not a first try.
+		{"quiz wrong, match, then correct", "always", []step{quizWrong, match(true), quizOK}, savedAnswer{
+			Correct: 9, Attempts: 13, Known: 4, Lapses: 2, LapseRun: 2, AttemptedToday: true, WrongStamped: true,
+			Buckets: bucket(2, 1), DayAttempts: 2, DayMistakes: 1, DayStreak: 1}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s := openTestDB(t)
+			r := newRouter(s)
+			id := seedReviewWord(t, s, "记住", "remember", 1)
+			if _, err := s.ExecForTest(`UPDATE sm2_progress SET total_correct = 7, total_attempts = 10,
+				known_correct_count = 4, last_attempt_at = ?, drill_flag = 1 WHERE word_id = ?`, reviewWordAttemptAt, id); err != nil {
+				t.Fatal(err)
+			}
+			settings := baseSettingsPatch()
+			settings["cycle_advance_on_known_only"] = true
+			settings["match_game_sm2_update"] = tc.matchSM2
+			if rec := do(t, r, "PATCH", "/api/settings", settings); rec.Code != http.StatusOK {
+				t.Fatalf("settings: %d %s", rec.Code, rec.Body)
+			}
+
+			for i, st := range tc.steps {
+				st.body["word_id"], st.body["zh_word_id"] = id, id
+				if rec := do(t, r, "POST", st.path, st.body); rec.Code != http.StatusOK {
+					t.Fatalf("step %d %s: %d %s", i+1, st.path, rec.Code, rec.Body)
+				}
+			}
+
+			if got := readSavedAnswer(t, s, id); !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("saved:\n got %+v\nwant %+v", got, tc.want)
+			}
+		})
+	}
+}

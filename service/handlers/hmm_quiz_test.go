@@ -7,6 +7,7 @@ import (
 	"time"
 	"vocabulary_trainer/handlers"
 	"vocabulary_trainer/models"
+	"vocabulary_trainer/sm2"
 
 	"github.com/go-chi/chi/v5"
 )
@@ -408,5 +409,70 @@ func TestHMMQuizSkip_BadEntityType(t *testing.T) {
 	})
 	if rec.Code != http.StatusBadRequest {
 		t.Errorf("want 400, got %d", rec.Code)
+	}
+}
+
+// Pins the SM-2 step of a mnemonic answer in and after the learning phase
+// (issue #705).
+func TestHMMQuizAnswer_SM2Step(t *testing.T) {
+	router, h := hmmQuizRouter(t)
+	seedHMMActorEntry(t, h, "b", "Bruce Lee")
+	ctx := context.Background()
+
+	for _, before := range []models.HMMProgress{
+		{Learning: true, Repetitions: 0, Easiness: 2.5, IntervalDays: 1},
+		{Learning: true, Repetitions: 2, Easiness: 2.5, IntervalDays: 1, TotalCorrect: 4, TotalAttempts: 9},
+		{Repetitions: 0, Easiness: 2.5, IntervalDays: 1, TotalCorrect: 3, TotalAttempts: 3},
+		{Repetitions: 1, Easiness: 1.3, IntervalDays: 1, TotalCorrect: 3, TotalAttempts: 12, StreakBonus: 1},
+		{Repetitions: 6, Easiness: 2.6, IntervalDays: 40, TotalCorrect: 9, TotalAttempts: 20, StreakBonus: 5},
+	} {
+		for _, correct := range []bool{true, false} {
+			before.UserID, before.EntityType, before.EntityKey, before.DueDate = 2, models.HMMEntityActor, "b", time.Now()
+			if err := h.Store.UpdateHMMProgress(ctx, before); err != nil {
+				t.Fatal(err)
+			}
+			in := models.SM2Progress{Repetitions: before.Repetitions, Easiness: before.Easiness, IntervalDays: before.IntervalDays,
+				TotalCorrect: before.TotalCorrect, TotalAttempts: before.TotalAttempts, StreakBonus: before.StreakBonus,
+				LearningNewWord: before.Learning}
+			quality, answer := sm2.QualityWrong, "xyz"
+			if correct {
+				quality, answer = sm2.QualityCorrect, "Bruce Lee"
+			}
+			var want models.SM2Progress
+			var graduated bool
+			if before.Learning {
+				want, graduated = sm2.UpdateLearning(in, quality)
+			} else {
+				want = sm2.Update(in, quality)
+			}
+			if !graduated {
+				want.TotalAttempts++
+				if correct {
+					want.TotalCorrect++
+				}
+			}
+			want.StreakBonus = sm2.CalcStreakBonus(want.StreakBonus, want.Repetitions, want.TotalCorrect, want.TotalAttempts)
+
+			rec := do(t, router, "POST", "/api/hmm-quiz/answer", models.HMMAnswerRequest{
+				EntityType: models.HMMEntityActor, EntityKey: "b", Answer: answer,
+			})
+			var resp models.HMMAnswerResponse
+			decodeJSON(t, rec, &resp)
+			if resp.Graduated != graduated {
+				t.Errorf("%+v correct=%v: graduated = %v, want %v", before, correct, resp.Graduated, graduated)
+			}
+			p, err := h.Store.GetHMMProgress(ctx, 2, models.HMMEntityActor, "b")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if p.Repetitions != want.Repetitions || p.Easiness != want.Easiness || p.IntervalDays != want.IntervalDays ||
+				p.TotalCorrect != want.TotalCorrect || p.TotalAttempts != want.TotalAttempts ||
+				p.StreakBonus != want.StreakBonus || p.Learning != want.LearningNewWord {
+				t.Errorf("%+v correct=%v:\n got %+v\nwant %+v", before, correct, *p, want)
+			}
+			if d := p.DueDate.Sub(want.DueDate); d < -3*time.Hour || d > 3*time.Hour {
+				t.Errorf("%+v correct=%v: due %v, want about %v", before, correct, p.DueDate, want.DueDate)
+			}
+		}
 	}
 }

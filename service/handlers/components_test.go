@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 	"vocabulary_trainer/models"
+	"vocabulary_trainer/sm2"
 )
 
 func TestComponentAnswer_CorrectAnswer(t *testing.T) {
@@ -1204,5 +1205,63 @@ func TestComponentAnswer_ReturnsCheckedAnswer(t *testing.T) {
 		if resp.YourAnswer != tc.want {
 			t.Errorf("answer %q: your_answer = %q, want %q", tc.answer, resp.YourAnswer, tc.want)
 		}
+	}
+}
+
+// Pins the SM-2 step of a component answer and of "Accept as correct" for
+// many states: sm2.Update plus the counters, without a learning phase and
+// without a streak bonus (issue #705).
+func TestComponentAnswer_SM2Step(t *testing.T) {
+	s := openTestDB(t)
+	ctx := context.Background()
+	if err := s.SeedHanziDecompositionForTest(ctx, "女", "woman"); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	s.InsertComponentProgressForTest(ctx, int64(2), "女", time.Now().Add(-time.Hour))
+	r := newRouter(s)
+
+	check := func(name string, before models.SM2Progress, quality int) {
+		t.Helper()
+		want := sm2.Update(before, quality)
+		want.TotalAttempts++
+		if quality == sm2.QualityCorrect {
+			want.TotalCorrect++
+		}
+		got, due, err := s.GetComponentProgressForTest(ctx, int64(2), "女")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Repetitions != want.Repetitions || got.Easiness != want.Easiness || got.IntervalDays != want.IntervalDays ||
+			got.TotalCorrect != want.TotalCorrect || got.TotalAttempts != want.TotalAttempts {
+			t.Errorf("%s from %+v:\n got %+v\nwant %+v", name, before, got, want)
+		}
+		if d := due.Sub(want.DueDate); d < -3*time.Hour || d > 3*time.Hour {
+			t.Errorf("%s from %+v: due %v, want about %v", name, before, due, want.DueDate)
+		}
+	}
+	for _, before := range []models.SM2Progress{
+		{Repetitions: 0, Easiness: 2.5, IntervalDays: 1},
+		{Repetitions: 1, Easiness: 2.5, IntervalDays: 1, TotalCorrect: 1, TotalAttempts: 1},
+		{Repetitions: 2, Easiness: 1.3, IntervalDays: 6, TotalCorrect: 2, TotalAttempts: 9},
+		{Repetitions: 7, Easiness: 2.8, IntervalDays: 90, TotalCorrect: 12, TotalAttempts: 13},
+	} {
+		set := func() {
+			t.Helper()
+			if _, err := s.ExecForTest(`UPDATE component_progress SET repetitions = ?, easiness = ?, interval_days = ?,
+				total_correct = ?, total_attempts = ?, prev_state = NULL WHERE user_id = 2 AND character = '女'`,
+				before.Repetitions, before.Easiness, before.IntervalDays, before.TotalCorrect, before.TotalAttempts); err != nil {
+				t.Fatal(err)
+			}
+		}
+		set()
+		do(t, r, "POST", "/api/component/answer", map[string]string{"character": "女", "answer": "woman"})
+		check("correct", before, sm2.QualityCorrect)
+
+		set()
+		do(t, r, "POST", "/api/component/answer", map[string]string{"character": "女", "answer": "xyz"})
+		check("wrong", before, sm2.QualityWrong)
+
+		do(t, r, "POST", "/api/component/accept-correct", map[string]string{"character": "女"})
+		check("accept", before, sm2.QualityCorrect)
 	}
 }
