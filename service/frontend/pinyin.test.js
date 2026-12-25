@@ -1,14 +1,7 @@
 import { describe, it, expect } from 'vitest';
+import { loadFrontend } from '../../test-helpers/load-frontend.js';
 
-// Inlined pure helper from pinyin.js (inline-copy convention per CLAUDE.md).
-function formatDuration(ms) {
-  const mins = Math.round(ms / 60000);
-  if (mins < 60) return `${mins} min`;
-  const hours = Math.round(mins / 60);
-  if (hours < 24) return `${hours} hour${hours > 1 ? 's' : ''}`;
-  const days = Math.round(hours / 24);
-  return `${days} day${days > 1 ? 's' : ''}`;
-}
+const { formatDuration } = loadFrontend(['i18n.js', 'app.js', 'pinyin.js'], ['formatDuration']);
 
 describe('formatDuration', () => {
   it('formats sub-hour durations in minutes', () => {
