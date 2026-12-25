@@ -1,18 +1,19 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, afterEach } from 'vitest';
+import { loadFrontend, pendingFetch } from '../../test-helpers/load-frontend.js';
+
+const page = loadFrontend(['i18n.js', 'app.js', 'train-audio.js', 'train-card.js'], [
+  'shouldAutoPlay', 'shouldAutoPlayResult', 'isZhPromptWithSound', 'isAutoPlayBlockedByBlur',
+  'resultAudioTarget', 'voiceFallbackMode', 'isVoiceOnlyMode', 'voiceUnavailable',
+], { fetch: pendingFetch });
+const {
+  shouldAutoPlay, shouldAutoPlayResult, isZhPromptWithSound, isAutoPlayBlockedByBlur,
+  resultAudioTarget, voiceFallbackMode, isVoiceOnlyMode,
+} = page;
 
 // ── shouldAutoPlay ──────────────────────────────────────────────────────────────
-// Mirrors the pure eligibility check in train.js that decides whether a newly
-// shown card should trigger auto-play audio (when the user has the auto-play
-// toggle enabled). Must never fire for transl_to_zh (would reveal the answer)
+// shouldAutoPlay decides whether a newly shown card should trigger auto-play
+// audio (when the user has the auto-play toggle enabled). Must never fire for transl_to_zh (would reveal the answer)
 // or hmm cards (no audio exists).
-
-function shouldAutoPlay(currentCard) {
-  if (!currentCard) return false;
-  if (currentCard.mode === 'new_word') return true;
-  if (currentCard.card_type === 'component') return true;
-  if (currentCard.card_type === 'hmm') return false;
-  return currentCard.mode === 'zh_to_transl' || currentCard.mode === 'zh_pinyin_to_transl' || currentCard.mode === 'voice_to_transl';
-}
 
 describe('shouldAutoPlay', () => {
   it('returns true for zh_to_transl mode', () => {
@@ -36,6 +37,10 @@ describe('shouldAutoPlay', () => {
     expect(shouldAutoPlay({ card_type: 'component', is_new: false })).toBe(true);
   });
 
+  it('returns false for sentence-blank cards (would reveal the blank)', () => {
+    expect(shouldAutoPlay({ card_type: 'sentence', mode: 'zh_to_transl' })).toBe(false);
+  });
+
   it('returns false for hmm cards (no audio exists)', () => {
     expect(shouldAutoPlay({ card_type: 'hmm' })).toBe(false);
   });
@@ -55,19 +60,12 @@ describe('shouldAutoPlay', () => {
 });
 
 // ── shouldAutoPlayResult ────────────────────────────────────────────────────────
-// Mirrors the pure eligibility check in train.js that decides whether the
-// result screen should read out the Chinese answer. Fires whenever auto-play
-// is on and the answer wasn't already read out on the question screen (either
+// shouldAutoPlayResult decides whether the result screen should read out the
+// Chinese answer. Fires whenever auto-play is on and the answer wasn't already read out on the question screen (either
 // because the mode never plays audio there, e.g. transl_to_zh or
 // zh_to_transl_no_sound, or because the question-screen play was skipped for
 // some other reason, e.g. the blur guard in autoPlayCard) — except for hmm
 // cards which have no audio at all (issue #272).
-
-function shouldAutoPlayResult(currentCard, autoPlayEnabled, alreadyPlayed) {
-  if (!autoPlayEnabled || !currentCard) return false;
-  if (currentCard.card_type === 'hmm') return false;
-  return !alreadyPlayed;
-}
 
 describe('shouldAutoPlayResult', () => {
   it('returns true for transl_to_zh when auto-play is enabled and not already played', () => {
@@ -114,14 +112,9 @@ describe('shouldAutoPlayResult', () => {
 });
 
 // ── isZhPromptWithSound ────────────────────────────────────────────────────────
-// Mirrors the pure play-button-visibility check in train.js's showCard(): the
-// button is only shown for the two modes where the Chinese prompt has audio.
-// zh_to_transl_no_sound deliberately behaves like a Chinese prompt for every
+// showCard() shows the play button only for the modes where the Chinese prompt
+// has audio. zh_to_transl_no_sound deliberately behaves like a Chinese prompt for every
 // other purpose but is excluded here on purpose, not by accidental omission.
-
-function isZhPromptWithSound(mode) {
-  return mode === 'zh_to_transl' || mode === 'zh_pinyin_to_transl' || mode === 'voice_to_transl';
-}
 
 describe('isZhPromptWithSound', () => {
   it('returns true for zh_to_transl', () => {
@@ -150,22 +143,11 @@ describe('isZhPromptWithSound', () => {
 });
 
 // ── isAutoPlayBlockedByBlur ───────────────────────────────────────────────────
-// Mirrors the noAutoVoiceOnBlur guard inside autoPlayCard(). Intro screens
-// (new_word, new-component) never blur their pinyin display (see train.js's
+// The noAutoVoiceOnBlur guard of autoPlayCard(). Intro screens
+// (new_word, new-component) never blur their pinyin display (see
 // setText('new-word-pinyin', ...) / setText('new-component-pinyin', ...),
 // which never route through applyPinyinBlur()), so the guard must not apply
 // to them — regression for issue #273 ("Sound missing" on the new-word screen).
-
-function isVoiceOnlyMode(mode) {
-  return mode === 'voice_to_transl';
-}
-
-function isAutoPlayBlockedByBlur(currentCard, noAutoVoiceOnBlur, blurPinyin) {
-  const isIntroScreen = currentCard.mode === 'new_word' ||
-    (currentCard.card_type === 'component' && currentCard.is_new);
-  if (isIntroScreen || isVoiceOnlyMode(currentCard.mode)) return false;
-  return noAutoVoiceOnBlur && (blurPinyin || !currentCard.pinyin);
-}
 
 describe('isAutoPlayBlockedByBlur', () => {
   it('does not block a new_word intro with blur and no-auto-voice-on-blur both on', () => {
@@ -199,13 +181,6 @@ describe('isAutoPlayBlockedByBlur', () => {
 
 // ── resultAudioTarget (issue #557) ────────────────────────────────────────────
 
-function resultAudioTarget(currentCard, zhText) {
-  if (currentCard.card_type === 'sentence' && currentCard.sentence_id) {
-    return { id: currentCard.sentence_id, text: currentCard.sentence_text };
-  }
-  return { id: currentCard.word_id, text: zhText };
-}
-
 describe('resultAudioTarget', () => {
   it('reads out the full sentence for sentence-blank cards', () => {
     const card = { card_type: 'sentence', word_id: 3, sentence_id: 9, sentence_text: '我买牛奶' };
@@ -222,23 +197,8 @@ describe('resultAudioTarget', () => {
 });
 
 // ── Voice → Chinese (issue #571) ─────────────────────────────────────────────
-// Mirrors train-audio.js: voice_to_zh is voice-only like voice_to_transl, and
+// voice_to_zh is voice-only like voice_to_transl, and
 // with voice unavailable each voice mode falls back to its own mode.
-
-function voiceFallbackMode(mode, unavailable) {
-  if (!unavailable) return mode;
-  if (mode === 'voice_to_transl') return 'zh_to_transl';
-  if (mode === 'voice_to_zh') return 'transl_to_zh';
-  return mode;
-}
-
-function isVoiceModeOnly(mode, unavailable) {
-  return (mode === 'voice_to_transl' || mode === 'voice_to_zh') && !unavailable;
-}
-
-function isZhPromptWithSoundV2(mode) {
-  return mode === 'zh_to_transl' || mode === 'zh_pinyin_to_transl' || mode === 'voice_to_transl' || mode === 'voice_to_zh';
-}
 
 describe('voiceFallbackMode', () => {
   it('keeps the mode while voice is available', () => {
@@ -258,12 +218,21 @@ describe('voiceFallbackMode', () => {
 });
 
 describe('voice_to_zh audio rules', () => {
+  afterEach(() => { page.voiceUnavailable = false; });
+
   it('is voice-only while voice is available', () => {
-    expect(isVoiceModeOnly('voice_to_zh', false)).toBe(true);
-    expect(isVoiceModeOnly('voice_to_zh', true)).toBe(false);
+    expect(isVoiceOnlyMode('voice_to_zh')).toBe(true);
+    page.voiceUnavailable = true;
+    expect(isVoiceOnlyMode('voice_to_zh')).toBe(false);
   });
-  it('shows the play button', () => {
-    expect(isZhPromptWithSoundV2('voice_to_zh')).toBe(true);
-    expect(isZhPromptWithSoundV2('transl_to_zh')).toBe(false);
+  it('shows the play button and plays automatically', () => {
+    expect(isZhPromptWithSound('voice_to_zh')).toBe(true);
+    expect(shouldAutoPlay({ mode: 'voice_to_zh' })).toBe(true);
+  });
+  it('is not blocked by blurred pinyin while voice is available', () => {
+    const card = { mode: 'voice_to_zh', pinyin: 'nǐhǎo' };
+    expect(isAutoPlayBlockedByBlur(card, true, true)).toBe(false);
+    page.voiceUnavailable = true;
+    expect(isAutoPlayBlockedByBlur(card, true, true)).toBe(true);
   });
 });

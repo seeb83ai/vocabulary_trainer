@@ -1,147 +1,16 @@
 import { describe, it, expect } from 'vitest';
+import { loadFrontend } from '../../test-helpers/load-frontend.js';
 
-// Mirrors the pure helpers in onboarding-wizard.js.
-
-const WZ_BANDS = {
-  3: { beg: [1, 2, 3], int: [4, 5, 6], adv: [7] },
-  2: { beg: [1, 2], int: [3, 4], adv: [5, 6] },
-};
-const WZ_BAND_IDS = ['beg', 'int', 'adv'];
-const WZ_PACES = [5, 10, 20, 30];
-const WZ_BAR_COUNT = { 3: 9, 2: 6 };
-
-function wizardLevelLabel(version, level) {
-  return version === 3 && level === 7 ? '7–9' : String(level);
-}
-
-// wizardLevels returns the levels of an HSK version that exist in the library
-// tags ({name, word_count}), lowest first.
-function wizardLevels(tags, version) {
-  const levels = [];
-  for (const tg of tags) {
-    const m = /^hsk(\d+)-(\d+)$/.exec(tg.name);
-    if (!m || Number(m[1]) !== version) continue;
-    levels.push({ level: Number(m[2]), tag: tg.name, words: tg.word_count || 0 });
-  }
-  return levels.sort((a, b) => a.level - b.level);
-}
-
-// wizardBands returns the bands of a version that have at least one level,
-// each with its levels.
-function wizardBands(version, levels) {
-  return WZ_BAND_IDS
-    .map(id => ({ id, levels: levels.filter(l => WZ_BANDS[version][id].includes(l.level)) }))
-    .filter(b => b.levels.length > 0);
-}
-
-// wizardPlan works out what to import. The levels from `start` to the end of
-// the band are learned; lower levels of the version follow `below`
-// ('known' | 'review' | 'include'). Learn levels come first so a word that
-// sits in both stays a new word.
-function wizardPlan(levels, bandLevels, start, below) {
-  const learn = bandLevels.filter(l => l.level >= start);
-  const lower = levels.filter(l => l.level < start);
-  const sum = list => list.reduce((n, l) => n + l.words, 0);
-  const lowerWords = sum(lower);
-  return {
-    learn,
-    lower,
-    lowerWords,
-    words: sum(learn) + (below === 'include' ? lowerWords : 0),
-  };
-}
-
-function wizardEstimate(pace, words) {
-  return { minutes: Math.round(pace * 1.5), days: Math.ceil(words / pace) };
-}
-
-// wizardToggleLang flips a language but never leaves the list empty.
-function wizardToggleLang(langs, lang) {
-  if (!langs.includes(lang)) return [...langs, lang];
-  return langs.length === 1 ? langs : langs.filter(l => l !== lang);
-}
-
-function wizardSettingsPatch(current, choices) {
-  return {
-    ...current,
-    max_new_words_per_day: choices.pace,
-    gamification_enabled: choices.game,
-    autoplay_always: choices.audio,
-    ...wizardLangSettings(current, choices.langs),
-  };
-}
-
-function wizardLangSettings(current, langs) {
-  if (!langs || !langs.length) return {};
-  const primary = langs.includes(current.primary_lang) ? current.primary_lang : langs[0];
-  return { primary_lang: primary, secondary_lang: langs.find(l => l !== primary) || '' };
-}
-
-// Topic lists in the shared library are tags named "topic-<id>". The labels
-// and Chinese names come from the design; an unknown topic falls back to its
-// capitalised id.
-const WZ_TOPIC_NAMES = {
-  arts: ['Arts', '艺术'], body: ['Body', '身体'], business: ['Business', '商务'],
-  clothing: ['Clothing', '服装'], colors: ['Colors', '颜色'], culture: ['Culture', '文化'],
-  directions: ['Directions', '方向'], family: ['Family', '家庭'], feelings: ['Feelings', '感情'],
-  food: ['Food', '食物'], gardening: ['Gardening', '园艺'], greetings: ['Greetings', '问候'],
-  health: ['Health', '健康'], hobbies: ['Hobbies', '爱好'], home: ['Home', '家'],
-  law: ['Law', '法律'], nature: ['Nature', '自然'], numbers: ['Numbers', '数字'],
-  politics: ['Politics', '政治'], school: ['School', '学校'], science: ['Science', '科学'],
-  shopping: ['Shopping', '购物'], sports: ['Sports', '运动'], technology: ['Technology', '科技'],
-  time: ['Time', '时间'], travel: ['Travel', '旅行'], weather: ['Weather', '天气'], work: ['Work', '工作'],
-};
-
-function wizardCapitalize(text) {
-  return text.charAt(0).toUpperCase() + text.slice(1);
-}
-
-// wizardTopics returns the topic lists in the library tags ({name, word_count}),
-// sorted by label.
-function wizardTopics(tags) {
-  const topics = [];
-  for (const tg of tags) {
-    const m = /^topic-(.+)$/.exec(tg.name);
-    if (!m) continue;
-    const id = m[1];
-    const [label, zh] = WZ_TOPIC_NAMES[id] || [wizardCapitalize(id), ''];
-    topics.push({ id, tag: tg.name, label, zh, words: tg.word_count || 0 });
-  }
-  return topics.sort((a, b) => a.label.localeCompare(b.label));
-}
-
-// wizardTopicMatches matches a topic by its English or Chinese name.
-function wizardTopicMatches(topic, query) {
-  const q = query.trim().toLowerCase();
-  return !q || topic.label.toLowerCase().includes(q) || topic.id.includes(q) || topic.zh.includes(q);
-}
-
-// wizardSteps lists the wizard screens; the topics step only exists when the
-// library has topic lists.
-function wizardSteps(hasTopics) {
-  return hasTopics ? ['version', 'level', 'topics', 'pace'] : ['version', 'level', 'pace'];
-}
-
-// wizardImportGroups orders the imports: learn levels first, then the levels
-// below the start (known / review / include), then the picked topics. Words
-// only get the mode of the first list that creates them, so a topic word that
-// sits in a "known" HSK level stays known.
-function wizardImportGroups(plan, below, topicTags) {
-  const groups = [];
-  if (plan.learn.length) groups.push({ tags: plan.learn.map(l => l.tag), mode: 'include' });
-  if (plan.lower.length) groups.push({ tags: plan.lower.map(l => l.tag), mode: below });
-  if (topicTags.length) groups.push({ tags: topicTags, mode: 'include' });
-  return groups;
-}
-
-// wizardTagLabel names a library tag for the done screens.
-function wizardTagLabel(tag) {
-  const m = /^hsk(\d+)-(\d+)$/.exec(tag);
-  if (m) return `HSK ${m[1]}.0 · ${wizardLevelLabel(Number(m[1]), Number(m[2]))}`;
-  const topic = /^topic-(.+)$/.exec(tag);
-  return topic ? wizardTopics([{ name: tag }])[0].label : tag;
-}
-
+const {
+  wizardLevelLabel, wizardLevels, wizardBands, wizardPlan, wizardEstimate, wizardToggleLang,
+  wizardSettingsPatch, wizardLangSettings, wizardTopics, wizardTopicMatches, wizardSteps,
+  wizardImportGroups, wizardTagLabel, wizardFileLangs,
+} = loadFrontend(['i18n.js', 'app.js', 'import-lists.js', 'onboarding-wizard.js'], [
+  'wizardLevelLabel', 'wizardLevels', 'wizardBands', 'wizardPlan', 'wizardEstimate',
+  'wizardToggleLang', 'wizardSettingsPatch', 'wizardLangSettings', 'wizardTopics',
+  'wizardTopicMatches', 'wizardSteps', 'wizardImportGroups', 'wizardTagLabel',
+  'wizardFileLangs',
+]);
 
 const lib = [
   ...[500, 772, 973, 1000, 1071, 1140].map((n, i) => ({ name: `hsk3-${i + 1}`, word_count: n })),
@@ -340,14 +209,9 @@ describe('wizardTagLabel', () => {
 });
 
 // ── wizardFileLangs ──────────────────────────────────────────────────────────
-// Inlined from onboarding-wizard.js. A CSV or Anki import trains the
+// A CSV or Anki import trains the
 // languages of its file (only en and de are meaning languages), else the
 // languages picked on the library screen.
-
-function wizardFileLangs(fileLangs, fallback) {
-  const langs = ['en', 'de'].filter(l => fileLangs.includes(l));
-  return langs.length ? langs : [...fallback];
-}
 
 describe('wizardFileLangs', () => {
   it('uses English and German from the file, English first', () => {
