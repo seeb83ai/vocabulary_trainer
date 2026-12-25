@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { loadFrontend } from '../../test-helpers/load-frontend.js';
 import tagGroupCases from '../db/testdata/tag_group_cases.json';
+import tierCases from '../sm2/testdata/tier_cases.json';
 
 const {
   escHtml, shouldAutofocus, TIERS, wordTier, tierIconHTML, API_TIMEOUT_MS, API_SLOW_TIMEOUT_MS,
@@ -86,56 +87,22 @@ describe('escHtml', () => {
 });
 
 // ── wordTier ─────────────────────────────────────────────────────────────────
+// The cases are shared with ClassifyTier in service/sm2/tier.go. The label ""
+// stands for "no tier" (null).
 
 describe('wordTier', () => {
-  it('returns null for unseen words', () => {
-    expect(wordTier(0, 0, false)).toBeNull();
+  it.each(tierCases)('$name → "$label"', c => {
+    const tier = wordTier(c.total_correct, c.total_attempts, c.learning_new_word, c.streak_bonus);
+    expect(tier ? tier.label : '').toBe(c.label);
   });
 
-  it('returns New for learning words', () => {
-    expect(wordTier(1, 2, true)).toEqual(TIERS[0]);
-    expect(wordTier(1, 2, true).label).toBe('New');
+  it('returns null for unseen words and an entry of TIERS for the others', () => {
+    expect(wordTier(0, 0, false, 0)).toBeNull();
+    expect(TIERS).toContain(wordTier(1, 2, true, 0));
   });
 
-  it('returns Struggling for low accuracy graduated words', () => {
-    const tier = wordTier(1, 3, false);
-    expect(tier.label).toBe('Struggling');
-  });
-
-  it('returns Learning for mid accuracy graduated words', () => {
-    const tier = wordTier(2, 3, false); // 67%
-    expect(tier.label).toBe('Learning');
-  });
-
-  it('returns Practicing for high accuracy with enough attempts', () => {
-    const tier = wordTier(8, 10, false); // 80%
-    expect(tier.label).toBe('Practicing');
-  });
-
-  it('returns Mastered for very high accuracy with enough attempts', () => {
-    const tier = wordTier(9, 10, false); // 90%
-    expect(tier.label).toBe('Mastered');
-  });
-
-  it('returns Learning for high accuracy with 3 to 9 attempts', () => {
-    expect(wordTier(3, 3, false).label).toBe('Learning');
-    expect(wordTier(9, 9, false).label).toBe('Learning');
-  });
-
-  it('returns Struggling below 3 attempts, also for high accuracy', () => {
-    expect(wordTier(2, 2, false).label).toBe('Struggling');
-  });
-
-  it('streak bonus boosts tier', () => {
-    // Raw: 4/10 = 40% → Struggling. With bonus 3: 7/10 = 70% → Practicing
-    const tier = wordTier(4, 10, false, 3);
-    expect(tier.label).toBe('Practicing');
-  });
-
-  it('streak bonus defaults to 0', () => {
-    // Same as without bonus
-    const tier = wordTier(4, 10, false);
-    expect(tier.label).toBe('Struggling');
+  it('uses no streak bonus when it is missing', () => {
+    expect(wordTier(4, 10, false).label).toBe('Struggling');
   });
 });
 
