@@ -30,6 +30,8 @@ var validSortExprs = map[string]string{
 // If reviewOnly is true, only words with needs_review = 1 are returned.
 // If hideUnseen is true, only words with at least one quiz attempt are returned.
 // bucket filters by accuracy tier (same rules as tierFilter / wordTier in app.js).
+// The list shows the full vocabulary, so it includes words marked as known on
+// purpose and does not use wordPool.
 func (s *Store) GetWords(ctx context.Context, userID int64, q string, page, perPage int, sortBy, sortDir string, tags []string, reviewOnly bool, hideUnseen bool, bucket string, dueFilter string, missingLang string) ([]models.WordDetail, int, error) {
 	exportAll := perPage <= 0
 	if exportAll {
