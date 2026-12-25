@@ -154,6 +154,29 @@ func TestQuizAnswer_TraditionalOnResult(t *testing.T) {
 	}
 }
 
+// Issue #717: the "Skipped" screen shows the form too.
+func TestQuizSkip_RevealReturnsTraditional(t *testing.T) {
+	s := openTestDB(t)
+	seedTraditionalDict(t, s)
+	id := seedWord(t, s, "说话", "shuō huà", []string{"to speak"})
+	r := newRouter(s)
+	for _, tc := range []struct {
+		on   bool
+		want string
+	}{{false, ""}, {true, "說話"}} {
+		setShowTraditional(t, s, tc.on)
+		rec := do(t, r, "POST", "/api/quiz/skip", map[string]any{"word_id": id, "days": 1, "reveal": true})
+		if rec.Code != http.StatusOK {
+			t.Fatalf("skip: %d %s", rec.Code, rec.Body)
+		}
+		var resp models.AnswerResponse // the field has the same name as on the answer
+		decodeJSON(t, rec, &resp)
+		if resp.Traditional != tc.want {
+			t.Errorf("show_traditional %v: traditional = %q, want %q", tc.on, resp.Traditional, tc.want)
+		}
+	}
+}
+
 func TestWordStats_Traditional(t *testing.T) {
 	s := openTestDB(t)
 	seedTraditionalDict(t, s)
