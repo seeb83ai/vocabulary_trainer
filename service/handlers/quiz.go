@@ -54,34 +54,18 @@ func (h *QuizHandler) Next(w http.ResponseWriter, r *http.Request) {
 	}
 	bucket := r.URL.Query().Get("bucket")
 
-	// Load user settings first — per-user daily cap and baselines override the server default.
+	// Load user settings first — the modes and the primary language depend on them.
 	userID := UserIDFromContext(r.Context())
 	userSettings, _ := h.Store.GetUserSettings(r.Context(), userID)
 	progCfg := sm2.DefaultProgressiveModeConfig()
 	nwCfg := sm2.DefaultNewWordModeConfig()
 	var randCfg sm2.RandomModeConfig
 	primaryLang := "en"
-	var baselines *db.NewWordBaselines
 	if userSettings != nil {
 		progCfg = userSettings.QuizConfig()
 		nwCfg = userSettings.NewWordConfig()
 		randCfg = userSettings.RandomModeConfig()
 		primaryLang = userSettings.PrimaryLang
-		baselines = &db.NewWordBaselines{
-			DueTodayEnabled:   userSettings.BaselineDueTodayEnabled,
-			DueTodayValue:     userSettings.BaselineDueTodayValue,
-			StrugglingEnabled: userSettings.BaselineStrugglingEnabled,
-			StrugglingValue:   userSettings.BaselineStrugglingValue,
-			LearningEnabled:   userSettings.BaselineLearningEnabled,
-			LearningValue:     userSettings.BaselineLearningValue,
-			NewBucketEnabled:  userSettings.BaselineNewBucketEnabled,
-			NewBucketValue:    userSettings.BaselineNewBucketValue,
-			AccuracyEnabled:   userSettings.BaselineAccuracyEnabled,
-			AccuracyValue:     userSettings.BaselineAccuracyValue,
-			LapsedEnabled:     userSettings.BaselineLapsedEnabled,
-			LapsedValue:       userSettings.BaselineLapsedValue,
-			CooldownMinutes:   userSettings.NewWordCooldownMinutes,
-		}
 	}
 
 	skipNew := r.URL.Query().Get("skip_new") == "true"
@@ -146,13 +130,16 @@ func (h *QuizHandler) Next(w http.ResponseWriter, r *http.Request) {
 	if difficult {
 		word, progress, err = h.Store.GetNextDrillCard(r.Context(), userID)
 	} else {
-		var pacing db.NewWordPacing
-		pacing, err = h.Store.NewWordPacing(r.Context(), userID, tags)
-		if err != nil {
-			internalError(w, err)
-			return
+		allowNew := false
+		if !skipNew {
+			pacing, err := h.Store.NewWordPacing(r.Context(), userID, tags)
+			if err != nil {
+				internalError(w, err)
+				return
+			}
+			allowNew = pacing.Block == ""
 		}
-		word, progress, sessionExtension, err = h.Store.GetNextCard(r.Context(), userID, tags, pacing.Cap, bucket, skipNew, baselines, excludeIDs, allowSessionExtension)
+		word, progress, sessionExtension, err = h.Store.GetNextCard(r.Context(), userID, tags, bucket, allowNew, excludeIDs, allowSessionExtension)
 	}
 	if err != nil {
 		internalError(w, err)

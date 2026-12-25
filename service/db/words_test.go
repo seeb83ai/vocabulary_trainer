@@ -508,7 +508,7 @@ func TestAddTranslation_NotFound(t *testing.T) {
 
 func TestGetNextCard_NilWhenEmpty(t *testing.T) {
 	s := openTestDB(t)
-	w, p, _, err := s.GetNextCard(context.Background(), int64(2), nil, 100, "", false, nil, nil, true)
+	w, p, _, err := s.GetNextCard(context.Background(), int64(2), nil, "", true, nil, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -520,7 +520,7 @@ func TestGetNextCard_NilWhenEmpty(t *testing.T) {
 func TestGetNextCard_ReturnsZhWord(t *testing.T) {
 	s := openTestDB(t)
 	seedWord(t, s, "你好", "nǐ hǎo", []string{"hello"})
-	w, p, _, err := s.GetNextCard(context.Background(), int64(2), nil, 100, "", false, nil, nil, true)
+	w, p, _, err := s.GetNextCard(context.Background(), int64(2), nil, "", true, nil, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -541,7 +541,7 @@ func TestGetNextCard_DoesNotStampFirstSeenDate(t *testing.T) {
 	id := seedWord(t, s, "你好", "nǐ hǎo", []string{"hello"})
 
 	// GetNextCard should return the word but NOT set first_seen_at.
-	w, _, _, err := s.GetNextCard(ctx, int64(2), nil, 100, "", false, nil, nil, true)
+	w, _, _, err := s.GetNextCard(ctx, int64(2), nil, "", true, nil, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -573,7 +573,7 @@ func TestGetNextCard_MostOverduFirst(t *testing.T) {
 	s.db.ExecContext(ctx, `UPDATE sm2_progress SET due_date = ? WHERE word_id = ?`, past, id2)
 	_ = id1
 
-	w, _, _, err := s.GetNextCard(ctx, int64(2), nil, 100, "", false, nil, nil, true)
+	w, _, _, err := s.GetNextCard(ctx, int64(2), nil, "", true, nil, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -600,7 +600,7 @@ func TestGetNextCard_SkipsNewWordAlreadyKnownAsComponent(t *testing.T) {
 
 	idOther := seedWord(t, s, "二", "èr", []string{"two"})
 
-	w, _, _, err := s.GetNextCard(ctx, int64(2), nil, 100, "", false, nil, nil, true)
+	w, _, _, err := s.GetNextCard(ctx, int64(2), nil, "", true, nil, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -632,7 +632,7 @@ func TestGetNextCard_KnownComponentBackfillRespectsTags(t *testing.T) {
 	s.SetComponentSeenForTest(ctx, int64(2), "口")
 	seedWordWithTags(t, s, "二", "èr", []string{"two"}, []string{"hsk2-1"})
 
-	if _, _, _, err := s.GetNextCard(ctx, int64(2), []string{"hsk2-1"}, 100, "", false, nil, nil, true); err != nil {
+	if _, _, _, err := s.GetNextCard(ctx, int64(2), []string{"hsk2-1"}, "", true, nil, true); err != nil {
 		t.Fatal(err)
 	}
 	var firstSeen sql.NullString
@@ -644,7 +644,7 @@ func TestGetNextCard_KnownComponentBackfillRespectsTags(t *testing.T) {
 		t.Error("word of an inactive tag was marked as seen")
 	}
 
-	if _, _, _, err := s.GetNextCard(ctx, int64(2), []string{"hsk2-6"}, 100, "", false, nil, nil, true); err != nil {
+	if _, _, _, err := s.GetNextCard(ctx, int64(2), []string{"hsk2-6"}, "", true, nil, true); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.db.QueryRowContext(ctx,
@@ -668,8 +668,8 @@ func TestGetNextCard_DailyNewWordLimit(t *testing.T) {
 	// Simulate having already introduced 1 word today by stamping its first_seen_at.
 	s.db.ExecContext(ctx, `UPDATE sm2_progress SET first_seen_at = date('now') WHERE word_id = ?`, id1)
 
-	// With maxNew=1 the daily cap is reached; only id1 (already introduced) should be returned.
-	w, _, _, err := s.GetNextCard(ctx, int64(2), nil, 1, "", false, nil, nil, true)
+	// With a cap of 1 the daily cap is reached; only id1 (already introduced) should be returned.
+	w, err := nextPacedCard(ctx, s, int64(2), nil, nil, func(st *models.UserSettings) { st.MaxNewWordsPerDay = 1 })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -680,8 +680,8 @@ func TestGetNextCard_DailyNewWordLimit(t *testing.T) {
 		t.Errorf("expected already-seen word (id=%d) when cap is reached, got id=%d", id1, w.ID)
 	}
 
-	// With maxNew=5 new words are still allowed; any of the three words may be returned.
-	w2, _, _, err := s.GetNextCard(ctx, int64(2), nil, 5, "", false, nil, nil, true)
+	// With a cap of 5 new words are still allowed; any of the three words may be returned.
+	w2, err := nextPacedCard(ctx, s, int64(2), nil, nil, func(st *models.UserSettings) { st.MaxNewWordsPerDay = 5 })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -702,7 +702,7 @@ func TestGetNextCard_SkipNewExcludesUnseenWords(t *testing.T) {
 	seedWord(t, s, "二", "", []string{"two"})
 
 	// With skipNew=true, only the already-seen word should be returned.
-	w, _, _, err := s.GetNextCard(ctx, int64(2), nil, 100, "", true, nil, nil, true)
+	w, _, _, err := s.GetNextCard(ctx, int64(2), nil, "", false, nil, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -729,7 +729,7 @@ func TestGetNextCard_BlocksUnseenWhenLearningWordsExist(t *testing.T) {
 
 	// Even though the daily cap (100) is not reached, the unseen word must not
 	// be returned while a learning word exists.
-	w, _, _, err := s.GetNextCard(ctx, int64(2), nil, 100, "", false, nil, nil, true)
+	w, _, _, err := s.GetNextCard(ctx, int64(2), nil, "", true, nil, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -756,7 +756,7 @@ func TestGetNextCard_LearningWordOutsideTagFilterDoesNotBlockUnseen(t *testing.T
 
 	// With the "active" tag filter, the learning word (tagged "other") must not
 	// block the unseen word from being returned.
-	w, _, _, err := s.GetNextCard(ctx, int64(2), []string{"active"}, 100, "", false, nil, nil, true)
+	w, _, _, err := s.GetNextCard(ctx, int64(2), []string{"active"}, "", true, nil, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -785,8 +785,8 @@ func TestGetNextCard_BaselineNewBucket_OutsideTagFilterDoesNotBlockUnseen(t *tes
 	// The New-bucket baseline threshold is 1. The only New-bucket word is
 	// tagged "hsk4", outside the "active" tag filter, so it must not count
 	// against this session's cap.
-	baselines := &NewWordBaselines{NewBucketEnabled: true, NewBucketValue: 1}
-	w, _, _, err := s.GetNextCard(ctx, int64(2), []string{"active"}, 100, "", false, baselines, nil, true)
+	gates := func(st *models.UserSettings) { st.BaselineNewBucketEnabled, st.BaselineNewBucketValue = true, 1 }
+	w, err := nextPacedCard(ctx, s, int64(2), []string{"active"}, nil, gates)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -936,7 +936,7 @@ func TestGetNextCard_DoesNotReturnFutureCards(t *testing.T) {
 	future := time.Now().UTC().Add(48 * time.Hour).Format("2006-01-02 15:04:05")
 	s.db.ExecContext(ctx, `UPDATE sm2_progress SET due_date = ?, first_seen_at = date('now') WHERE word_id = ?`, future, id)
 
-	w, _, _, err := s.GetNextCard(ctx, int64(2), nil, 100, "", false, nil, nil, true)
+	w, _, _, err := s.GetNextCard(ctx, int64(2), nil, "", true, nil, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -955,7 +955,7 @@ func TestGetNextCard_ReturnsTodayNotYetOverdue(t *testing.T) {
 	soon := time.Now().UTC().Add(5 * time.Minute).Format("2006-01-02 15:04:05")
 	s.db.ExecContext(ctx, `UPDATE sm2_progress SET due_date = ?, first_seen_at = date('now') WHERE word_id = ?`, soon, id)
 
-	w, _, _, err := s.GetNextCard(ctx, int64(2), nil, 100, "", false, nil, nil, true)
+	w, _, _, err := s.GetNextCard(ctx, int64(2), nil, "", true, nil, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -972,7 +972,7 @@ func TestGetNextCard_FilterByTag(t *testing.T) {
 	seedWordWithTags(t, s, "你好", "", []string{"hello"}, []string{"greetings"})
 	id2 := seedWordWithTags(t, s, "吃饭", "", []string{"eat"}, []string{"food"})
 
-	w, _, _, err := s.GetNextCard(context.Background(), int64(2), []string{"food"}, 100, "", false, nil, nil, true)
+	w, _, _, err := s.GetNextCard(context.Background(), int64(2), []string{"food"}, "", true, nil, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -988,7 +988,7 @@ func TestGetNextCard_NoMatchingTag_ReturnsNil(t *testing.T) {
 	s := openTestDB(t)
 	seedWordWithTags(t, s, "你好", "", []string{"hello"}, []string{"greetings"})
 
-	w, _, _, err := s.GetNextCard(context.Background(), int64(2), []string{"nonexistent"}, 100, "", false, nil, nil, true)
+	w, _, _, err := s.GetNextCard(context.Background(), int64(2), []string{"nonexistent"}, "", true, nil, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1008,7 +1008,7 @@ func TestGetNextCard_ExcludeIDs_SkipsWhenOthersAvailable(t *testing.T) {
 	s.db.ExecContext(ctx, `UPDATE sm2_progress SET due_date = ?, first_seen_at = date('now'), total_attempts = 1 WHERE word_id IN (?, ?)`, past, idA, idB)
 
 	// Excluding idA should return idB.
-	w, _, _, err := s.GetNextCard(ctx, int64(2), nil, 100, "", false, nil, []int64{idA}, true)
+	w, _, _, err := s.GetNextCard(ctx, int64(2), nil, "", true, []int64{idA}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1029,7 +1029,7 @@ func TestGetNextCard_ExcludeIDs_FallsBackToExcludedWhenNoOthers(t *testing.T) {
 	s.db.ExecContext(ctx, `UPDATE sm2_progress SET due_date = ?, first_seen_at = date('now'), total_attempts = 1 WHERE word_id = ?`, past, idA)
 
 	// With only one word, excluding it must still return it (no other option).
-	w, _, _, err := s.GetNextCard(ctx, int64(2), nil, 100, "", false, nil, []int64{idA}, true)
+	w, _, _, err := s.GetNextCard(ctx, int64(2), nil, "", true, []int64{idA}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1069,7 +1069,7 @@ func TestGetNextCard_ExcludeIDs_PrefersFarFutureOverExcluded(t *testing.T) {
 
 	// Excluding idA and idB should still return idC rather than repeating an
 	// excluded word, even though idC's due_date is beyond today's bound.
-	w, _, _, err := s.GetNextCard(ctx, int64(2), nil, 100, "", false, nil, []int64{idA, idB}, true)
+	w, _, _, err := s.GetNextCard(ctx, int64(2), nil, "", true, []int64{idA, idB}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1110,7 +1110,7 @@ func TestGetNextCard_SessionExtension_FlagsFutureCardAsExtended(t *testing.T) {
 	// idA is the only due-today card but it is excluded (just answered) — with
 	// session extension allowed, GetNextCard must fall back to idB and report
 	// extended=true so the frontend can inflate its due-today display by 1.
-	w, _, extended, err := s.GetNextCard(ctx, int64(2), nil, 100, "", false, nil, []int64{idA}, true)
+	w, _, extended, err := s.GetNextCard(ctx, int64(2), nil, "", true, []int64{idA}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1149,7 +1149,7 @@ func TestGetNextCard_SessionExtensionDisabled_NeverServesFutureCard(t *testing.T
 		t.Fatal(err)
 	}
 
-	w, _, extended, err := s.GetNextCard(ctx, int64(2), nil, 100, "", false, nil, []int64{idA}, false)
+	w, _, extended, err := s.GetNextCard(ctx, int64(2), nil, "", true, []int64{idA}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1227,8 +1227,8 @@ func TestGetNextCard_BaselineStruggling_BlocksNewWords(t *testing.T) {
 	}
 
 	// Struggling count is 1; threshold is 1 (the max allowed) → new word still introducible.
-	baselines := &NewWordBaselines{StrugglingEnabled: true, StrugglingValue: 1}
-	w, _, _, err := s.GetNextCard(ctx, userID, nil, 100, "", false, baselines, nil, true)
+	gates := func(st *models.UserSettings) { st.BaselineStrugglingEnabled, st.BaselineStrugglingValue = true, 1 }
+	w, err := nextPacedCard(ctx, s, userID, nil, nil, gates)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1237,8 +1237,8 @@ func TestGetNextCard_BaselineStruggling_BlocksNewWords(t *testing.T) {
 	}
 
 	// Struggling count is 1; threshold is 0 → block new words.
-	baselines = &NewWordBaselines{StrugglingEnabled: true, StrugglingValue: 0}
-	w, _, _, err = s.GetNextCard(ctx, userID, nil, 100, "", false, baselines, nil, true)
+	gates = func(st *models.UserSettings) { st.BaselineStrugglingEnabled, st.BaselineStrugglingValue = true, 0 }
+	w, err = nextPacedCard(ctx, s, userID, nil, nil, gates)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1275,8 +1275,8 @@ func TestGetNextCard_BaselineDueToday_BlocksNewWords(t *testing.T) {
 	}
 
 	// Threshold is 0 — due_at_day_start (1) > 0 → block new words.
-	baselines := &NewWordBaselines{DueTodayEnabled: true, DueTodayValue: 0}
-	w, _, _, err := s.GetNextCard(ctx, userID, nil, 100, "", false, baselines, nil, true)
+	gates := func(st *models.UserSettings) { st.BaselineDueTodayEnabled, st.BaselineDueTodayValue = true, 0 }
+	w, err := nextPacedCard(ctx, s, userID, nil, nil, gates)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1312,8 +1312,8 @@ func TestGetNextCard_BaselineDueToday_BlocksNewWordsWithGraduatedDueWord(t *test
 	}
 
 	// due_at_day_start (1) is at the threshold (1, the max allowed) → new word still introducible.
-	baselines := &NewWordBaselines{DueTodayEnabled: true, DueTodayValue: 1}
-	w, _, _, err := s.GetNextCard(ctx, userID, nil, 100, "", false, baselines, nil, true)
+	gates := func(st *models.UserSettings) { st.BaselineDueTodayEnabled, st.BaselineDueTodayValue = true, 1 }
+	w, err := nextPacedCard(ctx, s, userID, nil, nil, gates)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1322,8 +1322,8 @@ func TestGetNextCard_BaselineDueToday_BlocksNewWordsWithGraduatedDueWord(t *test
 	}
 
 	// Threshold 0 → block new words.
-	baselines = &NewWordBaselines{DueTodayEnabled: true, DueTodayValue: 0}
-	w, _, _, err = s.GetNextCard(ctx, userID, nil, 100, "", false, baselines, nil, true)
+	gates = func(st *models.UserSettings) { st.BaselineDueTodayEnabled, st.BaselineDueTodayValue = true, 0 }
+	w, err = nextPacedCard(ctx, s, userID, nil, nil, gates)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1360,8 +1360,8 @@ func TestGetNextCard_BaselineNewBucket_BlocksNewWords(t *testing.T) {
 	}
 
 	// New-bucket count is 1; threshold is 0 → block new words.
-	baselines := &NewWordBaselines{NewBucketEnabled: true, NewBucketValue: 0}
-	w, _, _, err := s.GetNextCard(ctx, userID, nil, 100, "", false, baselines, nil, true)
+	gates := func(st *models.UserSettings) { st.BaselineNewBucketEnabled, st.BaselineNewBucketValue = true, 0 }
+	w, err := nextPacedCard(ctx, s, userID, nil, nil, gates)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1411,8 +1411,8 @@ func TestGetNextCard_BaselineNewBucket_NotYetDueDoesNotBlockNewWords(t *testing.
 
 	// New-bucket count would be 1 with threshold 1 — but the stuck word isn't
 	// due today, so it shouldn't count, and the unseen word should still show.
-	baselines := &NewWordBaselines{NewBucketEnabled: true, NewBucketValue: 1}
-	w, _, _, err := s.GetNextCard(ctx, userID, nil, 100, "", false, baselines, nil, true)
+	gates := func(st *models.UserSettings) { st.BaselineNewBucketEnabled, st.BaselineNewBucketValue = true, 1 }
+	w, err := nextPacedCard(ctx, s, userID, nil, nil, gates)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1449,7 +1449,7 @@ func TestGetNextCard_BaselineLearning(t *testing.T) {
 	}
 
 	// Learning count is 1; threshold is 1 (the max allowed) → new word still introducible.
-	w, _, _, err := s.GetNextCard(ctx, userID, nil, 100, "", false, &NewWordBaselines{LearningEnabled: true, LearningValue: 1}, nil, true)
+	w, err := nextPacedCard(ctx, s, userID, nil, nil, func(st *models.UserSettings) { st.BaselineLearningEnabled, st.BaselineLearningValue = true, 1 })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1458,7 +1458,7 @@ func TestGetNextCard_BaselineLearning(t *testing.T) {
 	}
 
 	// Threshold 0 → new words blocked. Nothing else is due today, so no card is served.
-	w, _, _, err = s.GetNextCard(ctx, userID, nil, 100, "", false, &NewWordBaselines{LearningEnabled: true, LearningValue: 0}, nil, true)
+	w, err = nextPacedCard(ctx, s, userID, nil, nil, func(st *models.UserSettings) { st.BaselineLearningEnabled, st.BaselineLearningValue = true, 0 })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1496,8 +1496,8 @@ func TestGetNextCard_BaselineNewBucket_AtThreshold_StillShowsNewWord(t *testing.
 	}
 
 	// New-bucket count is 1; threshold is 1 → new word still introducible.
-	baselines := &NewWordBaselines{NewBucketEnabled: true, NewBucketValue: 1}
-	w, _, _, err := s.GetNextCard(ctx, userID, nil, 100, "", false, baselines, []int64{wordID}, true)
+	gates := func(st *models.UserSettings) { st.BaselineNewBucketEnabled, st.BaselineNewBucketValue = true, 1 }
+	w, err := nextPacedCard(ctx, s, userID, nil, []int64{wordID}, gates)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1506,8 +1506,8 @@ func TestGetNextCard_BaselineNewBucket_AtThreshold_StillShowsNewWord(t *testing.
 	}
 
 	// Threshold 0 → new words blocked; only the excluded New-bucket word is left.
-	baselines = &NewWordBaselines{NewBucketEnabled: true, NewBucketValue: 0}
-	w, _, _, err = s.GetNextCard(ctx, userID, nil, 100, "", false, baselines, []int64{wordID}, true)
+	gates = func(st *models.UserSettings) { st.BaselineNewBucketEnabled, st.BaselineNewBucketValue = true, 0 }
+	w, err = nextPacedCard(ctx, s, userID, nil, []int64{wordID}, gates)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1546,8 +1546,8 @@ func TestGetNextCard_BaselineNewBucket_BelowThreshold_StillShowsNewWord(t *testi
 	}
 
 	// New-bucket count is 1; threshold is 3 → new word still introducible.
-	baselines := &NewWordBaselines{NewBucketEnabled: true, NewBucketValue: 3}
-	w, _, _, err := s.GetNextCard(ctx, userID, nil, 100, "", false, baselines, nil, true)
+	gates := func(st *models.UserSettings) { st.BaselineNewBucketEnabled, st.BaselineNewBucketValue = true, 3 }
+	w, err := nextPacedCard(ctx, s, userID, nil, nil, gates)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1570,13 +1570,12 @@ func TestGetNextCard_Baselines_AllDisabled_StillShowsNewWord(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	baselines := &NewWordBaselines{} // all disabled
-	w, _, _, err := s.GetNextCard(ctx, userID, nil, 100, "", false, baselines, nil, true)
+	w, err := nextPacedCard(ctx, s, userID, nil, nil, nil) // all gates disabled
 	if err != nil {
 		t.Fatal(err)
 	}
 	if w == nil {
-		t.Fatal("expected the unseen word to be returned when baselines are disabled")
+		t.Fatal("expected the unseen word to be returned when all gates are disabled")
 	}
 	if w.Text != "火" {
 		t.Errorf("expected 火, got %s", w.Text)
@@ -1600,8 +1599,8 @@ func TestGetNextCard_Cooldown_BlocksSecondNewWord(t *testing.T) {
 	}
 
 	// With a 60-minute cooldown, the new unseen word should be blocked.
-	baselines := &NewWordBaselines{CooldownMinutes: 60}
-	w, _, _, err := s.GetNextCard(ctx, userID, nil, 100, "", false, baselines, nil, true)
+	gates := func(st *models.UserSettings) { st.NewWordCooldownMinutes = 60 }
+	w, err := nextPacedCard(ctx, s, userID, nil, nil, gates)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1660,8 +1659,8 @@ func TestGetNextCard_Cooldown_BypassedForNewLearner(t *testing.T) {
 
 	// Even with a 60-minute cooldown, a new learner (few introduced words)
 	// should not be blocked from seeing the next new word.
-	baselines := &NewWordBaselines{CooldownMinutes: 60}
-	w, _, _, err := s.GetNextCard(ctx, userID, nil, 100, "", false, baselines, nil, true)
+	gates := func(st *models.UserSettings) { st.NewWordCooldownMinutes = 60 }
+	w, err := nextPacedCard(ctx, s, userID, nil, nil, gates)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1694,8 +1693,8 @@ func TestGetNextCard_Cooldown_Zero_DoesNotBlock(t *testing.T) {
 	}
 
 	// CooldownMinutes=0 means disabled — second unseen word should appear.
-	baselines := &NewWordBaselines{CooldownMinutes: 0}
-	w, _, _, err := s.GetNextCard(ctx, userID, nil, 100, "", false, baselines, nil, true)
+	gates := func(st *models.UserSettings) { st.NewWordCooldownMinutes = 0 }
+	w, err := nextPacedCard(ctx, s, userID, nil, nil, gates)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2255,7 +2254,7 @@ func TestGetNextCard_PrefersUnseenOverAdvancedSeen(t *testing.T) {
 
 	// cap=100, no learning_new_word=1 words due → unseen should be preferred
 	// even though the seen word has an older due_date.
-	w, _, _, err := s.GetNextCard(ctx, int64(2), nil, 100, "", false, nil, nil, true)
+	w, _, _, err := s.GetNextCard(ctx, int64(2), nil, "", true, nil, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2426,7 +2425,7 @@ func TestGetNextCard_PrefersComponentWordsOverCompound(t *testing.T) {
 	part1ID := seedWord(t, s, "还", "hái", []string{"still"})
 	part2ID := seedWord(t, s, "可以", "kěyǐ", []string{"can"})
 
-	w, _, _, err := s.GetNextCard(ctx, int64(2), nil, 100, "", false, nil, nil, true)
+	w, _, _, err := s.GetNextCard(ctx, int64(2), nil, "", true, nil, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2453,7 +2452,7 @@ func TestGetNextCard_IntroducesCompoundOnceComponentsAreSeen(t *testing.T) {
 	part2ID := seedWord(t, s, "可以", "kěyǐ", []string{"can"})
 	s.db.ExecContext(ctx, `UPDATE sm2_progress SET first_seen_at = datetime('now') WHERE word_id IN (?, ?)`, part1ID, part2ID)
 
-	w, _, _, err := s.GetNextCard(ctx, int64(2), nil, 100, "", false, nil, nil, true)
+	w, _, _, err := s.GetNextCard(ctx, int64(2), nil, "", true, nil, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2473,7 +2472,7 @@ func TestGetNextCard_FrequencyRankTiebreak(t *testing.T) {
 	setWordFrequency(t, s, "罕见词", 5000)
 	setWordFrequency(t, s, "常见词", 10)
 
-	w, _, _, err := s.GetNextCard(context.Background(), int64(2), nil, 100, "", false, nil, nil, true)
+	w, _, _, err := s.GetNextCard(context.Background(), int64(2), nil, "", true, nil, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2492,7 +2491,7 @@ func TestGetNextCard_UnrankedWordsSortAfterRankedWords(t *testing.T) {
 	rankedID := seedWord(t, s, "常见词", "cháng jiàn cí", []string{"common word"})
 	setWordFrequency(t, s, "常见词", 42)
 
-	w, _, _, err := s.GetNextCard(context.Background(), int64(2), nil, 100, "", false, nil, nil, true)
+	w, _, _, err := s.GetNextCard(context.Background(), int64(2), nil, "", true, nil, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2818,8 +2817,8 @@ func TestGetNextCard_BaselineAccuracy(t *testing.T) {
 				}
 			}
 
-			baselines := &NewWordBaselines{AccuracyEnabled: true, AccuracyValue: 70}
-			w, _, _, err := s.GetNextCard(ctx, 2, nil, 100, "", false, baselines, nil, true)
+			gates := func(st *models.UserSettings) { st.BaselineAccuracyEnabled, st.BaselineAccuracyValue = true, 70 }
+			w, err := nextPacedCard(ctx, s, 2, nil, nil, gates)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -2838,7 +2837,7 @@ func TestSetWordKnown_HidesUnseenWordFromNextCard(t *testing.T) {
 	if err := s.SetWordKnown(ctx, int64(2), id, true); err != nil {
 		t.Fatal(err)
 	}
-	w, _, _, err := s.GetNextCard(ctx, int64(2), nil, 100, "", false, nil, nil, true)
+	w, _, _, err := s.GetNextCard(ctx, int64(2), nil, "", true, nil, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2849,7 +2848,7 @@ func TestSetWordKnown_HidesUnseenWordFromNextCard(t *testing.T) {
 	if err := s.SetWordKnown(ctx, int64(2), id, false); err != nil {
 		t.Fatal(err)
 	}
-	w, _, _, err = s.GetNextCard(ctx, int64(2), nil, 100, "", false, nil, nil, true)
+	w, _, _, err = s.GetNextCard(ctx, int64(2), nil, "", true, nil, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2868,7 +2867,7 @@ func TestSetWordKnown_HidesSeenDueWordFromNextCard(t *testing.T) {
 	if err := s.SetWordKnown(ctx, int64(2), id, true); err != nil {
 		t.Fatal(err)
 	}
-	w, _, _, err := s.GetNextCard(ctx, int64(2), nil, 100, "", false, nil, nil, true)
+	w, _, _, err := s.GetNextCard(ctx, int64(2), nil, "", true, nil, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2965,7 +2964,7 @@ func TestGetNextCard_BaselineLapsed_BlocksNewWords(t *testing.T) {
 	}
 
 	// 2 lapsed words, limit 2: the limit is the max allowed, so the unseen word is served.
-	w, _, _, err := s.GetNextCard(ctx, userID, nil, 100, "", false, &NewWordBaselines{LapsedEnabled: true, LapsedValue: 2}, nil, true)
+	w, err := nextPacedCard(ctx, s, userID, nil, nil, func(st *models.UserSettings) { st.BaselineLapsedEnabled, st.BaselineLapsedValue = true, 2 })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2975,7 +2974,7 @@ func TestGetNextCard_BaselineLapsed_BlocksNewWords(t *testing.T) {
 
 	// 2 lapsed words, limit 1: new words are blocked. Nothing else is due
 	// today, so no card at all is served.
-	w, _, _, err = s.GetNextCard(ctx, userID, nil, 100, "", false, &NewWordBaselines{LapsedEnabled: true, LapsedValue: 1}, nil, true)
+	w, err = nextPacedCard(ctx, s, userID, nil, nil, func(st *models.UserSettings) { st.BaselineLapsedEnabled, st.BaselineLapsedValue = true, 1 })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -3081,7 +3080,7 @@ func TestGetNextCard_TagGroupsAndAcrossGroups(t *testing.T) {
 	ctx := context.Background()
 	seedTagGroupWords(t, s)
 
-	w, _, _, err := s.GetNextCard(ctx, int64(2), []string{"hsk3-1", "topic-food"}, 100, "", false, nil, nil, true)
+	w, _, _, err := s.GetNextCard(ctx, int64(2), []string{"hsk3-1", "topic-food"}, "", true, nil, true)
 	if err != nil {
 		t.Fatal(err)
 	}

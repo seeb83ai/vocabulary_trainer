@@ -39,7 +39,7 @@ type WordStore interface {
 	GetTranslationLanguages(ctx context.Context) ([]string, error)
 	GetTranslationsForWord(ctx context.Context, wordID int64, targetLang string) ([]models.Word, error)
 	GetTranslationCandidatesForWord(ctx context.Context, wordID int64, targetLang string) ([]models.TranslationCandidate, error)
-	GetNextCard(ctx context.Context, userID int64, tags []string, maxNew int, bucket string, skipNew bool, baselines *NewWordBaselines, excludeIDs []int64, allowSessionExtension bool) (*models.Word, *models.SM2Progress, bool, error)
+	GetNextCard(ctx context.Context, userID int64, tags []string, bucket string, allowNew bool, excludeIDs []int64, allowSessionExtension bool) (*models.Word, *models.SM2Progress, bool, error)
 	GetAllTags(ctx context.Context, userID int64) ([]string, error)
 	GetTagDetails(ctx context.Context, userID int64) ([]models.TagDetail, error)
 	UpsertTagMeta(ctx context.Context, userID int64, name, description string, importable bool) error
