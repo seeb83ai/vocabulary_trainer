@@ -22,27 +22,6 @@ type PinyinQuizHandler struct {
 	PinyinAudioDirs []string
 }
 
-// pinyinTier returns the accuracy bucket label for a pinyin progress record.
-func pinyinTier(p models.SM2Progress) string {
-	if p.TotalAttempts == 0 {
-		return ""
-	}
-	if p.LearningNewWord {
-		return "New"
-	}
-	acc := float64(p.TotalCorrect+p.StreakBonus) / float64(p.TotalAttempts)
-	switch {
-	case p.TotalAttempts >= 10 && acc >= 0.85:
-		return "Mastered"
-	case p.TotalAttempts >= 10 && acc >= 0.70:
-		return "Practicing"
-	case p.TotalAttempts >= 3 && acc >= 0.50:
-		return "Learning"
-	default:
-		return "Struggling"
-	}
-}
-
 func (h *PinyinQuizHandler) Next(w http.ResponseWriter, r *http.Request) {
 	var tags []string
 	if t := r.URL.Query().Get("tags"); t != "" {
@@ -149,7 +128,7 @@ func (h *PinyinQuizHandler) Answer(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "progress not found")
 		return
 	}
-	prevTier := pinyinTier(*progress)
+	prevTier := sm2.ClassifyTier(*progress).String()
 
 	// Determine correctness
 	var correct bool
@@ -232,7 +211,7 @@ func (h *PinyinQuizHandler) Answer(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if correct {
-		resp.Tier = pinyinTier(updated)
+		resp.Tier = sm2.ClassifyTier(updated).String()
 		if prevTier != "" && prevTier != resp.Tier {
 			resp.PrevTier = prevTier
 		}
