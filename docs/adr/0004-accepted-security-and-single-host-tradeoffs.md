@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted
+Accepted. Trade-off 2 no longer applies: the app now has server-side sessions. Trade-off 1 now covers only `hmm_scenes`.
 
 ## Context
 
@@ -12,25 +12,27 @@ Each trade-off below was verified against the current code at the time of writin
 
 ## Decision
 
-We accept the following four trade-offs.
+We accept trade-offs 1, 3 and 4. Trade-off 2 stays in the list, so that the numbers do not change.
 
-### 1. Handler-enforced isolation for `hmm_scenes` and `confusion_pairs`
+### 1. Handler-enforced isolation for `hmm_scenes`
 
-The `hmm_scenes` table is keyed only by `word_id` (`hmm_scenes.word_id INTEGER PRIMARY KEY REFERENCES words(id) ON DELETE CASCADE`, see `service/db/migrate/v13.go`). The `confusion_pairs` table is keyed only by `(zh_word_id, confused_with_id, mode)`, both referencing `words(id)` (see `service/db/migrate/v01.go`). Neither table carries a `user_id` column.
+The `hmm_scenes` table is keyed only by `word_id` (`hmm_scenes.word_id INTEGER PRIMARY KEY REFERENCES words(id) ON DELETE CASCADE`, see `service/db/migrate/v13.go`). It has no `user_id` column.
 
-Isolation for these two tables is enforced at the handler layer: a request must first resolve the word via the user-scoped `GetWordByID` check before any scene or confusion-pair row is read or written. Because `words` is owned per `user_id` and the `word_id` is validated against the caller's account before touching these tables, a user cannot reach another user's scenes or confusion pairs.
+The handler layer enforces the isolation: a request must first resolve the word with the user-scoped `GetWordByID` before it reads or writes a scene. `words` belongs to a `user_id`, so a user cannot reach the scenes of another user.
 
-This was reviewed and is **not exploitable** — it is a defense-in-depth gap only. The accepted downside is that the row-level data is not self-protecting: a new query path that reads `hmm_scenes` or `confusion_pairs` without first going through the handler-layer ownership check could leak data. We accept this rather than back-filling `user_id` columns and a migration onto two tables that are always accessed through an already-scoped word.
+This was reviewed and is **not exploitable**. It is only a gap in defense in depth. The accepted downside is that the rows do not protect themselves: a new query path that reads `hmm_scenes` without the ownership check could leak data. We accept this and do not add a `user_id` column to a table that is always accessed through an already-scoped word.
 
-### 2. Stateless HMAC session tokens (no per-session revocation)
+The `confusion_pairs` table was part of this trade-off. It has a `user_id` column since migration `v20260802103000`, and its queries filter by it. The scenes of components (`component_hmm_scenes`) also have a `user_id`.
 
-Sessions are stateless signed tokens, not server-side session records. `mintToken` produces `userID:unixNano:hmac` signed with the server HMAC secret (`service/handlers/auth.go`). There is no stored table of live sessions and therefore no per-session denylist.
+### 2. Session revocation (no longer a trade-off)
 
-Revocation is coarse-grained:
-- **Logout** clears the session cookie (`MaxAge: -1`) on the client. It does not invalidate the token server-side; a copy of the cookie would still validate until it expires.
-- **Password change** revokes *all* of a user's sessions at once: `sessionUserID` rejects any token minted before the user's `GetSessionsInvalidatedAt` cutoff. Nanosecond mint timestamps are used so a cookie re-minted in the same second as the password change is not accidentally invalidated.
+This ADR first accepted stateless signed session tokens, which the server could not revoke one by one. Migration `v20261106120000` replaced them with server-side sessions (`service/db/sessions.go`):
 
-The accepted downside: there is no way to revoke a single leaked session without forcing a password change (which logs the user out everywhere). We accept this to keep auth stateless — no session store, no per-request DB lookup for the common authenticated path — which suits a small shared instance.
+- The cookie holds a random token. The `sessions` table stores only its SHA-256.
+- **Logout** deletes this session. A copy of the cookie stops working.
+- **Password change** deletes all sessions of the user.
+
+One small trade-off is left. The server caches a valid session in memory for 10 seconds (`sessionCacheTTL` in `service/handlers/auth.go`). Logout and password change clear this cache, but only in their own process. This depends on the single instance of trade-off 4. See [Sessions](../configuration.md#sessions).
 
 ### 3. Email-keyed account lockout (no IP-scoped backoff)
 
@@ -54,8 +56,8 @@ We accept this rather than introducing a distributed or persistent cap reset, be
 
 ## Consequences
 
-- These four behaviours are **decisions, not defects**. Do not "fix" them speculatively; reopen this ADR if the deployment model changes.
-- New code that reads `hmm_scenes` or `confusion_pairs` **must** first validate word ownership through the handler-layer `GetWordByID` path. Do not add direct, unscoped query paths to these tables.
-- A leaked individual session can only be revoked by changing the user's password (which logs them out everywhere).
+- Trade-offs 1, 3 and 4 are **decisions, not defects**. Do not "fix" them speculatively; reopen this ADR if the deployment model changes.
+- New code that reads `hmm_scenes` **must** first validate word ownership through the handler-layer `GetWordByID` path. Do not add direct, unscoped query paths to this table.
+- New queries on `confusion_pairs` must filter by `user_id`.
 - Account lockout protects passwords but enables targeted account-level DoS via known emails; IP-scoped login backoff is deferred.
-- The app assumes a single running instance. Moving to multiple instances requires revisiting the daily new-word cap (and re-checking any other in-memory handler state) before it can be done safely.
+- The app assumes a single running instance. Before a move to multiple instances, revisit all state in memory: the resets of the daily new-word cap, the session cache, the settings cache and the rate limiters.
