@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { loadFrontend } from '../../test-helpers/load-frontend.js';
+import tagGroupCases from '../db/testdata/tag_group_cases.json';
 
 const {
   escHtml, shouldAutofocus, TIERS, wordTier, tierIconHTML, API_TIMEOUT_MS, API_SLOW_TIMEOUT_MS,
@@ -424,26 +425,11 @@ describe('resolveUILang', () => {
 });
 
 // ── tagGroupKey / groupTags ─────────────────────────────────────────────────
-// tagGroupKey mirrors tagGroupKey in service/db/words.go.
+// The tagGroupKey cases are shared with tagGroupKey in service/db/words.go.
 
 describe('tagGroupKey', () => {
-  it('uses the lowercased text before the first "-"', () => {
-    expect(tagGroupKey('topic-food')).toBe('topic');
-    expect(tagGroupKey('Topic-travel')).toBe('topic');
-    expect(tagGroupKey('chapter-3-a')).toBe('chapter');
-  });
-
-  it('puts every hsk version into one group', () => {
-    expect(tagGroupKey('hsk2-6')).toBe('hsk');
-    expect(tagGroupKey('hsk3-1')).toBe('hsk');
-    expect(tagGroupKey('hsk2-1_s')).toBe('hsk');
-    expect(tagGroupKey('HSK3-2')).toBe('hsk');
-  });
-
-  it('puts tags without a prefix into the "" group', () => {
-    expect(tagGroupKey('lesson1')).toBe('');
-    expect(tagGroupKey('my words')).toBe('');
-    expect(tagGroupKey('-odd')).toBe('');
+  it.each(tagGroupCases)('puts "$in" into the group "$want"', c => {
+    expect(tagGroupKey(c.in)).toBe(c.want);
   });
 });
 

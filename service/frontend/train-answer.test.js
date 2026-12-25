@@ -1,5 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { loadFrontend } from '../../test-helpers/load-frontend.js';
+import answerCases from '../sm2/testdata/answer_cases.json';
+import hanziTextCases from '../handlers/testdata/hanzi_text_cases.json';
 
 const {
   buildAddTranslationLangOptions, isZhCorrect, isTransCorrect, mergeTranslationMaps,
@@ -8,6 +10,7 @@ const {
   stripParens, expandVariants, shouldShowAcceptTypo, splitComponentDefs, stripPosTag,
   dedupeTranslations, numberedPinyinToMarks, splitMoreInfo, markTypedMeaning,
   numberedMeaningRows, isZhAnswerMode, isDisambigCorrect, isSpeakableZh, componentMeanings,
+  isNoise,
 } = loadFrontend(['i18n.js', 'app.js', 'train-answer.js'], [
   'buildAddTranslationLangOptions', 'isZhCorrect', 'isTransCorrect', 'mergeTranslationMaps',
   'orderLangsPrimaryFirst', 'stripHanziParts', 'groupTranslationsByLang',
@@ -15,8 +18,39 @@ const {
   'shouldShowAcceptBtn', 'normalizeAnswer', 'stripParens', 'expandVariants',
   'shouldShowAcceptTypo', 'splitComponentDefs', 'stripPosTag', 'dedupeTranslations',
   'numberedPinyinToMarks', 'splitMoreInfo', 'markTypedMeaning', 'numberedMeaningRows',
-  'isZhAnswerMode', 'isDisambigCorrect', 'isSpeakableZh', 'componentMeanings',
+  'isZhAnswerMode', 'isDisambigCorrect', 'isSpeakableZh', 'componentMeanings', 'isNoise',
 ]);
+
+// ── Rules that also exist in Go ───────────────────────────────────────────────
+// The JSON files are shared with the Go tests, so Go and JS follow the same rules.
+
+describe('answer cases shared with service/sm2/sm2.go', () => {
+  it.each(answerCases.normalize)('normalizeAnswer("$in")', c => {
+    expect(normalizeAnswer(c.in)).toBe(c.want);
+  });
+
+  it.each(answerCases.variants)('expandVariants("$in")', c => {
+    expect(expandVariants(c.in).sort()).toEqual(c.want);
+  });
+
+  it.each(answerCases.check)('isTransCorrect("$answer", $accepted) is $want', c => {
+    expect(isTransCorrect(c.answer, { en: c.accepted })).toBe(c.want);
+  });
+});
+
+describe('cases shared with service/handlers', () => {
+  it.each(hanziTextCases.strip_hanzi_parts)('stripHanziParts("$in")', c => {
+    expect(stripHanziParts(c.in)).toBe(c.want);
+  });
+
+  it.each(hanziTextCases.noise)('isNoise("$in") is $want', c => {
+    expect(isNoise(c.in)).toBe(c.want);
+  });
+
+  it.each(hanziTextCases.speakable_zh)('isSpeakableZh("$in") is $want', c => {
+    expect(isSpeakableZh(c.in)).toBe(c.want);
+  });
+});
 
 // ── "Add as correct answer" language picker ───────────────────────────────────
 // buildAddTranslationLangOptions decides which languages can be picked when

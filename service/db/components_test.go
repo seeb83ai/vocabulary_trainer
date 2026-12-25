@@ -3,6 +3,9 @@ package db
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
+	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -609,69 +612,47 @@ func TestComponentWordSets_MembershipAndTotal(t *testing.T) {
 	}
 }
 
-func TestSelectComponentsForCoverage_AllComponentsRequired(t *testing.T) {
-	// Word 1 needs 日 and 月 (both required to cover it).
-	// Word 2 needs 日 and 女 (both required to cover it).
-	// Word 3 needs 女 only.
-	// 日 alone covers neither word 1 nor word 2 (each needs a second component).
-	// 女 alone immediately fully covers word 3.
-	// To reach 2 fully-covered words we need e.g. 日+月 (covers word1) or 日+女 (covers word2+word3).
-	wordSets := map[string]map[int64]bool{
-		"日": {1: true, 2: true},
-		"月": {1: true},
-		"女": {2: true, 3: true},
+// readSharedCases reads test cases that a Vitest test of the frontend also uses.
+func readSharedCases(t *testing.T, file string, cases any) {
+	t.Helper()
+	data, err := os.ReadFile("testdata/" + file)
+	if err != nil {
+		t.Fatal(err)
 	}
-	wordComponentCounts := map[int64]int{1: 2, 2: 2, 3: 1}
-
-	// 33% of 3 = 1 word. Only 女 can immediately fully cover a word (word 3, count=1).
-	// 日 and 月 alone don't yet cover anything fully.
-	got := selectComponentsForCoverage(wordSets, wordComponentCounts, 3, 33)
-	if len(got) != 1 || got[0] != "女" {
-		t.Errorf("want [女] at 33%% target, got %v", got)
-	}
-
-	// 50% of 3 = ceil(1.5) = 2 words. After 女: word3 covered (1), word2 remaining needs 日.
-	// Next: 日 covers word2 (now both 女+日 selected, word2 fully covered = 2 words).
-	got = selectComponentsForCoverage(wordSets, wordComponentCounts, 3, 50)
-	if len(got) != 2 || got[0] != "女" || got[1] != "日" {
-		t.Errorf("want [女 日] at 50%% target, got %v", got)
-	}
-
-	// 100% of 3 = 3 words -> needs 女, 日, 月 (word1 still needs 月).
-	got = selectComponentsForCoverage(wordSets, wordComponentCounts, 3, 100)
-	if len(got) != 3 {
-		t.Errorf("want all 3 components at 100%% target, got %v", got)
+	if err := json.Unmarshal(data, cases); err != nil {
+		t.Fatal(err)
 	}
 }
 
-func TestSelectComponentsForCoverage_WordsWithNoComponentsAlwaysCovered(t *testing.T) {
-	// Word 1 has no trainable components (count=0, not in any wordSet) -> auto-covered.
-	// Word 2 needs 日. Total 2 words; even 50% target needs word 2 covered.
-	wordSets := map[string]map[int64]bool{
-		"日": {2: true},
+// The cases are shared with the Vitest test of computeCoverageSelection in
+// frontend/settings.js.
+func TestSelectComponentsForCoverage(t *testing.T) {
+	var cases []struct {
+		Name       string `json:"name"`
+		Components []struct {
+			Character string  `json:"character"`
+			WordIDs   []int64 `json:"word_ids"`
+		} `json:"components"`
+		WordComponentCounts map[int64]int `json:"word_component_counts"`
+		TotalWords          int           `json:"total_words"`
+		TargetPct           float64       `json:"target_pct"`
+		Want                []string      `json:"want"`
 	}
-	wordComponentCounts := map[int64]int{1: 0, 2: 1}
-
-	// 50% of 2 = 1 word. Word 1 is auto-covered; word 2 needs 日. So 1 is already
-	// covered -> target met without selecting anything? No: we start with covered=1
-	// (the zero-component words), target=1, so loop exits immediately with 0 picks.
-	got := selectComponentsForCoverage(wordSets, wordComponentCounts, 2, 50)
-	if len(got) != 0 {
-		t.Errorf("want 0 selections when auto-covered words already meet target, got %v", got)
-	}
-
-	// 100% of 2 = 2 words -> word 2 needs 日.
-	got = selectComponentsForCoverage(wordSets, wordComponentCounts, 2, 100)
-	if len(got) != 1 || got[0] != "日" {
-		t.Errorf("want [日] at 100%% target, got %v", got)
-	}
-}
-
-func TestSelectComponentsForCoverage_ZeroTargetSelectsNothing(t *testing.T) {
-	wordSets := map[string]map[int64]bool{"日": {1: true}}
-	wordComponentCounts := map[int64]int{1: 1}
-	if got := selectComponentsForCoverage(wordSets, wordComponentCounts, 1, 0); got != nil {
-		t.Errorf("want nil selection at target 0, got %v", got)
+	readSharedCases(t, "coverage_cases.json", &cases)
+	for _, c := range cases {
+		t.Run(c.Name, func(t *testing.T) {
+			wordSets := map[string]map[int64]bool{}
+			for _, comp := range c.Components {
+				wordSets[comp.Character] = map[int64]bool{}
+				for _, id := range comp.WordIDs {
+					wordSets[comp.Character][id] = true
+				}
+			}
+			got := selectComponentsForCoverage(wordSets, c.WordComponentCounts, c.TotalWords, c.TargetPct)
+			if !slices.Equal(got, c.Want) {
+				t.Errorf("selectComponentsForCoverage = %v, want %v", got, c.Want)
+			}
+		})
 	}
 }
 

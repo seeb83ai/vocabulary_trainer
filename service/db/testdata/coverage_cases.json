@@ -1,0 +1,93 @@
+[
+  {
+    "name": "selects only the component that fully covers a word",
+    "components": [
+      { "character": "日", "word_ids": [1, 2] },
+      { "character": "月", "word_ids": [1] },
+      { "character": "女", "word_ids": [2, 3] }
+    ],
+    "word_component_counts": { "1": 2, "2": 2, "3": 1 },
+    "total_words": 3,
+    "target_pct": 33,
+    "want": ["女"]
+  },
+  {
+    "name": "rounds the target up to the next full word",
+    "components": [
+      { "character": "日", "word_ids": [1, 2] },
+      { "character": "月", "word_ids": [1] },
+      { "character": "女", "word_ids": [2, 3] }
+    ],
+    "word_component_counts": { "1": 2, "2": 2, "3": 1 },
+    "total_words": 3,
+    "target_pct": 50,
+    "want": ["女", "日"]
+  },
+  {
+    "name": "selects every component for a target of 100 percent",
+    "components": [
+      { "character": "日", "word_ids": [1, 2] },
+      { "character": "月", "word_ids": [1] },
+      { "character": "女", "word_ids": [2, 3] }
+    ],
+    "word_component_counts": { "1": 2, "2": 2, "3": 1 },
+    "total_words": 3,
+    "target_pct": 100,
+    "want": ["女", "日", "月"]
+  },
+  {
+    "name": "breaks a tie by the character",
+    "components": [
+      { "character": "月", "word_ids": [1] },
+      { "character": "女", "word_ids": [2] },
+      { "character": "日", "word_ids": [3] }
+    ],
+    "word_component_counts": { "1": 1, "2": 1, "3": 1 },
+    "total_words": 3,
+    "target_pct": 60,
+    "want": ["女", "日"]
+  },
+  {
+    "name": "counts a word without components as covered",
+    "components": [{ "character": "日", "word_ids": [2] }],
+    "word_component_counts": { "1": 0, "2": 1 },
+    "total_words": 2,
+    "target_pct": 50,
+    "want": []
+  },
+  {
+    "name": "covers the other words when the words without components do not reach the target",
+    "components": [{ "character": "日", "word_ids": [2] }],
+    "word_component_counts": { "1": 0, "2": 1 },
+    "total_words": 2,
+    "target_pct": 100,
+    "want": ["日"]
+  },
+  {
+    "name": "stops when no single component covers one more word",
+    "components": [
+      { "character": "日", "word_ids": [1] },
+      { "character": "月", "word_ids": [1] }
+    ],
+    "word_component_counts": { "1": 2 },
+    "total_words": 1,
+    "target_pct": 100,
+    "want": []
+  },
+  {
+    "name": "selects nothing for a target of 0",
+    "components": [{ "character": "日", "word_ids": [1] }],
+    "word_component_counts": { "1": 1 },
+    "total_words": 1,
+    "target_pct": 0,
+    "want": []
+  },
+  {
+    "name": "selects nothing without words",
+    "components": [],
+    "word_component_counts": {},
+    "total_words": 0,
+    "target_pct": 50,
+    "want": []
+  }
+]

@@ -1,0 +1,14 @@
+[
+  { "in": "hsk3-1", "want": "hsk" },
+  { "in": "hsk2-6", "want": "hsk" },
+  { "in": "HSK3-2", "want": "hsk" },
+  { "in": "hsk2-1_s", "want": "hsk" },
+  { "in": "topic-food", "want": "topic" },
+  { "in": "Topic-travel", "want": "topic" },
+  { "in": "chapter-3-a", "want": "chapter" },
+  { "in": "lesson1", "want": "" },
+  { "in": "hsk1", "want": "" },
+  { "in": "my words", "want": "" },
+  { "in": "-odd", "want": "" },
+  { "in": "", "want": "" }
+]
