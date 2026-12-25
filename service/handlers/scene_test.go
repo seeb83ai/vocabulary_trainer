@@ -2,8 +2,10 @@ package handlers_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"strings"
 	"testing"
@@ -235,6 +237,144 @@ func TestLLMGenerateScene_Prompt(t *testing.T) {
 				"Be concrete, visual, and strange enough to be memorable."
 			if sent.User != want {
 				t.Errorf("prompt =\n%s\nwant\n%s", sent.User, want)
+			}
+		})
+	}
+}
+
+// sceneContext reads the scene context at path and checks that the response
+// has no separate map with German glosses.
+func sceneContext(t *testing.T, r http.Handler, path string) models.HMMSceneContext {
+	t.Helper()
+	rec := do(t, r, http.MethodGet, path+"/hmm/context", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("context: want 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if strings.Contains(rec.Body.String(), "radical_de_defs") {
+		t.Errorf("response has radical_de_defs: %s", rec.Body.String())
+	}
+	var got models.HMMSceneContext
+	decodeJSON(t, rec, &got)
+	return got
+}
+
+// Issue #715: the glosses of the radicals are in the primary language of the
+// user, with English as fallback.
+func TestSceneContext_RadicalDefsInPrimaryLang(t *testing.T) {
+	s := openTestDB(t)
+	ctx := context.Background()
+	wordPath, componentPath := seedSceneChar(t, s)
+	// 刂 has no German gloss.
+	if err := s.SeedHanziTranslationForTest(ctx, "王", "de", "König"); err != nil {
+		t.Fatalf("seed translation: %v", err)
+	}
+	r := sceneRouter(s, 2, nil)
+
+	for _, tc := range []struct {
+		lang string
+		want map[string]string
+	}{
+		{"en", map[string]string{"王": "king", "刂": "knife"}},
+		{"de", map[string]string{"王": "König", "刂": "knife"}},
+	} {
+		setPrimaryLang(t, s, 2, tc.lang)
+		for _, path := range []string{wordPath, componentPath} {
+			if got := sceneContext(t, r, path).RadicalDefs; !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("%s %s: radical_defs = %v, want %v", tc.lang, path, got, tc.want)
+			}
+		}
+	}
+
+	// The definition that the user wrote for a component wins.
+	if err := s.StoreComponentTranslation(ctx, 2, "王", "de", "Herrscher"); err != nil {
+		t.Fatalf("StoreComponentTranslation: %v", err)
+	}
+	if got := sceneContext(t, r, wordPath).RadicalDefs["王"]; got != "Herrscher" {
+		t.Errorf("own definition: got %q, want Herrscher", got)
+	}
+}
+
+// A word with more than one character asks DeepL only for the primary
+// language, and only for characters whose gloss the page would show as a hint.
+func TestSceneContext_DeepLOnlyForShownGlosses(t *testing.T) {
+	for _, tc := range []struct {
+		lang string
+		want map[string]string
+	}{
+		// 班 has a definition, 甲 has a library gloss, 乙 has a saved prop
+		// name, 丙 comes from DeepL.
+		{"en", map[string]string{"班": "class", "甲": "first", "丙": "丙 EN"}},
+		// 班 and 甲 have only an English gloss.
+		{"de", map[string]string{"班": "class", "甲": "甲 DE", "丙": "丙 DE"}},
+	} {
+		t.Run(tc.lang, func(t *testing.T) {
+			s := openTestDB(t)
+			ctx := context.Background()
+			wordPath, componentPath := seedSceneChar(t, s)
+			setPrimaryLang(t, s, 2, tc.lang)
+			if err := s.StoreTranslationForZhChar(ctx, "甲", "first", "en"); err != nil {
+				t.Fatalf("StoreTranslationForZhChar: %v", err)
+			}
+			if err := s.UpsertHMMProp(ctx, 2, "乙", "second prize"); err != nil {
+				t.Fatalf("UpsertHMMProp: %v", err)
+			}
+			id := seedWordForUser(t, s, 2, "班甲乙丙丙", "bān jiǎ yǐ bǐng bǐng", []string{"test"})
+			path := fmt.Sprintf("/api/words/%d", id)
+
+			var calls []string
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var body struct {
+					Text       []string `json:"text"`
+					TargetLang string   `json:"target_lang"`
+				}
+				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+					t.Errorf("decode DeepL request: %v", err)
+				}
+				calls = append(calls, body.TargetLang+": "+strings.Join(body.Text, " "))
+				var out []map[string]string
+				for _, text := range body.Text {
+					out = append(out, map[string]string{"text": text + " " + body.TargetLang})
+				}
+				json.NewEncoder(w).Encode(map[string]any{"translations": out})
+			}))
+			defer srv.Close()
+
+			hmmH := &handlers.HMMHandler{Store: s, DeepLAPIKey: "key", DeepLBaseURL: srv.URL}
+			componentH := &handlers.ComponentHandler{Store: s}
+			r := chi.NewRouter()
+			r.Use(handlers.WithUserID(2))
+			r.Get("/api/words/{id}/hmm/context", hmmH.GetSceneContext)
+			r.Get("/api/components/{char}/hmm/context", componentH.GetComponentHMMContext)
+
+			// Two reads: the second one uses the stored translation.
+			for range 2 {
+				if got := sceneContext(t, r, path).RadicalDefs; !reflect.DeepEqual(got, tc.want) {
+					t.Errorf("radical_defs = %v, want %v", got, tc.want)
+				}
+			}
+			// The radicals of one character never go to DeepL.
+			if _, err := s.ExecForTest(`UPDATE hanzi_decomposition SET definition = NULL`); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.ExecForTest(`DELETE FROM hanzi_decomposition_translation`); err != nil {
+				t.Fatal(err)
+			}
+			sceneContext(t, r, wordPath)
+			sceneContext(t, r, componentPath)
+
+			want := map[string][]string{"en": {"EN: 丙"}, "de": {"DE: 甲 丙"}}[tc.lang]
+			if !reflect.DeepEqual(calls, want) {
+				t.Errorf("DeepL calls = %q, want %q", calls, want)
+			}
+
+			// Without a key there is no call and no gloss for 丙.
+			calls = nil
+			if _, err := s.ExecForTest(`DELETE FROM zh_char_translations WHERE text = '丙'`); err != nil {
+				t.Fatal(err)
+			}
+			hmmH.DeepLAPIKey = ""
+			if got, ok := sceneContext(t, r, path).RadicalDefs["丙"]; ok || calls != nil {
+				t.Errorf("no key: gloss %q, calls %q", got, calls)
 			}
 		})
 	}

@@ -18,7 +18,7 @@ import (
 // GetComponentHMMContext returns the scene context of a component character.
 func (h *ComponentHandler) GetComponentHMMContext(w http.ResponseWriter, r *http.Request) {
 	if subj, ok := componentSubject(w, r, h.Store); ok {
-		writeSceneContext(w, r, h.Store, subj, "")
+		writeSceneContext(w, r, h.Store, subj, nil)
 	}
 }
 

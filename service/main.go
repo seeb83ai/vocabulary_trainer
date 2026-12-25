@@ -259,7 +259,7 @@ func main() {
 	quizH := &handlers.QuizHandler{Store: store}
 	mismatchH := &handlers.MismatchesHandler{Store: store}
 	hanziH := &handlers.HanziHandler{Store: store}
-	hmmH := &handlers.HMMHandler{Store: store, DeepLAPIKey: translateH.APIKey}
+	hmmH := &handlers.HMMHandler{Store: store, DeepLAPIKey: translateH.APIKey, DeepLBaseURL: translateH.BaseURL}
 	hmmQuizH := &handlers.HMMQuizHandler{Store: store}
 	pinyinQuizH := &handlers.PinyinQuizHandler{Store: store, PinyinAudioDirs: pinyinAudioDirs}
 	componentH := &handlers.ComponentHandler{Store: store}

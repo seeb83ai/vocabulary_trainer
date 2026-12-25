@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"vocabulary_trainer/db"
 	"vocabulary_trainer/models"
 
@@ -107,115 +108,59 @@ func primaryLang(ctx context.Context, store *db.Store, userID int64) string {
 	return "en"
 }
 
+// translateFunc translates Chinese texts into lang.
+type translateFunc func(ctx context.Context, texts []string, lang string) ([]string, error)
+
 // writeSceneContext answers with the data of the scene builder: the parsed
-// pinyin, the radicals, the library entries and the saved scene.
-func writeSceneContext(w http.ResponseWriter, r *http.Request, store *db.Store, subj sceneSubject, deepLAPIKey string) {
+// pinyin, the radicals, the library entries and the saved scene. translate is
+// nil when no translation service may be called.
+func writeSceneContext(w http.ResponseWriter, r *http.Request, store *db.Store, subj sceneSubject, translate translateFunc) {
 	ctx := r.Context()
 	userID := UserIDFromContext(ctx)
 	initial, final, tone := subj.syllable()
 
-	runes := []rune(subj.text)
-	isMultiChar := len(runes) > 1
-
-	var radicals []string
-	radicalDefs := map[string]string{}
-	var decompositionStr string
-
-	radicalDeDefs := map[string]string{}
-
-	if isMultiChar {
-		// For multi-character words each character becomes a prop.
-		for _, ru := range runes {
-			radicals = append(radicals, string(ru))
-		}
-
-		// 1. Use hanzi_decomposition definitions where available — no word storage
-		//    or DeepL call needed for these characters.
-		hanziDefs := map[string]string{}
-		if decomps, _ := store.GetHanziDecomposition(ctx, runes); len(decomps) > 0 {
-			for _, d := range decomps {
-				if d.Character != "" && d.Definition != "" {
-					hanziDefs[d.Character] = d.Definition
-				}
-			}
-		}
-
-		// Split radicals into those covered by hanzi_decomposition and those that need
-		// translation lookup / DeepL.
-		var needTranslation []string
-		for _, ch := range radicals {
-			if def := hanziDefs[ch]; def != "" {
-				radicalDefs[ch] = def
-			} else {
-				needTranslation = append(needTranslation, ch)
-			}
-		}
-
-		// 2. For the remainder, load cached EN and DE translations from the DB.
-		if len(needTranslation) > 0 {
-			if enDefs, _ := store.GetTranslationsByZhTexts(ctx, needTranslation, "en"); enDefs != nil {
-				for ch, v := range enDefs {
-					radicalDefs[ch] = v
-				}
-			}
-			if deDefs, _ := store.GetTranslationsByZhTexts(ctx, needTranslation, "de"); deDefs != nil {
-				radicalDeDefs = deDefs
-			}
-
-			// 3. Fetch from DeepL for any still-missing translations.
-			if deepLAPIKey != "" {
-				var missingEN, missingDE []string
-				for _, ch := range needTranslation {
-					if radicalDefs[ch] == "" {
-						missingEN = append(missingEN, ch)
-					}
-					if radicalDeDefs[ch] == "" {
-						missingDE = append(missingDE, ch)
-					}
-				}
-				if len(missingEN) > 0 {
-					if translated, err := deeplTranslate(ctx, "", missingEN, "EN", "ZH", deepLAPIKey, nil); err == nil {
-						for i, ch := range missingEN {
-							if translated[i] != "" {
-								radicalDefs[ch] = translated[i]
-								_ = store.StoreTranslationForZhChar(ctx, ch, translated[i], "en")
-							}
-						}
-					}
-				}
-				if len(missingDE) > 0 {
-					if translated, err := deeplTranslate(ctx, "", missingDE, "DE", "ZH", deepLAPIKey, nil); err == nil {
-						for i, ch := range missingDE {
-							if translated[i] != "" {
-								radicalDeDefs[ch] = translated[i]
-								_ = store.StoreTranslationForZhChar(ctx, ch, translated[i], "de")
-							}
-						}
-					}
-				}
-			}
-		}
-	} else {
-		// Single character: decompose into components.
-		decomps, _ := store.GetHanziDecomposition(ctx, runes)
-		if len(decomps) > 0 {
-			radicals = collectRadicals(decomps[0])
-			radicalDefs = collectRadicalDefs(decomps[0])
-			decompositionStr = decomps[0].Decomposition
-		}
-	}
-
 	resp := models.HMMSceneContext{
-		Initial:       initial,
-		Final:         final,
-		Tone:          tone,
-		Pinyin:        subj.pinyin,
-		Decomposition: decompositionStr,
-		Radicals:      radicals,
-		RadicalDefs:   radicalDefs,
-		RadicalDeDefs: radicalDeDefs,
-		MultiChar:     isMultiChar,
+		Initial: initial,
+		Final:   final,
+		Tone:    tone,
+		Pinyin:  subj.pinyin,
 	}
+
+	// The props of a word with more than one character are its characters. The
+	// props of one character are its components.
+	runes := []rune(subj.text)
+	resp.MultiChar = len(runes) > 1
+	enDefs := map[string]string{}
+	decomps, _ := store.GetHanziDecomposition(ctx, runes)
+	if resp.MultiChar {
+		for _, ru := range runes {
+			resp.Radicals = append(resp.Radicals, string(ru))
+		}
+		for _, d := range decomps {
+			if d.Definition != "" {
+				enDefs[d.Character] = d.Definition
+			}
+		}
+	} else if len(decomps) > 0 {
+		resp.Radicals = collectRadicals(decomps[0])
+		enDefs = collectRadicalDefs(decomps[0])
+		resp.Decomposition = decomps[0].Decomposition
+	}
+	if len(resp.Radicals) > 0 {
+		resp.Props, _ = store.GetHMMPropsByRadicals(ctx, userID, resp.Radicals)
+	}
+
+	// Only the characters of a longer word may go to the translation service,
+	// and only if the page shows the gloss: a saved prop name hides it.
+	if !resp.MultiChar {
+		translate = nil
+	}
+	hidden := map[string]bool{}
+	for _, p := range resp.Props {
+		hidden[p.Radical] = p.PropName != ""
+	}
+	resp.RadicalDefs = radicalGlosses(ctx, store, userID, resp.Radicals, enDefs, hidden, translate)
+
 	if initial != "" {
 		resp.Actor, _ = store.GetHMMActorByInitial(ctx, userID, initial)
 	}
@@ -224,9 +169,6 @@ func writeSceneContext(w http.ResponseWriter, r *http.Request, store *db.Store, 
 	}
 	if tone >= 1 && tone <= 5 {
 		resp.ToneRoom, _ = store.GetHMMToneRoom(ctx, userID, tone)
-	}
-	if len(radicals) > 0 {
-		resp.Props, _ = store.GetHMMPropsByRadicals(ctx, userID, radicals)
 	}
 	if resp.Props == nil {
 		resp.Props = []models.HMMProp{}
@@ -237,6 +179,66 @@ func writeSceneContext(w http.ResponseWriter, r *http.Request, store *db.Store, 
 	resp.Scene, _ = subj.load(ctx)
 
 	writeJSON(w, http.StatusOK, resp)
+}
+
+// radicalGlosses returns one gloss for each radical, in the primary language of
+// the user or else in English. Radicals without a gloss are missing in the
+// result. enDefs has the English definitions of the hanzi decomposition data.
+// translate (nil = off) is called for radicals that have no definition there
+// and no gloss in the primary language, except the ones in hidden. The result
+// is stored, so there is one call for each character and language.
+func radicalGlosses(ctx context.Context, store *db.Store, userID int64, radicals []string, enDefs map[string]string, hidden map[string]bool, translate translateFunc) map[string]string {
+	glosses := map[string]string{}
+	missing := func() []string {
+		var out []string
+		for _, ch := range radicals {
+			if glosses[ch] == "" && !slices.Contains(out, ch) {
+				out = append(out, ch)
+			}
+		}
+		return out
+	}
+	// addStored fills missing glosses from the component definitions and the
+	// character translations.
+	addStored := func(lang string) {
+		for _, ch := range missing() {
+			defs, _ := store.GetComponentDefinitions(ctx, userID, ch, []string{lang})
+			if def := defs[lang]; def != "" {
+				glosses[ch] = def
+			} else if lang == "en" && enDefs[ch] != "" {
+				glosses[ch] = enDefs[ch]
+			}
+		}
+		texts, _ := store.GetTranslationsByZhTexts(ctx, missing(), lang)
+		for ch, text := range texts {
+			glosses[ch] = text
+		}
+	}
+
+	lang := primaryLang(ctx, store, userID)
+	addStored(lang)
+	if translate != nil {
+		var texts []string
+		for _, ch := range missing() {
+			if enDefs[ch] == "" && !hidden[ch] {
+				texts = append(texts, ch)
+			}
+		}
+		if len(texts) > 0 {
+			if translated, err := translate(ctx, texts, lang); err == nil {
+				for i, ch := range texts {
+					if translated[i] != "" {
+						glosses[ch] = translated[i]
+						_ = store.StoreTranslationForZhChar(ctx, ch, translated[i], lang)
+					}
+				}
+			}
+		}
+	}
+	if lang != "en" {
+		addStored("en")
+	}
+	return glosses
 }
 
 // saveScene stores the scene and its library names. A decomposition that the

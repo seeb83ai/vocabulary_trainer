@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"strconv"
@@ -13,8 +14,9 @@ import (
 )
 
 type HMMHandler struct {
-	Store       *db.Store
-	DeepLAPIKey string // optional; when set, missing translations are fetched and cached
+	Store        *db.Store
+	DeepLAPIKey  string // optional; when set, missing translations are fetched and cached
+	DeepLBaseURL string // overrides the DeepL endpoint, see TranslateHandler.BaseURL
 }
 
 // ── Library endpoints ───────────────────────────────────────────────────
@@ -149,9 +151,17 @@ func (h *HMMHandler) DeleteProp(w http.ResponseWriter, r *http.Request) {
 // ── Scene endpoints ─────────────────────────────────────────────────────
 
 func (h *HMMHandler) GetSceneContext(w http.ResponseWriter, r *http.Request) {
-	if subj, ok := wordSubject(w, r, h.Store); ok {
-		writeSceneContext(w, r, h.Store, subj, h.DeepLAPIKey)
+	subj, ok := wordSubject(w, r, h.Store)
+	if !ok {
+		return
 	}
+	var translate translateFunc
+	if h.DeepLAPIKey != "" {
+		translate = func(ctx context.Context, texts []string, lang string) ([]string, error) {
+			return deeplTranslate(ctx, h.DeepLBaseURL, texts, strings.ToUpper(lang), "ZH", h.DeepLAPIKey, nil)
+		}
+	}
+	writeSceneContext(w, r, h.Store, subj, translate)
 }
 
 func (h *HMMHandler) SaveScene(w http.ResponseWriter, r *http.Request) {
