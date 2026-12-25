@@ -168,19 +168,16 @@ func (s *Store) NewWordPacing(ctx context.Context, userID int64, tags []string) 
 		return p.blocked(BlockCap, p.NewToday, p.Cap), nil
 	}
 	if st.NewWordCooldownMinutes > 0 {
-		introduced, err := s.countSeenWords(ctx, userID, "")
-		if err != nil {
-			return NewWordPacing{}, fmt.Errorf("count introduced words: %w", err)
+		var introduced, recent int
+		if err := s.db.QueryRowContext(ctx,
+			`SELECT COUNT(*), COALESCE(SUM(p.first_seen_at >= datetime('now', ?)), 0) FROM sm2_progress p
+			 JOIN words w ON w.id = p.word_id
+			 WHERE w.language = 'zh' AND w.user_id = ? AND p.first_seen_at IS NOT NULL`,
+			fmt.Sprintf("-%d minutes", st.NewWordCooldownMinutes), userID).Scan(&introduced, &recent); err != nil {
+			return NewWordPacing{}, fmt.Errorf("check cooldown: %w", err)
 		}
-		if introduced >= newLearnerCooldownBypassThreshold {
-			recent, err := s.countSeenWords(ctx, userID, " AND p.first_seen_at >= datetime('now', ?)",
-				fmt.Sprintf("-%d minutes", st.NewWordCooldownMinutes))
-			if err != nil {
-				return NewWordPacing{}, fmt.Errorf("check cooldown: %w", err)
-			}
-			if recent > 0 {
-				return p.blocked(BlockCooldown, recent, 0), nil
-			}
+		if introduced >= newLearnerCooldownBypassThreshold && recent > 0 {
+			return p.blocked(BlockCooldown, recent, 0), nil
 		}
 	}
 	return p, nil

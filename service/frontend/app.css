@@ -513,6 +513,8 @@ label.st-text { cursor: pointer; }
 .tr-week-day.is-trained .tr-week-bar { background: #2563eb; }
 .tr-week-day.is-today .tr-week-bar { box-shadow: 0 0 0 3px #dbeafe; }
 .tr-week-label { font-size: 11px; font-weight: 600; color: #9ca3af; }
+.tr-new-paused { margin: 16px 0 0; padding: 10px 12px; border-radius: 12px; border: 1px solid #fcd34d; background: #fffbeb; font-size: 14px; line-height: 1.5; color: #b45309; }
+.tr-new-paused.hidden { display: none; }
 .tr-tomorrow { margin: 16px 0 0; font-size: 14px; line-height: 1.5; color: #4b5563; text-align: center; }
 .tr-done-more { margin-top: 22px; padding-top: 20px; border-top: 1px solid #f1f5f9; }
 .tr-advance-grid { display: grid; grid-template-columns: repeat(3,1fr); gap: 8px; }

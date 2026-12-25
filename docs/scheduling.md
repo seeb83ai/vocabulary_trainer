@@ -12,7 +12,7 @@ MAX_NEW_WORDS=5   # default for new accounts
 
 A *new word* is one that has never appeared as a quiz card before. The app tracks this with a `first_seen_date` column in the database. Once you reach the daily cap, the app serves only cards you have already seen at least once. Reviews and retry cards are always available, regardless of the cap. The counter resets at midnight UTC.
 
-On the "All done for today!" screen, **Introduce new words** and **Also introduce new words today** reset the cap: you get your full daily number of new words again, until midnight UTC. The reset applies only to your account. The server keeps it in memory, so a restart of the server removes it.
+On the "All done for today" screen, **Introduce new words** and **Also introduce new words today** reset the cap: you get your full daily number of new words again, until midnight UTC. The reset applies only to your account. The server keeps it in memory, so a restart of the server removes it.
 
 The training page stats bar shows **New today: X / Y**, so you can see how many new words you have left for the day.
 
@@ -41,12 +41,16 @@ Only the **Max New bucket words** gate uses your current tag filter. It counts o
 | **Max Struggling words** | Your current Struggling bucket count is more than the threshold |
 | **Max Learning words** | Your current Learning bucket count is more than the threshold |
 | **Max New bucket words** | Your current New bucket count (already-introduced words that haven't graduated past the initial learning phase yet) is more than the threshold |
-| **Min. accuracy of the last 3 days** | Your accuracy over the 3 days before today (all answers of these days together) is below the threshold in %. Today counts too when it has at least 20 answers, so a bad session pauses new words on the same day. Days without answers are not counted. If there are no answers, the gate does not block. Default: off, 70%. When this gate blocks, the Train page shows a small "!" right of the progress bar. Tap it to read "New words paused: accuracy X% < Y%". |
-| **Max words that failed their last review** | The number of words whose last review was a [lapse](#lapses-and-leech-words) is more than the threshold. A word leaves the count when you answer its next review correctly. Default: **on**, 10. When this gate blocks, the "!" reads "New words paused: N words failed their last review (limit M)". If the accuracy gate also blocks, the accuracy message shows. |
+| **Min. accuracy of the last 3 days** | Your accuracy over the 3 days before today (all answers of these days together) is below the threshold in %. Today counts too when it has at least 20 answers, so a bad session pauses new words on the same day. Days without answers are not counted. If there are no answers, the gate does not block. Default: off, 70%. |
+| **Max words that failed their last review** | The number of words whose last review was a [lapse](#lapses-and-leech-words) is more than the threshold. A word leaves the count when you answer its next review correctly. Default: **on**, 10. |
+
+When a gate blocks, the Train page shows a small "!" right of the progress bar. Tap it to read the reason, for example "New words paused: accuracy 62% < 70%" or "New words paused: too many Struggling words (12, limit 10)". The "All done for today" screen shows the same reason when you have unseen words. It then hides the **Introduce new words** button, because this button resets only the daily cap and the gate still blocks.
+
+If more than one gate blocks, the message names the first one in this order: accuracy, words that failed their last review, due words at day start, Struggling, Learning, New bucket.
 
 ### Cooldown between new words
 
-In **Settings → Daily Learning**, the **Cooldown between new words** field sets the minimum time between new-word introductions. The default is 1 minute. During the cooldown window, the app serves only review cards. Set the value to **0** to disable the cooldown and allow new words back-to-back.
+In **Settings → Daily Learning**, the **Cooldown between new words** field sets the minimum time between new-word introductions. The default is 1 minute. During the cooldown window, the app serves only review cards and shows no pause message, because the cooldown ends soon. Set the value to **0** to disable the cooldown and allow new words back-to-back.
 
 The cooldown is automatically skipped while you have fewer than 20 introduced words — it exists to pace new-word introduction for an established vocabulary, and would otherwise just stall onboarding for a brand-new account.
 

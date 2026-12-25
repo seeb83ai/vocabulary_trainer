@@ -331,8 +331,7 @@ async function loadNextCard(trackCurrent = false) {
         btn.disabled = latestStats.available_to_advance === 0;
       });
       updateAdvanceButtonsForDifficult();
-      const { showIntroduceNew } = successAdvanceState(latestStats);
-      showIntroduceNew ? show('introduce-new-btn') : hide('introduce-new-btn');
+      renderIntroduceNew(latestStats);
       show('success-state');
       loadComebackInfo(latestStats.words_improved_today);
       loadWrongToday();
@@ -390,8 +389,7 @@ async function loadNextCard(trackCurrent = false) {
           btn.disabled = stats.available_to_advance === 0;
         });
         updateAdvanceButtonsForDifficult();
-        const { showIntroduceNew } = successAdvanceState(stats);
-        showIntroduceNew ? show('introduce-new-btn') : hide('introduce-new-btn');
+        renderIntroduceNew(stats);
         show('success-state');
         loadComebackInfo(stats.words_improved_today);
         loadWrongToday();
@@ -1183,6 +1181,7 @@ document.addEventListener('DOMContentLoaded', () => {
     applyModeButtons();
     applyTierPills();
     updateAdvanceButtonsForDifficult();
+    if (latestStats) renderIntroduceNew(latestStats);
     renderWrongTodayButton();
   });
 
