@@ -82,10 +82,13 @@ the changed behaviour.
 - Run `cd service && go test ./... -count=1` before considering a task done.
 
 ### JS tests (Vitest)
-- Add or update tests **only for pure/utility functions** (e.g. `escHtml`, `renderProgress`, `buildFormPayload`,
-  `normalize`, answer-checking helpers). Skip DOM event handlers and async fetch flows.
-- Inline the function under test directly in the test file (do not import from source) so tests stay
-  self-contained and do not depend on module bundling.
+- Add or update tests **only for pure/utility functions** (e.g. `escHtml`, `wordTier`, `buildFormPayload`,
+  `normalizeAnswer`, answer-checking helpers). Skip DOM event handlers and async fetch flows.
+- Load the function under test with `loadFrontend(files, names)` from `test-helpers/load-frontend.js`. It runs the
+  shipped page scripts. Never copy a source function into a test file. Pass `{ html: '<page>.html' }` when a script
+  needs the elements of its page, and `{ fetch: pendingFetch }` when it sends a request at load time.
+- When a rule exists in Go and in JS (tiers, answer checking, tag groups, …), put its cases in a JSON file in
+  `testdata/` next to the Go code. The Go test and the Vitest test both read this file.
 - Test files live in `service/frontend/` as `*.test.js`.
 - Run `npm test` to verify.
 
@@ -378,6 +381,14 @@ individual rows in `schema_migrations` on first run after the upgrade.
 | `e2e-screenshots/seed.js` | Shared demo data and helpers for both screenshot specs |
 | `playwright.screenshots.config.js`, `playwright.landing.config.js` | Configs for the two screenshot specs |
 | `playwright.config.js` | Playwright configuration (port 18080, Chromium only, 1 worker) |
+
+### Test helpers
+| Path | Purpose |
+|---|---|
+| `test-helpers/load-frontend.js` | `loadFrontend(files, names, { html, fetch })` — runs the shipped page scripts in one scope for Vitest and returns the named functions and variables, `pendingFetch` |
+| `service/sm2/testdata/answer_cases.json` | Cases for Go and Vitest: `NormalizeAnswer`/`ExpandVariants`/`CheckAnswer` and `normalizeAnswer`/`expandVariants`/`isTransCorrect` |
+| `service/handlers/testdata/hanzi_text_cases.json` | Cases for Go and Vitest: `stripHanziParts`, noise glosses, `isSpeakableZh` |
+| `service/db/testdata/tag_group_cases.json`, `service/db/testdata/coverage_cases.json` | Cases for Go and Vitest: `tagGroupKey`, component coverage selection |
 
 ### Deployment
 | Path | Purpose |
