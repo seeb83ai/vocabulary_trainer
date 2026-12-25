@@ -618,6 +618,7 @@ type ComponentAnswerRequest struct {
 type SkipRevealResponse struct {
 	ZhText            string              `json:"zh_text,omitempty"`
 	Pinyin            *string             `json:"pinyin,omitempty"`
+	Traditional       string              `json:"traditional,omitempty"` // see QuizCard.Traditional
 	Translations      map[string][]string `json:"translations,omitempty"`
 	TranslationsExtra map[string][]string `json:"translations_extra,omitempty"`
 	CorrectAnswers    map[string]string   `json:"correct_answers,omitempty"`

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"testing"
 	"time"
 	"vocabulary_trainer/db"
@@ -875,6 +876,70 @@ func TestAcceptCorrectRestoresProgress(t *testing.T) {
 	// Due date should be at least 1 day away (not the 3-minute wrong penalty).
 	if time.Until(after.DueDate) < 20*time.Hour {
 		t.Errorf("due date after accept-correct should be >= 1 day, got %v from now", time.Until(after.DueDate))
+	}
+}
+
+// Issue #717: the result of an accepted answer has the same data as the result
+// of a correct answer. The tier compares with the tier before the wrong answer.
+func TestAcceptCorrect_SameResultAsCorrectAnswer(t *testing.T) {
+	s := openTestDB(t)
+	seedTraditionalDict(t, s)
+	r := newRouter(s)
+	setShowTraditional(t, s, true)
+	id := seedWord(t, s, "说话", "shuō huà", []string{"to speak"})
+	if err := s.MarkWordForReview(context.Background(), 2, id); err != nil {
+		t.Fatal(err)
+	}
+	post := func(path, answer string) map[string]any {
+		t.Helper()
+		rec := do(t, r, "POST", path, map[string]any{"word_id": id, "mode": models.ModeTranslToZh, "answer": answer, "langs": []string{"en"}})
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s: %d %s", path, rec.Code, rec.Body)
+		}
+		var resp map[string]any
+		decodeJSON(t, rec, &resp)
+		return resp
+	}
+	// 8 of 9 correct (Learning).
+	seed := func() {
+		t.Helper()
+		if _, err := s.ExecForTest(`UPDATE sm2_progress SET learning_new_word = 0, repetitions = 2, interval_days = 3,
+			easiness = 2.5, total_correct = 8, total_attempts = 9, streak_bonus = 0, prev_state = NULL WHERE word_id = ?`, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	seed()
+	want := post("/api/quiz/answer", "说话")
+	seed()
+	if wrong := post("/api/quiz/answer", "书"); wrong["tier"] != "Practicing" || wrong["total_correct"] != 8.0 {
+		t.Errorf("wrong answer: tier %v, total_correct %v, want Practicing, 8", wrong["tier"], wrong["total_correct"])
+	}
+	got := post("/api/quiz/accept-correct", "")
+
+	for field, value := range map[string]any{
+		"tier": "Mastered", "prev_tier": "Learning", "traditional": "說話", "needs_review": true,
+		"total_correct": 9.0, "total_attempts": 10.0,
+	} {
+		if got[field] != value {
+			t.Errorf("%s = %v, want %v", field, got[field], value)
+		}
+	}
+	// The due times differ by the time between the answers, the streak by the
+	// wrong answer, and an accepted answer has no typed text.
+	for _, field := range []string{"next_due", "session_streak", "your_answer"} {
+		delete(got, field)
+		delete(want, field)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("accepted answer:\n got %v\nwant %v", got, want)
+	}
+
+	// The form follows the setting, as on the answer.
+	setShowTraditional(t, s, false)
+	post("/api/quiz/answer", "书")
+	if form, ok := post("/api/quiz/accept-correct", "")["traditional"]; ok {
+		t.Errorf("setting off: traditional = %v, want no field", form)
 	}
 }
 
