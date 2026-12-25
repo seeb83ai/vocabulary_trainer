@@ -2,6 +2,7 @@
 import { test, expect } from '@playwright/test';
 import { captureForPR } from './helpers/screenshot.js';
 import { syncNewWordMode } from './helpers/mode.js';
+import { seedReviewWord } from './helpers/db.js';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Group 1: Main user — 3 acknowledged words (total_attempts=1, learning_new_word=1)
@@ -594,7 +595,8 @@ test.describe('Quiz – ambiguous answer (shared translation)', () => {
   // (both mean "know"), submits the OTHER zh word for the quizzed card so the
   // server responds ambiguous=true, and leaves the disambiguation panel showing.
   // Returns the correct zh word (quizZh) so callers can resolve it if needed.
-  async function setupAmbiguousResult(page, translations = { '知道': ['know'], '认识': ['know', 'recognize'] }) {
+  // With `review`, the quizzed word is a review word with these answer counts.
+  async function setupAmbiguousResult(page, translations = { '知道': ['know'], '认识': ['know', 'recognize'] }, review = null) {
     const email = `e2e-ambig-${Date.now()}-${Math.random().toString(36).slice(2)}@test.local`;
     const regRes = await page.request.post('/api/register', {
       data: { email, password: 'AmbigTest123!' },
@@ -621,6 +623,7 @@ test.describe('Quiz – ambiguous answer (shared translation)', () => {
     const quizZh = idToZh[card.word_id];
     expect(quizZh).toBeTruthy();
     const wrongAnswer = zhToOpposite[quizZh];
+    if (review) seedReviewWord(email, quizZh, 0, review.totalCorrect, review.totalAttempts);
 
     await page.request.patch('/api/training-filters', {
       data: { mode: 'transl_to_zh', langs: ['en'], bucket: '', mnemonics: true, components: true, tags: [] },
@@ -684,6 +687,20 @@ test.describe('Quiz – ambiguous answer (shared translation)', () => {
     await expect(page.locator('#result-icon')).toHaveText('Correct', { timeout: 5_000 });
     // Disambiguation input disappears after a successful answer.
     await expect(page.locator('#disambig-input')).not.toBeVisible();
+  });
+
+  // Issue #717: the row under the result kept the count and the due date of
+  // the wrong answer after the right word was typed.
+  test('the status row shows the accepted answer after disambiguation', async ({ page }) => {
+    const { quizZh } = await setupAmbiguousResult(page, undefined, { totalCorrect: 8, totalAttempts: 9 });
+    await expect(page.locator('#attempt-stats')).toHaveText('Correct: 8 / 10');
+
+    await page.locator('#disambig-input').fill(quizZh);
+    await page.locator('#disambig-form button[type="submit"]').click();
+    await expect(page.locator('#result-icon')).toHaveText('Correct', { timeout: 5_000 });
+    await expect(page.locator('#attempt-stats')).toHaveText('Correct: 9 / 10');
+    await expect(page.locator('#next-due-info')).toHaveText(/^Next review in \d+ days$/);
+    await expect(page.locator('#bucket-info')).toHaveClass(/tier-chip-mastered/);
   });
 
   // Issue #465: the gray question-recap box on the ambiguous screen must not

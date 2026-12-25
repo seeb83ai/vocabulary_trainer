@@ -557,7 +557,7 @@ function renderWordAnswerResult(result, answer) {
           if (ev.target.dataset.busy) return;
           ev.target.dataset.busy = '1';
           try {
-            await apiFetch('/api/quiz/accept-correct', {
+            const accepted = await apiFetch('/api/quiz/accept-correct', {
               method: 'POST',
               body: JSON.stringify({ word_id: currentCard.word_id, mode: currentCard.mode, langs: selectedLangs, ...answerHelp }),
             });
@@ -568,6 +568,7 @@ function renderWordAnswerResult(result, answer) {
             hide('result-question');
             hide('result-subtitle');
             renderCorrect();
+            renderStatusRow(accepted);
             loadDecomposition(result.zh_text, 'result-decompose', 'result-decompose-toggle', result.traditional);
             autoPlayResultAudio(currentCard, result);
           } catch (err) {
