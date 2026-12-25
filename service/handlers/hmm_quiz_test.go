@@ -8,18 +8,12 @@ import (
 	"vocabulary_trainer/handlers"
 	"vocabulary_trainer/models"
 	"vocabulary_trainer/sm2"
-
-	"github.com/go-chi/chi/v5"
 )
 
 func hmmQuizRouter(t *testing.T) (http.Handler, *handlers.HMMQuizHandler) {
 	t.Helper()
 	store := openTestDB(t)
-	h := &handlers.HMMQuizHandler{Store: store}
-	r := chi.NewRouter()
-	r.Use(handlers.WithUserID(2))
-	r.Post("/api/hmm-quiz/answer", h.Answer)
-	return r, h
+	return newRouter(store), &handlers.HMMQuizHandler{Store: store}
 }
 
 // clearAllHMMNames blanks every library entry so no entries qualify as named.
@@ -114,11 +108,7 @@ func TestHMMQuizAnswer_Wrong(t *testing.T) {
 // Every scene answer counts in today's session attempts, a wrong one also as
 // a mistake (issue #583).
 func TestHMMQuizAnswer_CountsInTodaySession(t *testing.T) {
-	store := openTestDB(t)
-	h := &handlers.HMMQuizHandler{Store: store}
-	router := chi.NewRouter()
-	router.Use(handlers.WithUserID(2))
-	router.Post("/api/hmm-quiz/answer", h.Answer)
+	router, h := hmmQuizRouter(t)
 	seedHMMActorEntry(t, h, "b", "Bruce Lee")
 
 	for _, answer := range []string{"Bruce Lee", "Jackie Chan"} {
@@ -132,7 +122,7 @@ func TestHMMQuizAnswer_CountsInTodaySession(t *testing.T) {
 		}
 	}
 
-	attempts, mistakes, _, err := store.GetTodaySessionInfo(context.Background(), int64(2))
+	attempts, mistakes, _, err := h.Store.GetTodaySessionInfo(context.Background(), int64(2))
 	if err != nil {
 		t.Fatal(err)
 	}

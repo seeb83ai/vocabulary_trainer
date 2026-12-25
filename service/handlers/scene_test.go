@@ -13,26 +13,13 @@ import (
 	"vocabulary_trainer/handlers"
 	"vocabulary_trainer/llm"
 	"vocabulary_trainer/models"
-
-	"github.com/go-chi/chi/v5"
 )
 
-// sceneRouter registers the scene routes of words and components for one user,
-// with the given LLM client.
+// sceneRouter returns the routes for one user, with the given LLM client.
 func sceneRouter(s *db.Store, userID int64, client llm.Client) http.Handler {
-	hmmH := &handlers.HMMHandler{Store: s}
-	componentH := &handlers.ComponentHandler{Store: s}
-	llmH := &handlers.LLMHandler{Store: s, Client: client}
-	r := chi.NewRouter()
-	r.Use(handlers.WithUserID(userID))
-	r.Get("/api/words/{id}/hmm/context", hmmH.GetSceneContext)
-	r.Put("/api/words/{id}/hmm", hmmH.SaveScene)
-	r.Delete("/api/words/{id}/hmm", hmmH.DeleteScene)
-	r.Post("/api/words/{id}/hmm/generate-scene", llmH.GenerateScene)
-	r.Get("/api/components/{char}/hmm/context", componentH.GetComponentHMMContext)
-	r.Put("/api/components/{char}/hmm", componentH.SaveCompScene)
-	r.Post("/api/components/{char}/hmm/generate-scene", llmH.GenerateCompScene)
-	return r
+	api := newTestAPI(s)
+	api.LLM.Client = client
+	return newAPIRouter(api, handlers.WithUserID(userID))
 }
 
 // seedSceneChar stores the decomposition of 班 (bān): 王 and 刂. It returns the
@@ -339,12 +326,9 @@ func TestSceneContext_DeepLOnlyForShownGlosses(t *testing.T) {
 			}))
 			defer srv.Close()
 
-			hmmH := &handlers.HMMHandler{Store: s, DeepLAPIKey: "key", DeepLBaseURL: srv.URL}
-			componentH := &handlers.ComponentHandler{Store: s}
-			r := chi.NewRouter()
-			r.Use(handlers.WithUserID(2))
-			r.Get("/api/words/{id}/hmm/context", hmmH.GetSceneContext)
-			r.Get("/api/components/{char}/hmm/context", componentH.GetComponentHMMContext)
+			api := newTestAPI(s)
+			api.HMM.DeepLAPIKey, api.HMM.DeepLBaseURL = "key", srv.URL
+			r := newAPIRouter(api, handlers.WithUserID(2))
 
 			// Two reads: the second one uses the stored translation.
 			for range 2 {
@@ -372,7 +356,7 @@ func TestSceneContext_DeepLOnlyForShownGlosses(t *testing.T) {
 			if _, err := s.ExecForTest(`DELETE FROM zh_char_translations WHERE text = '丙'`); err != nil {
 				t.Fatal(err)
 			}
-			hmmH.DeepLAPIKey = ""
+			api.HMM.DeepLAPIKey = ""
 			if got, ok := sceneContext(t, r, path).RadicalDefs["丙"]; ok || calls != nil {
 				t.Errorf("no key: gloss %q, calls %q", got, calls)
 			}
