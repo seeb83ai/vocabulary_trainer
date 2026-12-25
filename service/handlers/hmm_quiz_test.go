@@ -50,17 +50,14 @@ func clearAllHMMNames(t *testing.T, h *handlers.HMMQuizHandler) {
 	}
 }
 
-// seedHMMActorEntry uses public Store methods to add a named actor and ensure
-// a progress row exists. It also clears tone room names to avoid interference.
+// seedHMMActorEntry names an actor, which also creates its progress row. It
+// also clears tone room names to avoid interference.
 func seedHMMActorEntry(t *testing.T, h *handlers.HMMQuizHandler, initial, name string) {
 	t.Helper()
 	ctx := context.Background()
 	clearAllHMMNames(t, h)
 	if err := h.Store.UpdateHMMActor(ctx, int64(2), initial, name); err != nil {
 		t.Fatalf("UpdateHMMActor: %v", err)
-	}
-	if err := h.Store.EnsureHMMProgress(ctx, int64(2)); err != nil {
-		t.Fatalf("EnsureHMMProgress: %v", err)
 	}
 }
 
@@ -295,9 +292,6 @@ func TestHMMQuizAnswer_ToneRoomSlashPartsAnyOrder(t *testing.T) {
 	clearAllHMMNames(t, h)
 	if err := h.Store.UpdateHMMToneRoom(ctx, int64(2), 3, "Schlafzimmer / Wohnzimmer"); err != nil {
 		t.Fatalf("UpdateHMMToneRoom: %v", err)
-	}
-	if err := h.Store.EnsureHMMProgress(ctx, int64(2)); err != nil {
-		t.Fatalf("EnsureHMMProgress: %v", err)
 	}
 
 	rec := do(t, router, "POST", "/api/hmm-quiz/answer", models.HMMAnswerRequest{

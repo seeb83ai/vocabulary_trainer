@@ -309,7 +309,7 @@ func seedCedictEntry(t *testing.T, s *db.Store, simplified, lang, definition str
 	}
 }
 
-// seedHMMCard names an actor so EnsureHMMProgress creates a due progress row.
+// seedHMMCard names an actor, which creates a due progress row.
 func seedHMMCard(t *testing.T, s *db.Store) {
 	t.Helper()
 	ctx := context.Background()
@@ -319,9 +319,6 @@ func seedHMMCard(t *testing.T, s *db.Store) {
 	}
 	if err := s.UpdateHMMActor(ctx, int64(2), actors[0].Initial, "TestActor"); err != nil {
 		t.Fatalf("seedHMMCard: %v", err)
-	}
-	if err := s.EnsureHMMProgress(ctx, int64(2)); err != nil {
-		t.Fatalf("seedHMMCard EnsureHMMProgress: %v", err)
 	}
 }
 

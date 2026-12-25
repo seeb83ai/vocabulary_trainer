@@ -148,11 +148,6 @@ func (h *QuizHandler) Next(w http.ResponseWriter, r *http.Request) {
 	mnemonics := r.URL.Query().Get("mnemonics") != "false" && !difficult
 	trainComponents := r.URL.Query().Get("trainComponents") == "1" && !difficult
 
-	// Progress rows for named library entries are now seeded directly by the
-	// HMM library write endpoints (UpdateActor/UpdateLocation/UpdateToneRoom/
-	// UpsertProp) and by the scene saves the moment an entry is named, so this
-	// no longer needs an EnsureHMMProgress sweep on every card fetch.
-
 	// Fetch HMM mnemonic candidate.
 	var hmmCard *models.HMMQuizCard
 	if mnemonics {
