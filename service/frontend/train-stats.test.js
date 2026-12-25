@@ -1,15 +1,19 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect } from 'vitest';
+import { loadFrontend } from '../../test-helpers/load-frontend.js';
+
+const {
+  dueDisplayCount, successAdvanceState, computeDayStreak, dueTomorrowCount, newPauseMessage,
+  sessionProgress, weekGrid,
+} = loadFrontend(['i18n.js', 'app.js', 'train-stats.js'], [
+  'dueDisplayCount', 'successAdvanceState', 'computeDayStreak', 'dueTomorrowCount',
+  'newPauseMessage', 'sessionProgress', 'weekGrid',
+]);
 
 // ── due-today display count (#186) ─────────────────────────────────────────
-// Mirrors dueDisplayCount in train.js: the backend may serve a not-yet-due
+// The backend may serve a not-yet-due
 // "session extension" card to avoid immediately repeating a just-answered
 // word; that card isn't counted in stats.due_today, so the displayed
 // remaining count must add 1 back in when such a card is being shown.
-
-function dueDisplayCount(stats, sessionExtension, newWordIntro = false) {
-  return stats.due_today + (stats.hmm_due_today || 0) + (stats.components_due_today || 0)
-    + (sessionExtension ? 1 : 0) + (newWordIntro ? 1 : 0);
-}
 
 describe('dueDisplayCount', () => {
   it('sums due_today, hmm_due_today, and components_due_today', () => {
@@ -46,22 +50,12 @@ describe('dueDisplayCount', () => {
 });
 
 // ── Success-screen advance/introduce-new-word button state ────────────────
-// Mirrors successAdvanceState in train-stats.js. Both success-screen render
+// Both success-screen render
 // paths in train-card.js (the up-front due_today===0 branch, and the
 // "no words available" 404-fallback branch) must derive introduce-new-btn
 // visibility from this single function so they can't drift apart — a
 // mismatch here previously left users with no clickable button once their
 // vocabulary was too small for the 10/20/30 advance buttons to ever enable.
-
-function successAdvanceState(stats) {
-  const allAdvanceDisabled = (stats?.available_to_advance || 0) === 0;
-  const hasUnseen = (stats?.has_unseen || 0) > 0 || (stats?.new_available || 0) > 0;
-  return {
-    allAdvanceDisabled,
-    showIntroduceNew: allAdvanceDisabled && hasUnseen && !stats?.new_pause,
-    pause: hasUnseen ? newPauseMessage(stats) : null,
-  };
-}
 
 describe('successAdvanceState', () => {
   it('enables advance buttons when seen words exist (even fewer than 10)', () => {
@@ -106,23 +100,6 @@ describe('successAdvanceState', () => {
 });
 
 // ── End-of-session comeback info ──────────────────────────────────────────────
-// Mirror computeDayStreak and dueTomorrowCount in train.js.
-
-function computeDayStreak(days, today) {
-  const trained = new Set((days || []).filter(d => d.attempts > 0).map(d => d.date));
-  let streak = 0;
-  const cur = new Date(today + 'T00:00:00Z');
-  while (trained.has(cur.toISOString().slice(0, 10))) {
-    streak++;
-    cur.setUTCDate(cur.getUTCDate() - 1);
-  }
-  return streak;
-}
-
-function dueTomorrowCount(dates, tomorrow) {
-  const hit = (dates || []).find(d => d.date === tomorrow);
-  return hit ? hit.count : 0;
-}
 
 describe('computeDayStreak', () => {
   it('counts consecutive days ending today', () => {
@@ -190,22 +167,6 @@ describe('dueTomorrowCount', () => {
 });
 
 // ── new-words pause notice (#484, #703) ─────────────────────────────────────
-// Mirrors NEW_PAUSE_KEYS and newPauseMessage in train-stats.js.
-
-const NEW_PAUSE_KEYS = {
-  accuracy: 'statsBar.newPaused',
-  lapsed: 'statsBar.newPausedLapsed',
-  due_today: 'statsBar.newPausedDueToday',
-  struggling: 'statsBar.newPausedStruggling',
-  learning: 'statsBar.newPausedLearning',
-  new_bucket: 'statsBar.newPausedNewBucket',
-};
-
-function newPauseMessage(stats) {
-  const pause = stats?.new_pause;
-  if (!pause || !NEW_PAUSE_KEYS[pause.reason]) return null;
-  return { key: NEW_PAUSE_KEYS[pause.reason], params: { value: pause.value, limit: pause.limit } };
-}
 
 describe('newPauseMessage', () => {
   it('returns null when new words are not paused', () => {
@@ -233,29 +194,9 @@ describe('newPauseMessage', () => {
 });
 
 // ── Redesign session bar / all-done helpers ──────────────────────────────────
-// Inlined from train-stats.js (sessionProgress lives in app.js).
+// sessionProgress lives in app.js.
 // sessionProgress returns the session bar's "X of Y today" numbers: answers
 // given today against answers plus the cards still due.
-function sessionProgress(doneToday, dueLeft) {
-  const done = Math.max(0, doneToday || 0);
-  const total = done + Math.max(0, dueLeft || 0);
-  return { done, total, pct: total > 0 ? Math.round((done / total) * 100) : 0 };
-}
-
-// weekGrid returns the 7 days ending at `today` (YYYY-MM-DD) for the all-done
-// streak card. weekday is 0 = Monday … 6 = Sunday.
-function weekGrid(days, today) {
-  const trained = new Set((days || []).filter(d => d.attempts > 0).map(d => d.date));
-  const out = [];
-  const cur = new Date(today + 'T00:00:00Z');
-  cur.setUTCDate(cur.getUTCDate() - 6);
-  for (let i = 0; i < 7; i++) {
-    const date = cur.toISOString().slice(0, 10);
-    out.push({ date, weekday: (cur.getUTCDay() + 6) % 7, trained: trained.has(date), today: date === today });
-    cur.setUTCDate(cur.getUTCDate() + 1);
-  }
-  return out;
-}
 
 describe('sessionProgress', () => {
   it('counts answers today against answers plus what is still due', () => {

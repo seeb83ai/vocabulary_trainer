@@ -1,37 +1,16 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect } from 'vitest';
+import { loadFrontend } from '../../test-helpers/load-frontend.js';
 
-// ── Match-game outcome (issue #215) ────────────────────────────────────────────
-// Mirrors the decision logic in the right-box click handler in showMatchGame.
-
-function matchGameOutcome(rightIdx, lIdx, rightText, leftShownText, leftTransls, matchedLeftIdxs) {
-  if (rightIdx === lIdx) return 'correct';
-  if (rightText === leftShownText) return 'swap';
-  if (leftTransls.includes(rightText)) {
-    return matchedLeftIdxs.has(rightIdx) ? 'correct' : 'blocked';
-  }
-  return 'wrong';
-}
+const {
+  matchGameOutcome, shortenMatchGameTranslation, pickMatchGameTranslationText,
+  matchGameDoneNoteKey,
+} = loadFrontend(['i18n.js', 'app.js', 'train-answer.js', 'train-matchgame.js'], [
+  'matchGameOutcome', 'shortenMatchGameTranslation', 'pickMatchGameTranslationText',
+  'matchGameDoneNoteKey',
+]);
 
 // ── Match-game translation shortening (issue #428) ─────────────────────────
-// Mirrors isNoise from train-answer.js (Bsp.:/CL:/ZEW: annotation segments
-// aren't real meanings) and shortenMatchGameTranslation in train-matchgame.js.
-
-function isNoise(text) {
-  return /^(CL:|Bsp\.:|ZEW:)/.test(text);
-}
-
-const MATCH_GAME_SHORT_MEANING_MAX_CHARS = 20;
-
-function shortenMatchGameTranslation(text) {
-  const parts = text.split(';').map(s => s.trim()).filter(s => s && !isNoise(s));
-  if (parts.length === 0) return text.trim();
-  if (parts.length === 1) return parts[0];
-  if (parts[0].length <= MATCH_GAME_SHORT_MEANING_MAX_CHARS &&
-      parts[1].length <= MATCH_GAME_SHORT_MEANING_MAX_CHARS) {
-    return `${parts[0]}; ${parts[1]}`;
-  }
-  return parts[0];
-}
+// Bsp.:/CL:/ZEW: annotation segments aren't real meanings (see isNoise).
 
 describe('shortenMatchGameTranslation', () => {
   it('leaves a single short meaning untouched', () => {
@@ -57,17 +36,6 @@ describe('shortenMatchGameTranslation', () => {
 });
 
 // ── Match-game noise-entry skipping (issue #429) ────────────────────────────
-// Mirrors pickMatchGameTranslationText in train-matchgame.js.
-
-function pickMatchGameTranslationText(translations, fallbackText, langOrder = []) {
-  const keys = Object.keys(translations || {});
-  const order = [...langOrder.filter(l => keys.includes(l)), ...keys.filter(l => !langOrder.includes(l))];
-  for (const lang of order) {
-    const clean = (translations[lang] || []).filter(t => !isNoise(t));
-    if (clean.length > 0) return shortenMatchGameTranslation(clean[0]);
-  }
-  return fallbackText;
-}
 
 describe('pickMatchGameTranslationText', () => {
   it('prefers the language listed first in langOrder over key order (issue #507)', () => {
@@ -108,6 +76,9 @@ describe('pickMatchGameTranslationText', () => {
   });
 });
 
+// ── Match-game outcome (issue #215) ────────────────────────────────────────────
+// The decision of the right-box click handler in showMatchGame.
+
 describe('matchGameOutcome', () => {
   it('is correct when the right box is the word\'s own translation', () => {
     expect(matchGameOutcome(0, 0, 'können', 'in der Lage sein', ['in der Lage sein', 'können'], new Set())).toBe('correct');
@@ -135,11 +106,6 @@ describe('matchGameOutcome', () => {
 });
 
 // ── Match-game done note (progress setting) ────────────────────────────────
-
-function matchGameDoneNoteKey(sm2Update) {
-  if (sm2Update === 'never') return null;
-  return sm2Update === 'wrong_only' ? 'match.doneNoteWrongOnly' : 'match.doneNote';
-}
 
 describe('matchGameDoneNoteKey', () => {
   it('has no note when matches never change progress', () => {

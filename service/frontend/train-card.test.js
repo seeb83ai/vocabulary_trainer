@@ -1,28 +1,21 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect } from 'vitest';
+import { loadFrontend, pendingFetch } from '../../test-helpers/load-frontend.js';
+
+const {
+  translPlaceholderKey, placeholderKeyForCard, scrollDeltaToReveal, enterActionButtonId,
+  SKIP_AFTER_WRONG, cardStreakKey, recordWrongStreak,
+} = loadFrontend(['i18n.js', 'app.js', 'train-answer.js', 'train-card.js'], [
+  'translPlaceholderKey', 'placeholderKeyForCard', 'scrollDeltaToReveal',
+  'enterActionButtonId', 'SKIP_AFTER_WRONG', 'cardStreakKey', 'recordWrongStreak',
+], { fetch: pendingFetch });
 
 // ── Answer input placeholder ───────────────────────────────────────────────
-// Mirrors the i18n key selection in showCard(): sentence fill-in-the-blank
+// The i18n key that showCard() uses: sentence fill-in-the-blank
 // cards name the language of the blanked side, sent as answer_lang (issue
 // #621), and fall back to "type the missing word" without one;
 // transl_to_zh word cards ask for the Chinese; other word cards and component
 // cards name the answer language (issue #542); hmm cards keep the generic
 // answer placeholder.
-
-const ANSWER_LANG_PLACEHOLDERS = ['en', 'de'];
-
-function translPlaceholderKey(answerLang) {
-  return ANSWER_LANG_PLACEHOLDERS.includes(answerLang) ? `card.placeholderTransl.${answerLang}` : 'card.placeholder';
-}
-
-function placeholderKeyForCard(cardType, mode, answerLang) {
-  if (cardType === 'sentence') {
-    if (answerLang === 'zh') return 'card.placeholderZh';
-    return ANSWER_LANG_PLACEHOLDERS.includes(answerLang) ? translPlaceholderKey(answerLang) : 'card.placeholderSentence';
-  }
-  if (!cardType && (mode === 'transl_to_zh' || mode === 'voice_to_zh')) return 'card.placeholderZh';
-  if (!cardType || cardType === 'component') return translPlaceholderKey(answerLang);
-  return 'card.placeholder';
-}
 
 // The retype-on-wrong meaning field uses the same text (issue #549).
 describe('translPlaceholderKey', () => {
@@ -79,35 +72,7 @@ describe('placeholderKeyForCard', () => {
   });
 });
 
-// ── Answer submission state machine helpers ───────────────────────────────────
-// These mirror the guard logic in submitAnswer.
-
-function canSubmit(isSubmitted, currentCard) {
-  return !isSubmitted && currentCard !== null;
-}
-
-describe('submitAnswer guard', () => {
-  it('allows submit when not yet submitted and card is loaded', () => {
-    expect(canSubmit(false, { word_id: 1 })).toBe(true);
-  });
-
-  it('prevents double-submit', () => {
-    expect(canSubmit(true, { word_id: 1 })).toBe(false);
-  });
-
-  it('prevents submit with no card loaded', () => {
-    expect(canSubmit(false, null)).toBe(false);
-  });
-});
-
 // ── Keyboard reveal (issue #512) ───────────────────────────────────────────
-// Mirrors scrollDeltaToReveal in train-card.js.
-
-function scrollDeltaToReveal(top, bottom, visibleHeight, margin = 12) {
-  const limit = visibleHeight - margin;
-  if (bottom <= limit) return 0;
-  return Math.max(0, Math.min(bottom - limit, top - margin));
-}
 
 describe('scrollDeltaToReveal', () => {
   it('does not scroll when the element already fits in the visible area', () => {
@@ -128,17 +93,6 @@ describe('scrollDeltaToReveal', () => {
 });
 
 // ── Enter key continues (issue #535) ─────────────────────────────────────────
-// Mirrors enterActionButtonId in train-card.js.
-
-function enterActionButtonId(screens, focusedTag) {
-  if (['INPUT', 'TEXTAREA', 'SELECT'].includes(focusedTag)) return null;
-  if (screens.celebration) return 'celebration-continue-btn';
-  if (screens.result) return 'next-btn';
-  if (screens.newComponent) return 'new-component-got-it-btn';
-  if (screens.newWord) return 'new-word-got-it-btn';
-  if (screens.error) return 'error-retry-btn';
-  return null;
-}
 
 describe('enterActionButtonId', () => {
   it('continues from the result screen', () => {
@@ -174,22 +128,6 @@ describe('enterActionButtonId', () => {
 });
 
 // ── Skip for today after repeated wrong answers (issue #554) ──────────────
-// Mirrors cardStreakKey / recordWrongStreak in train-card.js.
-
-const SKIP_AFTER_WRONG = 3;
-
-function cardStreakKey(card) {
-  if (card.card_type === 'hmm') return `hmm:${card.entity_type}:${card.entity_key}`;
-  if (card.card_type === 'component') return `component:${card.prompt}`;
-  return `word:${card.word_id}`;
-}
-
-function recordWrongStreak(streaks, key, correct) {
-  const n = correct ? 0 : (streaks.get(key) || 0) + 1;
-  if (n) streaks.set(key, n);
-  else streaks.delete(key);
-  return n;
-}
 
 describe('cardStreakKey', () => {
   it('keys word cards by word id, whatever the mode', () => {

@@ -1,41 +1,44 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { loadFrontend, pendingFetch } from '../../test-helpers/load-frontend.js';
 
-// ── toggleLang state logic ─────────────────────────────────────────────────────
-// Pure state portion of train.js toggleLang (without DOM side-effects).
+const page = loadFrontend(['i18n.js', 'app.js', 'train-settings.js', 'train-card.js'], [
+  'toggleLang', 'selectedLangs', 'scheduleFilterSave', 'applyLangChips', 'loadNextCard',
+], { fetch: pendingFetch });
 
-function toggleLangState(selectedLangs, lang) {
-  if (selectedLangs.includes(lang)) {
-    if (selectedLangs.length <= 1) return [...selectedLangs]; // cannot deselect last
-    return selectedLangs.filter(l => l !== lang);
-  }
-  return [...selectedLangs, lang];
-}
+// ── toggleLang ────────────────────────────────────────────────────────────────
 
-describe('toggleLang state', () => {
+describe('toggleLang', () => {
+  beforeEach(() => {
+    page.scheduleFilterSave = vi.fn();
+    page.applyLangChips = vi.fn();
+    page.loadNextCard = vi.fn();
+  });
+
+  const toggle = (selected, lang) => {
+    page.selectedLangs = selected;
+    page.toggleLang(lang, ['en', 'de']);
+    return page.selectedLangs;
+  };
+
   it('adds a lang when not selected', () => {
-    const result = toggleLangState(['en'], 'de');
-    expect(result).toEqual(['en', 'de']);
+    expect(toggle(['en'], 'de')).toEqual(['en', 'de']);
   });
 
   it('removes a lang when already selected', () => {
-    const result = toggleLangState(['en', 'de'], 'de');
-    expect(result).toEqual(['en']);
+    expect(toggle(['en', 'de'], 'de')).toEqual(['en']);
+    expect(toggle(['en', 'de'], 'en')).toEqual(['de']);
   });
 
   it('does not remove the last selected lang', () => {
-    const result = toggleLangState(['en'], 'en');
-    expect(result).toEqual(['en']);
+    expect(toggle(['en'], 'en')).toEqual(['en']);
+    expect(page.loadNextCard).not.toHaveBeenCalled();
   });
 
-  it('does not duplicate a lang', () => {
-    // Adding 'en' when 'en' is already present and another lang exists
-    // actually triggers the remove branch because includes() returns true.
-    const result = toggleLangState(['en', 'de'], 'en');
-    expect(result).toEqual(['de']);
-  });
-
-  it('keeps selection unchanged when only one lang and trying to remove', () => {
-    const result = toggleLangState(['de'], 'de');
-    expect(result).toEqual(['de']);
+  it('stores the selection and loads the next card', () => {
+    toggle(['en'], 'de');
+    expect(JSON.parse(localStorage.getItem('quizLangs'))).toEqual(['en', 'de']);
+    expect(page.scheduleFilterSave).toHaveBeenCalledTimes(1);
+    expect(page.applyLangChips).toHaveBeenCalledWith(['en', 'de']);
+    expect(page.loadNextCard).toHaveBeenCalledTimes(1);
   });
 });
