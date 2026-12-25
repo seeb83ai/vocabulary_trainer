@@ -569,6 +569,7 @@ function renderWordAnswerResult(result, answer) {
             hide('result-subtitle');
             renderCorrect();
             renderStatusRow(accepted);
+            hide('leech-box');
             loadDecomposition(result.zh_text, 'result-decompose', 'result-decompose-toggle', result.traditional);
             autoPlayResultAudio(currentCard, result);
           } catch (err) {
