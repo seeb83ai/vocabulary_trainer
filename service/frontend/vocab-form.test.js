@@ -1,83 +1,92 @@
 import { describe, it, expect, beforeEach } from 'vitest';
+import { loadFrontend } from '../../test-helpers/load-frontend.js';
 
-// ── buildFormPayload (DOM-based) ───────────────────────────────────────────────
-// Simulate the DOM structure that vocab.html provides.
+const page = loadFrontend(['i18n.js', 'app.js', 'vocab-list.js', 'vocab-form.js'], [
+  'buildFormPayload', 'addEnInput', 'addDeInput', 'primaryLang', 'secondaryLang', 'formTags',
+  'libraryDiffLines', 'chineseFormsUpdate',
+], { html: 'vocab.html' });
+const { buildFormPayload, addEnInput, addDeInput, libraryDiffLines, chineseFormsUpdate } = page;
 
-function buildFormPayload(zhValue, pinyinValue, enValues, deValues = [], tags = [], startTraining = false) {
-  // Mirrors the vocab.js buildFormPayload logic
-  return {
-    zh_text: zhValue.trim(),
-    pinyin: pinyinValue.trim(),
-    translations: {
-      en: enValues.map(v => v.trim()).filter(Boolean),
-      de: deValues.map(v => v.trim()).filter(Boolean),
-    },
-    tags: [...tags],
-    start_training: startTraining,
-  };
-}
+// ── buildFormPayload ──────────────────────────────────────────────────────────
 
 describe('buildFormPayload', () => {
-  it('trims whitespace from zh_text', () => {
-    const p = buildFormPayload('  你好  ', '', ['hello']);
-    expect(p.zh_text).toBe('你好');
+  const field = id => document.getElementById(id);
+
+  beforeEach(() => {
+    page.primaryLang = 'en';
+    page.secondaryLang = 'de';
+    page.formTags = [];
+    field('form-zh').value = '你好';
+    field('form-pinyin').value = '';
+    field('form-traditional').value = '';
+    field('form-traditional').dataset.edited = '';
+    field('form-start-training').checked = false;
+    field('en-inputs-container').innerHTML = '';
+    field('de-inputs-container').innerHTML = '';
   });
 
-  it('trims whitespace from pinyin', () => {
-    const p = buildFormPayload('你好', '  nǐ hǎo  ', ['hello']);
-    expect(p.pinyin).toBe('nǐ hǎo');
+  it('reads the form and trims every text', () => {
+    field('form-zh').value = '  你好  ';
+    field('form-pinyin').value = '  nǐ hǎo  ';
+    addEnInput(' hello ');
+    addDeInput(' hallo ');
+    expect(buildFormPayload()).toEqual({
+      zh_text: '你好',
+      pinyin: 'nǐ hǎo',
+      translations: { en: ['hello'], de: ['hallo'] },
+      translation_sources: { en: ['user'], de: ['user'] },
+      tags: [],
+      start_training: false,
+    });
   });
 
-  it('filters empty en translations', () => {
-    const p = buildFormPayload('你好', '', ['hello', '  ', '']);
-    expect(p.translations.en).toEqual(['hello']);
+  it('keeps the source of each translation and leaves out blank inputs with their source', () => {
+    addEnInput('hello', 'cedict');
+    addEnInput('  ', 'cedict');
+    addEnInput('hi');
+    const p = buildFormPayload();
+    expect(p.translations.en).toEqual(['hello', 'hi']);
+    expect(p.translation_sources.en).toEqual(['cedict', 'user']);
   });
 
-  it('allows multiple en translations', () => {
-    const p = buildFormPayload('你好', '', ['hello', 'hi', 'hey']);
-    expect(p.translations.en).toHaveLength(3);
+  it('uses the languages of the settings', () => {
+    page.primaryLang = 'de';
+    page.secondaryLang = 'en';
+    addEnInput('hallo');
+    addDeInput('hello');
+    expect(buildFormPayload().translations).toEqual({ de: ['hallo'], en: ['hello'] });
   });
 
-  it('returns empty pinyin when not provided', () => {
-    const p = buildFormPayload('你好', '', ['hello']);
-    expect(p.pinyin).toBe('');
+  it('sends only the primary language without a secondary one', () => {
+    page.secondaryLang = '';
+    addEnInput('hello');
+    addDeInput('hallo');
+    const p = buildFormPayload();
+    expect(p.translations).toEqual({ en: ['hello'] });
+    expect(p.translation_sources).toEqual({ en: ['user'] });
   });
 
-  it('includes tags array', () => {
-    const p = buildFormPayload('你好', '', ['hello'], [], ['HSK1', 'greetings']);
+  it('sends the traditional form only after an edit', () => {
+    field('form-traditional').value = ' 你好 ';
+    expect(buildFormPayload()).not.toHaveProperty('traditional');
+    field('form-traditional').dataset.edited = '1';
+    expect(buildFormPayload().traditional).toBe('你好');
+  });
+
+  it('sends a copy of the tags', () => {
+    page.formTags = ['HSK1', 'greetings'];
+    const p = buildFormPayload();
     expect(p.tags).toEqual(['HSK1', 'greetings']);
+    expect(p.tags).not.toBe(page.formTags);
   });
 
-  it('defaults to empty tags', () => {
-    const p = buildFormPayload('你好', '', ['hello']);
-    expect(p.tags).toEqual([]);
-  });
-
-  it('defaults start_training to false', () => {
-    const p = buildFormPayload('你好', '', ['hello']);
-    expect(p.start_training).toBe(false);
-  });
-
-  it('includes start_training when true', () => {
-    const p = buildFormPayload('你好', '', ['hello'], [], [], true);
-    expect(p.start_training).toBe(true);
+  it('sends start_training when the box is checked', () => {
+    field('form-start-training').checked = true;
+    expect(buildFormPayload().start_training).toBe(true);
   });
 });
 
 // ── libraryDiffLines ─────────────────────────────────────────────────────────
-
-function libraryDiffLines(diff) {
-  const lines = [];
-  for (const kind of ['remove', 'restore']) {
-    for (const lang of Object.keys(diff?.[kind] || {}).sort()) {
-      const texts = diff[kind][lang] || [];
-      if (texts.length) lines.push({ kind, lang, texts });
-    }
-  }
-  if (diff?.pinyin) lines.push({ kind: 'pinyin', mine: diff.pinyin.mine, library: diff.pinyin.library });
-  if (diff?.traditional) lines.push({ kind: 'traditional', mine: diff.traditional.mine, library: diff.traditional.library });
-  return lines;
-}
 
 describe('libraryDiffLines', () => {
   it('lists the traditional form change after the pinyin', () => {
@@ -109,13 +118,6 @@ describe('libraryDiffLines', () => {
 });
 
 // ── chineseFormsUpdate ────────────────────────────────────────────────────────
-// Inlined from vocab-form.js.
-
-function chineseFormsUpdate(typed, res, trad) {
-  const zh = res.simplified || typed;
-  if (trad.value && !trad.auto) return { zh, trad };
-  return { zh, trad: { value: res.traditional || '', auto: true, edited: zh !== typed } };
-}
 
 describe('chineseFormsUpdate', () => {
   const empty = { value: '', auto: false, edited: false };

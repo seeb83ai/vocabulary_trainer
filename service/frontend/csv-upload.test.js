@@ -1,14 +1,9 @@
 import { describe, it, expect } from 'vitest';
+import { loadFrontend } from '../../test-helpers/load-frontend.js';
+
+const { csvHeaderLangs } = loadFrontend(['i18n.js', 'app.js', 'csv-upload.js'], ['csvHeaderLangs']);
 
 // ── csvHeaderLangs ───────────────────────────────────────────────────────────
-// Inlined from csv-upload.js.
-
-function csvHeaderLangs(text) {
-  const header = String(text || '').split(/\r?\n/)[0];
-  return header.split(',').slice(1)
-    .map(c => c.trim().toLowerCase())
-    .filter(c => c && c !== 'pinyin' && c !== 'source');
-}
 
 describe('csvHeaderLangs', () => {
   it('returns the language columns of the header row', () => {
