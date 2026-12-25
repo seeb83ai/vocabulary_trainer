@@ -2,12 +2,16 @@ package handlers_test
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"reflect"
 	"testing"
 
 	"vocabulary_trainer/db"
+	"vocabulary_trainer/handlers"
 	"vocabulary_trainer/models"
+
+	"github.com/go-chi/chi/v5"
 )
 
 // savedAnswer holds everything that an answer can change (issue #705).
@@ -272,5 +276,37 @@ func TestAnswer_FailedWriteSavesNothing(t *testing.T) {
 				t.Errorf("the retry was not saved: %+v", got)
 			}
 		})
+	}
+}
+
+// brokenTranslations is a store that cannot read translations.
+type brokenTranslations struct{ *db.Store }
+
+func (brokenTranslations) GetTranslationsForWord(context.Context, int64, string) ([]models.Word, error) {
+	return nil, errors.New("read failed")
+}
+
+// A 500 always means that the answer is not saved, also when the error is not
+// in the save itself. Else a second try counts the answer twice.
+func TestAnswer_FailedReadSavesNothing(t *testing.T) {
+	s := openTestDB(t)
+	h := &handlers.QuizHandler{Store: brokenTranslations{s}}
+	r := chi.NewRouter()
+	r.Use(handlers.WithUserID(2))
+	r.Post("/api/quiz/answer", h.Answer)
+	r.Post("/api/quiz/accept-correct", h.AcceptCorrect)
+	id := seedReviewWord(t, s, "记住", "remember", 1)
+	body := map[string]any{"word_id": id, "mode": models.ModeTranslToZh, "answer": "水"}
+
+	for _, path := range []string{"/api/quiz/answer", "/api/quiz/accept-correct"} {
+		before := readSavedAnswer(t, s, id)
+		if rec := do(t, r, "POST", path, body); rec.Code != http.StatusInternalServerError {
+			t.Errorf("%s: status = %d, want 500", path, rec.Code)
+		}
+		if got := readSavedAnswer(t, s, id); !reflect.DeepEqual(got, before) {
+			t.Errorf("%s: saved an answer that failed:\n got %+v\nwant %+v", path, got, before)
+		}
+		// A saved wrong answer, for the accept.
+		do(t, newRouter(s), "POST", "/api/quiz/answer", body)
 	}
 }

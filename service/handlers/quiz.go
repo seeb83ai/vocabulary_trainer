@@ -502,6 +502,14 @@ func (h *QuizHandler) Answer(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	resultTranslations, resultTranslationsExtra, err := loadTranslationsForResult(r.Context(), h.Store, req.WordID, derefPinyin(zhWord.Pinyin), zhWord.Translations, userSettings)
+	if err != nil {
+		internalError(w, err)
+		return
+	}
+
+	// Everything that can fail comes before the save: after a 500 the learner
+	// can send the same answer again (issue #705).
 	rec := answerRecord(UserIDFromContext(r.Context()), req.WordID, req.Mode, req.Drill, userSettings)
 	rec.Correct = correct
 	rec.Buckets = answerBuckets(req.Mode, req.PinyinSeen, req.AudioPlayed, req.PlayPressed, zhWord, userSettings)
@@ -515,12 +523,6 @@ func (h *QuizHandler) Answer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	updated := saved.Updated
-
-	resultTranslations, resultTranslationsExtra, err := loadTranslationsForResult(r.Context(), h.Store, req.WordID, derefPinyin(zhWord.Pinyin), zhWord.Translations, userSettings)
-	if err != nil {
-		internalError(w, err)
-		return
-	}
 
 	resp := models.AnswerResponse{
 		Correct:           correct,
@@ -763,19 +765,6 @@ func (h *QuizHandler) AcceptCorrect(w http.ResponseWriter, r *http.Request) {
 
 	userSettings, _ := h.Store.GetUserSettings(ctx, userID)
 
-	rec := answerRecord(userID, req.WordID, req.Mode, req.Drill, userSettings)
-	rec.Buckets = answerBuckets(req.Mode, req.PinyinSeen, req.AudioPlayed, req.PlayPressed, zhWord, userSettings)
-	saved, err := h.Store.AcceptAnswer(ctx, rec)
-	if errors.Is(err, sql.ErrNoRows) {
-		writeError(w, http.StatusNotFound, "no pending accept-correct for this word")
-		return
-	}
-	if err != nil {
-		internalError(w, err)
-		return
-	}
-	updated := saved.Updated
-
 	langs := req.Langs
 	if len(langs) == 0 {
 		if userSettings != nil {
@@ -806,6 +795,19 @@ func (h *QuizHandler) AcceptCorrect(w http.ResponseWriter, r *http.Request) {
 		internalError(w, err)
 		return
 	}
+
+	rec := answerRecord(userID, req.WordID, req.Mode, req.Drill, userSettings)
+	rec.Buckets = answerBuckets(req.Mode, req.PinyinSeen, req.AudioPlayed, req.PlayPressed, zhWord, userSettings)
+	saved, err := h.Store.AcceptAnswer(ctx, rec)
+	if errors.Is(err, sql.ErrNoRows) {
+		writeError(w, http.StatusNotFound, "no pending accept-correct for this word")
+		return
+	}
+	if err != nil {
+		internalError(w, err)
+		return
+	}
+	updated := saved.Updated
 
 	resp := models.AnswerResponse{
 		Correct:           true,
