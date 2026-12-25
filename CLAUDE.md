@@ -210,7 +210,7 @@ individual rows in `schema_migrations` on first run after the upgrade.
 | Path | Purpose |
 |---|---|
 | `service/main.go` | Router setup, embed directive, env var configuration |
-| `service/models/models.go` | All shared structs and mode constants |
+| `service/models/models.go` | All shared structs, mode constants, `IsAnswerMode` and `IsZhAnswerMode` |
 | `service/sm2/sm2.go` | SM-2 algorithm, `CheckAnswer`, `expandVariants`, `normalize` |
 | `service/sm2/pinyin.go` | Pinyin tone mark conversion, answer parsing (`NumberedToToneMark`, `CheckPinyinAnswer`) |
 | `service/sm2/bucket.go` | `AnswerBuckets` — answer buckets (`zh_only`, `pinyin`, `voice`, `voice_only`, `to_zh`) from the mode and the client's `pinyin_seen`/`audio_played` flags; `HelpBuckets` — pinyin reveal / play offered and used (`play_pressed`) |
@@ -394,6 +394,7 @@ individual rows in `schema_migrations` on first run after the upgrade.
 | `service/sm2/testdata/tier_cases.json` | Cases for Go and Vitest: `ClassifyTier` and `wordTier` |
 | `service/sm2/testdata/answer_cases.json` | Cases for Go and Vitest: `NormalizeAnswer`/`ExpandVariants`/`CheckAnswer` and `normalizeAnswer`/`expandVariants`/`isTransCorrect` |
 | `service/handlers/testdata/hanzi_text_cases.json` | Cases for Go and Vitest: `stripHanziParts`, noise glosses, `isSpeakableZh` |
+| `service/models/testdata/zh_answer_mode_cases.json` | Cases for Go and Vitest: `IsZhAnswerMode` and `isZhAnswerMode` |
 | `service/db/testdata/tag_group_cases.json`, `service/db/testdata/coverage_cases.json` | Cases for Go and Vitest: `tagGroupKey`, component coverage selection |
 
 ### Deployment

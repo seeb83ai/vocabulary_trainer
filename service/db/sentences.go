@@ -359,8 +359,8 @@ func (s *Store) NextSentenceBlankCard(ctx context.Context, userID int64, langs [
 	}
 
 	sentenceTranslation := strings.Join(sentenceTransTexts, " · ")
-	switch mode {
-	case models.ModeTranslToZh, models.ModeMaskPinyin, models.ModeVoiceToZh:
+	switch {
+	case models.IsZhAnswerMode(mode), mode == models.ModeMaskPinyin:
 		return &models.QuizCard{
 			CardType:                 "sentence",
 			WordID:                   match.TargetWordID,

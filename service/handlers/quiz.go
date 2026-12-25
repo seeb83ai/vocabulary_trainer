@@ -411,15 +411,7 @@ func (h *QuizHandler) Answer(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "word_id is required")
 		return
 	}
-	validModes := map[string]bool{
-		models.ModeTranslToZh:        true,
-		models.ModeZhToTransl:        true,
-		models.ModeZhPinyinToTransl:  true,
-		models.ModeZhToTranslNoSound: true,
-		models.ModeVoiceToTransl:     true,
-		models.ModeVoiceToZh:         true,
-	}
-	if !validModes[req.Mode] {
+	if !models.IsAnswerMode(req.Mode) {
 		writeError(w, http.StatusBadRequest, "invalid mode")
 		return
 	}
@@ -446,10 +438,9 @@ func (h *QuizHandler) Answer(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	var correctTexts []string
-	switch req.Mode {
-	case models.ModeTranslToZh, models.ModeVoiceToZh:
+	if models.IsZhAnswerMode(req.Mode) {
 		correctTexts = []string{zhWord.ZhText}
-	case models.ModeZhToTransl, models.ModeZhPinyinToTransl, models.ModeZhToTranslNoSound, models.ModeVoiceToTransl:
+	} else {
 		for _, lang := range langs {
 			transWords, err := h.Store.GetTranslationsForWord(r.Context(), req.WordID, lang)
 			if err != nil {
@@ -466,7 +457,7 @@ func (h *QuizHandler) Answer(w http.ResponseWriter, r *http.Request) {
 	// count too ("為什麼 / 為甚麼" splits into its forms). The typed answer is
 	// not converted for the check (issue #674).
 	traditional := traditionalForms(r.Context(), h.Store, userSettings, req.WordID)[req.WordID]
-	zhAnswerMode := req.Mode == models.ModeTranslToZh || req.Mode == models.ModeVoiceToZh
+	zhAnswerMode := models.IsZhAnswerMode(req.Mode)
 	acceptedTexts := correctTexts
 	if zhAnswerMode && traditional != "" {
 		acceptedTexts = append(slices.Clone(correctTexts), traditional)
@@ -493,7 +484,7 @@ func (h *QuizHandler) Answer(w http.ResponseWriter, r *http.Request) {
 		internalError(w, err)
 		return
 	}
-	if !correct && req.Mode != models.ModeTranslToZh && req.Mode != models.ModeVoiceToZh {
+	if !correct && !zhAnswerMode {
 		for _, def := range componentDefs {
 			if sm2.CheckComponentAnswer(req.Answer, def) {
 				correct = true
@@ -703,15 +694,7 @@ func (h *QuizHandler) AcceptCorrect(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "word_id is required")
 		return
 	}
-	validModes := map[string]bool{
-		models.ModeTranslToZh:        true,
-		models.ModeZhToTransl:        true,
-		models.ModeZhPinyinToTransl:  true,
-		models.ModeZhToTranslNoSound: true,
-		models.ModeVoiceToTransl:     true,
-		models.ModeVoiceToZh:         true,
-	}
-	if !validModes[req.Mode] && req.Mode != "" {
+	if req.Mode != "" && !models.IsAnswerMode(req.Mode) {
 		writeError(w, http.StatusBadRequest, "invalid mode")
 		return
 	}
@@ -740,10 +723,9 @@ func (h *QuizHandler) AcceptCorrect(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	var correctTexts []string
-	switch req.Mode {
-	case models.ModeTranslToZh, models.ModeVoiceToZh:
+	if models.IsZhAnswerMode(req.Mode) {
 		correctTexts = []string{zhWord.ZhText}
-	default:
+	} else {
 		for _, lang := range langs {
 			transWords, err := h.Store.GetTranslationsForWord(ctx, req.WordID, lang)
 			if err != nil {
