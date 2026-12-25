@@ -610,15 +610,7 @@ func (s *Store) RecordComponentAnswer(ctx context.Context, userID int64, charact
 		TotalCorrect:  p.TotalCorrect,
 		TotalAttempts: p.TotalAttempts,
 	}
-	quality := sm2.QualityWrong
-	if correct {
-		quality = sm2.QualityCorrect
-	}
-	updated := sm2.Update(sm2p, quality)
-	updated.TotalAttempts++
-	if correct {
-		updated.TotalCorrect++
-	}
+	updated := sm2.ProcessAnswer(sm2p, correct)
 
 	newDue := updated.DueDate.UTC().Format("2006-01-02 15:04:05")
 

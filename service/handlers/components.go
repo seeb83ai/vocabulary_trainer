@@ -277,9 +277,7 @@ func (h *ComponentHandler) AcceptCorrect(w http.ResponseWriter, r *http.Request)
 		TotalCorrect:  prev.TotalCorrect,
 		TotalAttempts: prev.TotalAttempts,
 	}
-	updated := sm2.Update(sm2p, sm2.QualityCorrect)
-	updated.TotalAttempts = prev.TotalAttempts + 1
-	updated.TotalCorrect = prev.TotalCorrect + 1
+	updated := sm2.ProcessAnswer(sm2p, true)
 
 	if err := h.Store.UpdateComponentProgress(ctx, userID, req.Character, updated); err != nil {
 		internalError(w, err)

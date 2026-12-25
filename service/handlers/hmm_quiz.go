@@ -139,31 +139,8 @@ func (h *HMMQuizHandler) Answer(w http.ResponseWriter, r *http.Request) {
 	}
 	prevTier := hmmTier(*progress)
 
-	quality := sm2.QualityWrong
-	if correct {
-		quality = sm2.QualityCorrect
-	}
-
-	sm2prog := hmmToSM2(*progress)
-	var updatedSM2 models.SM2Progress
-	var graduated bool
-	if progress.Learning {
-		updatedSM2, graduated = sm2.UpdateLearning(sm2prog, quality)
-		if !graduated {
-			updatedSM2.TotalAttempts++
-			if correct {
-				updatedSM2.TotalCorrect++
-			}
-		}
-	} else {
-		updatedSM2 = sm2.Update(sm2prog, quality)
-		updatedSM2.TotalAttempts++
-		if correct {
-			updatedSM2.TotalCorrect++
-		}
-	}
-	updatedSM2.StreakBonus = sm2.CalcStreakBonus(updatedSM2.StreakBonus, updatedSM2.Repetitions, updatedSM2.TotalCorrect, updatedSM2.TotalAttempts)
-
+	updatedSM2 := sm2.ProcessAnswer(hmmToSM2(*progress), correct)
+	graduated := progress.Learning && !updatedSM2.LearningNewWord
 	updated := sm2ToHMM(updatedSM2, progress.UserID, req.EntityType, req.EntityKey)
 
 	if err := h.Store.UpdateHMMProgress(r.Context(), updated); err != nil {
