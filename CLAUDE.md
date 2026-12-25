@@ -208,6 +208,7 @@ individual rows in `schema_migrations` on first run after the upgrade.
 | `service/sm2/sm2.go` | SM-2 algorithm, `CheckAnswer`, `expandVariants`, `normalize` |
 | `service/sm2/pinyin.go` | Pinyin tone mark conversion, answer parsing (`NumberedToToneMark`, `CheckPinyinAnswer`) |
 | `service/sm2/bucket.go` | `AnswerBuckets` — answer buckets (`zh_only`, `pinyin`, `voice`, `voice_only`, `to_zh`) from the mode and the client's `pinyin_seen`/`audio_played` flags; `HelpBuckets` — pinyin reveal / play offered and used (`play_pressed`) |
+| `service/sm2/tier.go` | `ClassifyTier` and the tier thresholds. `tierFilter` in `db/words.go` builds its SQL from them. The cases in `service/sm2/testdata/tier_cases.json` pin the boundaries |
 | `service/sm2/lapse.go` | `RecordReview` — lapse counters (`lapses`, `consecutive_lapses`) for the leech warning and the lapsed-words baseline |
 
 ### Database (`service/db/`)

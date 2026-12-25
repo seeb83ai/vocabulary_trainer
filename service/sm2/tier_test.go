@@ -1,6 +1,8 @@
 package sm2
 
 import (
+	"encoding/json"
+	"os"
 	"testing"
 	"vocabulary_trainer/models"
 )
@@ -14,42 +16,33 @@ func prog(attempts, correct, streak int, learning bool) models.SM2Progress {
 	}
 }
 
+// TestClassifyTier reads its cases from testdata/tier_cases.json, so that a
+// test of wordTier in service/frontend/app.js can use the same cases. The label
+// "" stands for "no tier" (null in JS).
 func TestClassifyTier(t *testing.T) {
-	cases := []struct {
-		name     string
-		p        models.SM2Progress
-		want     Tier
-		wantText string
-	}{
-		{"no attempts", prog(0, 0, 0, false), TierNone, ""},
-		{"no attempts even if learning flag", prog(0, 0, 0, true), TierNone, ""},
-		{"learning phase with attempts", prog(5, 5, 0, true), TierNew, "New"},
-		// Struggling: below the attempt or accuracy floor.
-		{"few attempts", prog(2, 2, 0, false), TierStruggling, "Struggling"},
-		{"3 attempts but acc < 0.50", prog(4, 1, 0, false), TierStruggling, "Struggling"},
-		// Learning: >=3 attempts and acc >= 0.50 but not yet graduated.
-		{"learning lower boundary acc=0.50", prog(4, 2, 0, false), TierLearning, "Learning"},
-		{"learning at 3 attempts", prog(3, 2, 0, false), TierLearning, "Learning"},
-		{"graduated attempts but acc 0.69 -> learning", prog(100, 69, 0, false), TierLearning, "Learning"},
-		// Practicing: >=10 attempts, 0.70 <= acc < 0.85.
-		{"practicing lower boundary acc=0.70", prog(10, 7, 0, false), TierPracticing, "Practicing"},
-		{"practicing just below mastered acc=0.84", prog(100, 84, 0, false), TierPracticing, "Practicing"},
-		// Mastered: >=10 attempts and acc >= 0.85.
-		{"mastered lower boundary acc=0.85", prog(100, 85, 0, false), TierMastered, "Mastered"},
-		{"mastered perfect", prog(20, 20, 0, false), TierMastered, "Mastered"},
-		// 10 attempts at acc=0.50 is not yet graduated -> Learning.
-		{"10 attempts acc 0.50", prog(10, 5, 0, false), TierLearning, "Learning"},
-		// StreakBonus counts toward accuracy.
-		{"streak bonus lifts to mastered", prog(10, 7, 2, false), TierMastered, "Mastered"},
+	data, err := os.ReadFile("testdata/tier_cases.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases []struct {
+		Name            string `json:"name"`
+		TotalCorrect    int    `json:"total_correct"`
+		TotalAttempts   int    `json:"total_attempts"`
+		StreakBonus     int    `json:"streak_bonus"`
+		LearningNewWord bool   `json:"learning_new_word"`
+		Label           string `json:"label"`
+	}
+	if err := json.Unmarshal(data, &cases); err != nil {
+		t.Fatal(err)
+	}
+	if len(cases) == 0 {
+		t.Fatal("no cases in tier_cases.json")
 	}
 	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			got := ClassifyTier(c.p)
-			if got != c.want {
-				t.Errorf("ClassifyTier = %v, want %v", got, c.want)
-			}
-			if got.String() != c.wantText {
-				t.Errorf("String = %q, want %q", got.String(), c.wantText)
+		t.Run(c.Name, func(t *testing.T) {
+			got := ClassifyTier(prog(c.TotalAttempts, c.TotalCorrect, c.StreakBonus, c.LearningNewWord))
+			if got.String() != c.Label {
+				t.Errorf("ClassifyTier = %q, want %q", got, c.Label)
 			}
 		})
 	}
