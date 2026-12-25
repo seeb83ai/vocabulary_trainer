@@ -1,16 +1,16 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
+import { loadFrontend, pendingFetch } from '../../test-helpers/load-frontend.js';
+import coverageCases from '../db/testdata/coverage_cases.json';
 
-// Inline the functions from settings.js to test them in isolation.
-
-function parseModeRangeForUI(value, defaultValue) {
-  if (value === 'off') return { off: true, from: '', to: '' };
-  const [from, to] = (value || defaultValue).split(',');
-  return { off: false, from, to };
-}
-
-function modeRangeValue(off, from, to) {
-  return off ? 'off' : `${from},${to}`;
-}
+const page = loadFrontend(['i18n.js', 'app.js', 'settings.js'], [
+  'parseModeRangeForUI', 'modeRangeValue', 'computeCoverageSelection', 'localValidationError',
+  'stepNumberValue', 't', 'updateComponentCoverageSummary', 'componentCoverageData',
+  'componentCoverageWordCounts', 'componentCoverageTotalWords', 'componentCoverageTrainedCharacters',
+], { html: 'settings.html', fetch: pendingFetch });
+const {
+  parseModeRangeForUI, modeRangeValue, computeCoverageSelection, localValidationError,
+  stepNumberValue, t,
+} = page;
 
 describe('parseModeRangeForUI', () => {
   it('falls back to the default range when value is empty (unset)', () => {
@@ -42,129 +42,58 @@ describe('modeRangeValue', () => {
 });
 
 // ── computeCoverageSelection ─────────────────────────────────────────────────
-// Inline from settings.js to test in isolation. Mirrors
-// selectComponentsForCoverage in service/db/components.go (same greedy
-// set-cover approximation and character-ascending tie-break).
-
-function computeCoverageSelection(components, totalWords, targetPct) {
-  const totalComponents = components.length;
-  if (totalWords <= 0 || targetPct <= 0 || totalComponents === 0) {
-    return { selectedCount: 0, totalComponents, selectedCharacters: new Set() };
-  }
-  const target = (targetPct / 100) * totalWords;
-  const remaining = components
-    .map(c => ({ character: c.character, wordIds: c.word_ids || [] }))
-    .sort((a, b) => (a.character < b.character ? -1 : a.character > b.character ? 1 : 0));
-  const covered = new Set();
-  const selectedCharacters = new Set();
-  while (covered.size < target && remaining.length > 0) {
-    let bestIdx = -1;
-    let bestGain = 0;
-    for (let i = 0; i < remaining.length; i++) {
-      let gain = 0;
-      for (const wid of remaining[i].wordIds) {
-        if (!covered.has(wid)) gain++;
-      }
-      if (gain > bestGain) {
-        bestGain = gain;
-        bestIdx = i;
-      }
-    }
-    if (bestIdx === -1) break;
-    for (const wid of remaining[bestIdx].wordIds) covered.add(wid);
-    selectedCharacters.add(remaining[bestIdx].character);
-    remaining.splice(bestIdx, 1);
-  }
-  return { selectedCount: selectedCharacters.size, totalComponents, selectedCharacters };
-}
-
-// outOfScopeCount is pure: of the currently-trained components, how many are
-// not in the selected set for the previewed target — i.e. already-trained
-// components that exceed what's needed to reach a (possibly lower) target
-// (#352). Informational only; the setting never removes trained components.
-function outOfScopeCount(trainedCharacters, selectedCharacters) {
-  return trainedCharacters.filter(c => !selectedCharacters.has(c)).length;
-}
+// The cases are shared with selectComponentsForCoverage in
+// service/db/components.go.
 
 describe('computeCoverageSelection', () => {
-  // 日 covers words {1,2,3}; 月 covers {3,4}; 女 covers {5}. Total 5 words.
-  const components = [
-    { character: '日', word_ids: [1, 2, 3] },
-    { character: '月', word_ids: [3, 4] },
-    { character: '女', word_ids: [5] },
-  ];
-
-  it('selects nothing at target 0', () => {
-    const { selectedCount, totalComponents } = computeCoverageSelection(components, 5, 0);
-    expect({ selectedCount, totalComponents }).toEqual({ selectedCount: 0, totalComponents: 3 });
-  });
-
-  it('selects just the highest-gain component when it alone reaches the target', () => {
-    // 60% of 5 = 3 -> 日 alone (covers 3) is enough.
-    const { selectedCount, totalComponents } = computeCoverageSelection(components, 5, 60);
-    expect({ selectedCount, totalComponents }).toEqual({ selectedCount: 1, totalComponents: 3 });
-  });
-
-  it('breaks gain ties by ascending character', () => {
-    // 80% of 5 = 4 -> 日 (3) then a tie between 月 and 女 (each +1); 女 sorts first.
-    const { selectedCount, totalComponents } = computeCoverageSelection(components, 5, 80);
-    expect({ selectedCount, totalComponents }).toEqual({ selectedCount: 2, totalComponents: 3 });
-  });
-
-  it('selects every component to reach 100% coverage', () => {
-    const { selectedCount, totalComponents } = computeCoverageSelection(components, 5, 100);
-    expect({ selectedCount, totalComponents }).toEqual({ selectedCount: 3, totalComponents: 3 });
-  });
-
-  it('handles an empty component list', () => {
-    const { selectedCount, totalComponents } = computeCoverageSelection([], 0, 50);
-    expect({ selectedCount, totalComponents }).toEqual({ selectedCount: 0, totalComponents: 0 });
+  it.each(coverageCases)('$name', c => {
+    const r = computeCoverageSelection(c.components, c.word_component_counts, c.total_words, c.target_pct);
+    expect([...r.selectedCharacters]).toEqual(c.want);
+    expect(r.selectedCount).toBe(c.want.length);
+    expect(r.totalComponents).toBe(c.components.length);
   });
 });
 
-describe('outOfScopeCount (issue #352)', () => {
-  // Same fixture as above: 80% target selects 日 and 女 (not 月).
-  const components = [
-    { character: '日', word_ids: [1, 2, 3] },
-    { character: '月', word_ids: [3, 4] },
-    { character: '女', word_ids: [5] },
-  ];
-
-  it('counts trained components that are not in the selected set', () => {
-    const { selectedCharacters } = computeCoverageSelection(components, 5, 80);
-    expect(outOfScopeCount(['日', '月', '女'], selectedCharacters)).toBe(1); // 月 is out of scope
+describe('updateComponentCoverageSummary (issue #352)', () => {
+  // 日 and 女 cover the words 1 and 2 alone. 月 is needed only for word 3.
+  beforeEach(() => {
+    page.componentCoverageData = [
+      { character: '日', word_ids: [1] },
+      { character: '女', word_ids: [2] },
+      { character: '月', word_ids: [3] },
+    ];
+    page.componentCoverageWordCounts = { 1: 1, 2: 1, 3: 1 };
+    page.componentCoverageTotalWords = 3;
+    page.componentCoverageTrainedCharacters = [];
   });
 
-  it('is zero when every trained component is still selected', () => {
-    const { selectedCharacters } = computeCoverageSelection(components, 5, 100);
-    expect(outOfScopeCount(['日', '月'], selectedCharacters)).toBe(0);
+  const summary = (target, trained) => {
+    page.componentCoverageTrainedCharacters = trained;
+    document.getElementById('component-coverage-threshold').value = target;
+    page.updateComponentCoverageSummary();
+    return document.getElementById('component-coverage-summary').textContent;
+  };
+
+  it('counts trained components that the target does not need', () => {
+    expect(summary('60', ['日', '月', '女'])).toContain(t('settings.outOfScopeNote', { n: 1 }));
   });
 
-  it('is zero when no components are trained yet', () => {
-    const { selectedCharacters } = computeCoverageSelection(components, 5, 80);
-    expect(outOfScopeCount([], selectedCharacters)).toBe(0);
+  it('counts none when the target needs every trained component or none is trained', () => {
+    expect(summary('100', ['日', '月'])).toContain(t('settings.outOfScopeNote', { n: 0 }));
+    expect(summary('60', [])).toContain(t('settings.outOfScopeNote', { n: 0 }));
+  });
+
+  it('shows how many components the target needs', () => {
+    expect(summary('60', [])).toContain(t('settings.coverageSummary', { selected: 2, total: 3, pct: 67, target: 60, words: 3 }));
+  });
+
+  it('says that every component is added without a target', () => {
+    expect(summary('0', [])).toContain(t('settings.allComponentsAdded', { n: 3 }));
   });
 });
 
 // ── localValidationError ────────────────────────────────────────────────────
-// Inline from settings.js to test in isolation. Auto-save runs this per-group
-// check before submitting so a card only blocks on the concern it owns.
-
-function localValidationError(group, payload) {
-  if (group === 'lang' && payload.secondary_lang !== '' && payload.primary_lang === payload.secondary_lang) {
-    return 'Primary and secondary languages must differ.';
-  }
-  if (group === 'daily' && (!payload.max_new_words_per_day || payload.max_new_words_per_day < 1)) {
-    return 'New words per day must be at least 1.';
-  }
-  if (group === 'gamification' && (!payload.gamification_frequency || payload.gamification_frequency < 1 || payload.gamification_frequency > 1440)) {
-    return 'Frequency must be between 1 and 1440 minutes.';
-  }
-  if (group === 'component-threshold' && (isNaN(payload.component_coverage_threshold) || payload.component_coverage_threshold < 0 || payload.component_coverage_threshold > 100)) {
-    return 'Threshold must be between 0 and 100.';
-  }
-  return null;
-}
+// Auto-save runs this per-group check before submitting so a card only blocks on the concern it owns.
 
 describe('localValidationError', () => {
   it('rejects equal primary/secondary languages for the lang group', () => {
@@ -202,17 +131,6 @@ describe('localValidationError', () => {
 });
 
 // ── stepNumberValue (redesign − value + stepper) ─────────────────────────────
-// Inlined from settings.js.
-function stepNumberValue(value, dir, min, max, step) {
-  const s = step > 0 ? step : 1;
-  const n = parseFloat(value);
-  let next = isNaN(n) ? min + (dir > 0 ? s : 0) : n + dir * s;
-  if (isNaN(n) && dir < 0) next = min;
-  next = Math.min(max, Math.max(min, next));
-  // Round to the step's precision so 0.1 + 0.2 style float noise never shows.
-  const decimals = (String(s).split('.')[1] || '').length;
-  return String(Number(next.toFixed(decimals)));
-}
 
 describe('stepNumberValue', () => {
   it('adds and subtracts one step', () => {

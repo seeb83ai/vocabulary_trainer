@@ -2,6 +2,7 @@ package sm2
 
 import (
 	"testing"
+	"time"
 	"vocabulary_trainer/models"
 )
 
@@ -92,4 +93,41 @@ func TestProcessAnswer(t *testing.T) {
 			t.Errorf("Repetitions = %d, want 0 (reset)", got.Repetitions)
 		}
 	})
+}
+
+// Components have no learning phase and do not store a streak bonus
+// (issue #705). For them ProcessAnswer must give the same values as Update
+// plus the counters.
+func TestProcessAnswer_WithoutLearningPhaseIsUpdatePlusCounters(t *testing.T) {
+	for _, reps := range []int{0, 1, 2, 3, 8} {
+		for _, ef := range []float64{1.3, 1.38, 2.5, 2.96} {
+			for _, interval := range []int{0, 1, 6, 15, 200} {
+				for _, counts := range [][2]int{{0, 0}, {0, 3}, {2, 3}, {7, 10}, {40, 41}} {
+					for _, correct := range []bool{true, false} {
+						p := models.SM2Progress{Repetitions: reps, Easiness: ef, IntervalDays: interval,
+							TotalCorrect: counts[0], TotalAttempts: counts[1]}
+						quality := QualityWrong
+						if correct {
+							quality = QualityCorrect
+						}
+						want := Update(p, quality)
+						want.TotalAttempts++
+						if correct {
+							want.TotalCorrect++
+						}
+
+						got := ProcessAnswer(p, correct)
+						if d := got.DueDate.Sub(want.DueDate); d < -3*time.Hour || d > 3*time.Hour {
+							t.Errorf("%+v correct=%v: due %v, want about %v", p, correct, got.DueDate, want.DueDate)
+						}
+						// The due date has a random part. The streak bonus is not stored for a component.
+						got.DueDate, got.StreakBonus = want.DueDate, want.StreakBonus
+						if got != want {
+							t.Errorf("%+v correct=%v:\n got %+v\nwant %+v", p, correct, got, want)
+						}
+					}
+				}
+			}
+		}
+	}
 }

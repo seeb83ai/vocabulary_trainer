@@ -1,77 +1,15 @@
 import { describe, it, expect } from 'vitest';
+import { loadFrontend } from '../../test-helpers/load-frontend.js';
 
-// Mirrors the pure helpers in import-lists.js.
-
-function hskVersions(tagNames) {
-  const versions = new Set();
-  for (const name of tagNames) {
-    const m = /^hsk(\d+)-\d+$/.exec(name);
-    if (m) versions.add(Number(m[1]));
-  }
-  return [...versions].sort((a, b) => b - a);
-}
-
-function hskQuickStart(tagNames, version) {
-  const has = n => tagNames.includes(n);
-  return {
-    beginner: [`hsk${version}-1`].filter(has),
-    basics: [`hsk${version}-2`, `hsk${version}-3`].filter(has),
-  };
-}
-
-function toggleListSelection(selected, name) {
-  return selected.includes(name) ? selected.filter(n => n !== name) : [...selected, name];
-}
-
-function buildListImportPayload(sourceTag, selected, applyTags, mode) {
-  const payload = {
-    tag: sourceTag,
-    apply_tags: applyTags.filter(tg => tg === sourceTag || !selected.includes(tg)),
-  };
-  if (mode) payload.import_mode = mode;
-  return payload;
-}
-
-function buildMatchAllPayload(selected, mode) {
-  const payload = {
-    tag: selected[0],
-    and_tags: selected.slice(1),
-    apply_tags: [...selected],
-  };
-  if (mode) payload.import_mode = mode;
-  return payload;
-}
-
-function nativeLangsLabel(primary, secondary) {
-  return [primary, secondary].filter(Boolean).map(l => l.toUpperCase()).join(' + ');
-}
-
-function summarizeImportJobs(jobs) {
-  const sum = { total: 0, done: 0, imported: 0, tagged: 0, skipped: 0, failed: false, error: '' };
-  for (const job of jobs) {
-    sum.total += job.total || 0;
-    sum.done += job.done || 0;
-    sum.imported += job.imported || 0;
-    sum.tagged += job.tagged || 0;
-    sum.skipped += job.skipped || 0;
-    if (job.status === 'failed') {
-      sum.failed = true;
-      sum.error = sum.error || job.error || '';
-    }
-  }
-  sum.finished = jobs.length > 0 && jobs.every(job => job.status === 'done' || job.status === 'failed');
-  sum.canStart = sum.finished || jobs.some(job => job.import_mode !== 'known' && (job.imported || 0) > 0);
-  return sum;
-}
-
-const t = (key, vars = {}) => key === 'import.progress'
-  ? `Importing… ${vars.done} of ${vars.total} words`
-  : 'Importing…';
-
-function importProgressText(summary) {
-  if (!summary.total) return t('vocab.importing');
-  return t('import.progress', { done: summary.done, total: summary.total });
-}
+const {
+  hskVersions, hskQuickStart, toggleListSelection, buildListImportPayload,
+  buildMatchAllPayload, nativeLangsLabel, summarizeImportJobs, importProgressText,
+  buildListSyncPayload, isRetryableError, importResultText,
+} = loadFrontend(['i18n.js', 'app.js', 'import-lists.js'], [
+  'hskVersions', 'hskQuickStart', 'toggleListSelection', 'buildListImportPayload',
+  'buildMatchAllPayload', 'nativeLangsLabel', 'summarizeImportJobs', 'importProgressText',
+  'buildListSyncPayload', 'isRetryableError', 'importResultText',
+]);
 
 describe('summarizeImportJobs', () => {
   it('adds up the counters of all jobs', () => {
@@ -126,6 +64,16 @@ describe('importProgressText', () => {
 
   it('shows a plain message while the job has not started counting', () => {
     expect(importProgressText({ done: 0, total: 0 })).toBe('Importing…');
+  });
+});
+
+describe('importResultText', () => {
+  it('shows only the imported words when nothing else happened', () => {
+    expect(importResultText({ imported: 5, tagged: 0, skipped: 0 })).toBe('Imported 5 word(s).');
+  });
+
+  it('adds the tagged and the skipped words', () => {
+    expect(importResultText({ imported: 3, tagged: 4, skipped: 2 })).toMatch(/\b3 .*\b4 .*\b2\.$/);
   });
 });
 
@@ -218,12 +166,6 @@ describe('nativeLangsLabel', () => {
   });
 });
 
-function buildListSyncPayload(list, includeRemoved) {
-  const payload = { tag: list.tag, and_tags: [...(list.and_tags || [])], apply_tags: [...(list.apply_tags || [])] };
-  if (includeRemoved) payload.include_removed = true;
-  return payload;
-}
-
 describe('buildListSyncPayload', () => {
   const list = { tag: 'hsk3-1', and_tags: ['topic-food'], apply_tags: ['hsk3-1', 'mine'], new: 2, removed: 1 };
 
@@ -237,12 +179,8 @@ describe('buildListSyncPayload', () => {
 });
 
 // ── isRetryableError ─────────────────────────────────────────────────────────
-// Inlined from import-lists.js. An import job keeps running on the server, so
+// An import job keeps running on the server, so
 // a poll that times out or loses the network tries again on the next tick.
-
-function isRetryableError(err) {
-  return err?.name === 'TimeoutError' || err instanceof TypeError;
-}
 
 describe('isRetryableError', () => {
   it('retries a timeout and a network error', () => {

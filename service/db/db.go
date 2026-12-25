@@ -21,6 +21,11 @@ type Store struct {
 	// once rather than on every request. Invalidated on any settings write.
 	settingsMu    sync.Mutex
 	settingsCache map[int64]settingsCacheEntry
+
+	// capResets holds, per user, today's reset of the daily new-word cap (see
+	// ResetNewWordCap). In memory only, see ADR-0004.
+	capResetsMu sync.Mutex
+	capResets   map[int64]capReset
 }
 
 type settingsCacheEntry struct {

@@ -1,0 +1,38 @@
+{
+  "strip_hanzi_parts": [
+    { "in": "warum (siehe 为什么)", "want": "warum" },
+    { "in": "warum（siehe 为什么）", "want": "warum" },
+    { "in": "see 為什麼|为什么[wei4 shen2 me5]", "want": "see" },
+    { "in": "variant of 個|个[ge4], measure word", "want": "variant of , measure word" },
+    { "in": "how come, 怎么", "want": "how come" },
+    { "in": "how come，怎么", "want": "how come" },
+    { "in": "a (b 你) c (d)", "want": "a c (d)" },
+    { "in": "why (adv)", "want": "why (adv)" },
+    { "in": "为什么", "want": "" },
+    { "in": "", "want": "" }
+  ],
+  "noise": [
+    { "in": "CL:個|个[ge4]", "want": true },
+    { "in": "ZEW: 個 个 [ge4]", "want": true },
+    { "in": "Bsp.: 你好吗？ -- How are you?", "want": true },
+    { "in": "hello", "want": false },
+    { "in": "see CL:", "want": false },
+    { "in": "cl:个", "want": false },
+    { "in": "Bsp: x", "want": false },
+    { "in": "", "want": false }
+  ],
+  "speakable_zh": [
+    { "in": "这", "want": true },
+    { "in": "你好，我是学生。", "want": true },
+    { "in": "你好,好吗?", "want": true },
+    { "in": "真的！？", "want": true },
+    { "in": "说話", "want": true },
+    { "in": "这a", "want": false },
+    { "in": "zhè", "want": false },
+    { "in": "这 个", "want": false },
+    { "in": "5个", "want": false },
+    { "in": "“你好”", "want": false },
+    { "in": "。", "want": false },
+    { "in": "", "want": false }
+  ]
+}

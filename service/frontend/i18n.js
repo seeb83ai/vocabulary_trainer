@@ -80,8 +80,12 @@ const I18N = {
     'statsBar.dueToday': 'Due today:',
     'statsBar.totalWords': 'Total words:',
     'statsBar.newToday': 'New today:',
-    'statsBar.newPaused': 'New words paused: accuracy {pct}% < {min}%',
-    'statsBar.newPausedLapsed': 'New words paused: {n} words failed their last review (limit {max})',
+    'statsBar.newPaused': 'New words paused: accuracy {value}% < {limit}%',
+    'statsBar.newPausedLapsed': 'New words paused: {value} words failed their last review (limit {limit})',
+    'statsBar.newPausedDueToday': 'New words paused: too many words due at the start of the day ({value}, limit {limit})',
+    'statsBar.newPausedStruggling': 'New words paused: too many Struggling words ({value}, limit {limit})',
+    'statsBar.newPausedLearning': 'New words paused: too many Learning words ({value}, limit {limit})',
+    'statsBar.newPausedNewBucket': 'New words paused: too many New bucket words ({value}, limit {limit})',
     'statsBar.newPausedLabel': 'New words paused',
 
     // Quiz modes
@@ -1315,8 +1319,12 @@ const I18N = {
     'statsBar.dueToday': '今日待复习：',
     'statsBar.totalWords': '总词数：',
     'statsBar.newToday': '今日新词：',
-    'statsBar.newPaused': '新词已暂停：正确率 {pct}% < {min}%',
-    'statsBar.newPausedLapsed': '新词已暂停：{n} 个词上次复习答错（上限 {max}）',
+    'statsBar.newPaused': '新词已暂停：正确率 {value}% < {limit}%',
+    'statsBar.newPausedLapsed': '新词已暂停：{value} 个词上次复习答错（上限 {limit}）',
+    'statsBar.newPausedDueToday': '新词已暂停：今天开始时到期的词太多（{value}，上限 {limit}）',
+    'statsBar.newPausedStruggling': '新词已暂停：“困难”级别的词太多（{value}，上限 {limit}）',
+    'statsBar.newPausedLearning': '新词已暂停：“学习中”级别的词太多（{value}，上限 {limit}）',
+    'statsBar.newPausedNewBucket': '新词已暂停：“新词”级别的词太多（{value}，上限 {limit}）',
     'statsBar.newPausedLabel': '新词已暂停',
 
     // Quiz modes
@@ -2550,8 +2558,12 @@ const I18N = {
     'statsBar.dueToday': 'Heute fällig:',
     'statsBar.totalWords': 'Wörter gesamt:',
     'statsBar.newToday': 'Neu heute:',
-    'statsBar.newPaused': 'Neue Wörter pausiert: Trefferquote {pct}% < {min}%',
-    'statsBar.newPausedLapsed': 'Neue Wörter pausiert: {n} Wörter bei der letzten Wiederholung falsch (Grenze {max})',
+    'statsBar.newPaused': 'Neue Wörter pausiert: Trefferquote {value}% < {limit}%',
+    'statsBar.newPausedLapsed': 'Neue Wörter pausiert: {value} Wörter bei der letzten Wiederholung falsch (Grenze {limit})',
+    'statsBar.newPausedDueToday': 'Neue Wörter pausiert: zu viele fällige Wörter zu Tagesbeginn ({value}, Grenze {limit})',
+    'statsBar.newPausedStruggling': 'Neue Wörter pausiert: zu viele Wörter in „Schwierig“ ({value}, Grenze {limit})',
+    'statsBar.newPausedLearning': 'Neue Wörter pausiert: zu viele Wörter in „Am Lernen“ ({value}, Grenze {limit})',
+    'statsBar.newPausedNewBucket': 'Neue Wörter pausiert: zu viele Wörter in „Neu“ ({value}, Grenze {limit})',
     'statsBar.newPausedLabel': 'Neue Wörter pausiert',
 
     // Quiz modes

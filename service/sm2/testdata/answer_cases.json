@@ -1,0 +1,59 @@
+{
+  "normalize": [
+    { "in": "  Hello  ", "want": "hello" },
+    { "in": "ÄPFEL", "want": "äpfel" },
+    { "in": "good \t  morning", "want": "good morning" },
+    { "in": "hello.", "want": "hello" },
+    { "in": "wirklich ?!", "want": "wirklich" },
+    { "in": "你好！", "want": "你好" },
+    { "in": "你好吗？", "want": "你好吗" },
+    { "in": "a？b！c，d：e；f", "want": "a?b!c,d:e;f" },
+    { "in": "虽然……但是……", "want": "虽然 但是" },
+    { "in": "虽然...但是...", "want": "虽然 但是" },
+    { "in": "虽然。。。但是。。。", "want": "虽然 但是" },
+    { "in": "don't", "want": "don't" },
+    { "in": "don´t", "want": "don't" },
+    { "in": "don`t", "want": "don't" },
+    { "in": "morning (5am to 9 am)", "want": "morning (5am to 9 am" },
+    { "in": "5 €", "want": "5" },
+    { "in": "？！", "want": "" },
+    { "in": "", "want": "" }
+  ],
+  "variants": [
+    { "in": "Hello", "want": ["hello"] },
+    { "in": "Morgen (5 Uhr bis 9 Uhr)", "want": ["morgen", "morgen (5 uhr bis 9 uhr"] },
+    { "in": "过（动词）", "want": ["过", "过（动词"] },
+    { "in": "(das Gehörte) nicht verstehen", "want": ["(das gehörte) nicht verstehen", "nicht verstehen"] },
+    { "in": "a (b (c))", "want": ["a", "a (b (c"] },
+    { "in": "hi/hello", "want": ["hello", "hi", "hi/hello"] },
+    { "in": "topic, item", "want": ["item", "topic", "topic, item"] },
+    {
+      "in": "good morning (greeting)/morning",
+      "want": ["good morning", "good morning (greeting", "good morning (greeting)/morning", "good morning /morning", "morning"]
+    },
+    { "in": "essen /", "want": ["essen"] },
+    { "in": "(only)", "want": ["(only"] },
+    { "in": "", "want": [] }
+  ],
+  "check": [
+    { "answer": "hello", "accepted": ["hello"], "want": true },
+    { "answer": "Guten Tag!", "accepted": ["hello", "guten tag"], "want": true },
+    { "answer": "goodbye", "accepted": ["hello", "hi"], "want": false },
+    { "answer": "helo", "accepted": ["hello"], "want": false },
+    { "answer": "", "accepted": ["hello"], "want": false },
+    { "answer": "   ", "accepted": ["hello"], "want": false },
+    { "answer": "hello", "accepted": [], "want": false },
+    { "answer": "pass", "accepted": ["(to) pass"], "want": true },
+    { "answer": "(to) pass", "accepted": ["(to) pass"], "want": true },
+    { "answer": "过", "accepted": ["过（动词）"], "want": true },
+    { "answer": "gericht", "accepted": ["Essen / Gericht"], "want": true },
+    { "answer": "Essen / Gericht", "accepted": ["Essen / Gericht"], "want": true },
+    { "answer": "item", "accepted": ["topic, item"], "want": true },
+    { "answer": "topic item", "accepted": ["topic, item"], "want": false },
+    { "answer": "to put in", "accepted": ["to put (sb, sth) in"], "want": true },
+    { "answer": "他在哪儿", "accepted": ["他在哪儿？"], "want": true },
+    { "answer": "虽然...但是...", "accepted": ["虽然……但是……"], "want": true },
+    { "answer": "虽然...可是...", "accepted": ["虽然……但是……"], "want": false },
+    { "answer": "don`t know", "accepted": ["don't know"], "want": true }
+  ]
+}

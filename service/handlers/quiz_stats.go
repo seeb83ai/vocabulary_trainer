@@ -1,10 +1,8 @@
 package handlers
 
 import (
-	"math"
 	"net/http"
 	"strings"
-	"time"
 	"vocabulary_trainer/db"
 	"vocabulary_trainer/models"
 )
@@ -85,26 +83,17 @@ func (h *QuizHandler) Stats(w http.ResponseWriter, r *http.Request) {
 		internalError(w, err)
 		return
 	}
-	maxNew := h.MaxNewPerDay
+	pacing, err := h.Store.NewWordPacing(r.Context(), userID, tags)
+	if err != nil {
+		internalError(w, err)
+		return
+	}
 	userSettings, _ := h.Store.GetUserSettings(r.Context(), userID)
 	primaryLang := "en"
 	if userSettings != nil {
-		if h.MaxNewPerDay > 0 && userSettings.MaxNewWordsPerDay >= 1 {
-			maxNew = userSettings.MaxNewWordsPerDay
-		}
 		primaryLang = userSettings.PrimaryLang
 	}
 	langs := parseLangs(r, primaryLang)
-	h.mu.Lock()
-	cap := maxNew
-	if h.capResetDate == time.Now().Format("2006-01-02") {
-		extra := maxNew
-		if extra < 1 {
-			extra = 1
-		}
-		cap = h.newCapBase + extra
-	}
-	h.mu.Unlock()
 	newAvailable := 0
 	hasUnseen := 0
 	// When drilling a specific tier, don't introduce new words (they have no tier yet).
@@ -117,37 +106,9 @@ func (h *QuizHandler) Stats(w http.ResponseWriter, r *http.Request) {
 		if n > 0 {
 			hasUnseen = 1
 		}
-		if newToday < cap {
-			if remaining := cap - newToday; n > remaining {
-				n = remaining
-			}
-			newAvailable = n
-		}
-	}
-	// Accuracy baseline (issue #484): mirrors the gate in db.GetNextCard.
-	pausePct := -1
-	if userSettings != nil && userSettings.BaselineAccuracyEnabled {
-		pct, ok, err := h.Store.GetRecentAccuracy(r.Context(), userID, db.AccuracyBaselineDays)
-		if err != nil {
-			internalError(w, err)
-			return
-		}
-		if ok && pct < float64(userSettings.BaselineAccuracyValue) {
-			pausePct = int(math.Floor(pct))
-			newAvailable = 0
-		}
-	}
-	// Lapsed-words baseline: mirrors the gate in db.GetNextCard.
-	lapsedPause := -1
-	if userSettings != nil && userSettings.BaselineLapsedEnabled {
-		n, err := h.Store.CountLapsedWords(r.Context(), userID)
-		if err != nil {
-			internalError(w, err)
-			return
-		}
-		if n > userSettings.BaselineLapsedValue {
-			lapsedPause = n
-			newAvailable = 0
+		// The cooldown ends soon, so it does not count as "no new words".
+		if pacing.Block == "" || pacing.Block == db.BlockCooldown {
+			newAvailable = min(n, pacing.Remaining)
 		}
 	}
 	mnemonics := r.URL.Query().Get("mnemonics") != "false"
@@ -182,11 +143,11 @@ func (h *QuizHandler) Stats(w http.ResponseWriter, r *http.Request) {
 		internalError(w, err)
 		return
 	}
-	resp := map[string]int{
+	resp := map[string]any{
 		"due_today":            due,
 		"total":                total,
 		"new_today":            newToday,
-		"max_new_per_day":      maxNew,
+		"max_new_per_day":      pacing.PerDay,
 		"today_attempts":       todayAttempts,
 		"today_mistakes":       todayMistakes,
 		"available_to_advance": availableToAdvance,
@@ -199,13 +160,10 @@ func (h *QuizHandler) Stats(w http.ResponseWriter, r *http.Request) {
 		"difficult_remaining":  difficultRemaining,
 		"words_improved_today": wordsImproved,
 	}
-	if pausePct >= 0 {
-		resp["accuracy_pause_pct"] = pausePct
-		resp["accuracy_pause_min"] = userSettings.BaselineAccuracyValue
-	}
-	if lapsedPause >= 0 {
-		resp["lapsed_pause_count"] = lapsedPause
-		resp["lapsed_pause_max"] = userSettings.BaselineLapsedValue
+	// Only the baselines need an explanation: the page shows the cap itself, and
+	// the cooldown ends soon.
+	if b := pacing.Block; b != "" && b != db.BlockCap && b != db.BlockCooldown {
+		resp["new_pause"] = map[string]any{"reason": b, "value": pacing.Value, "limit": pacing.Limit}
 	}
 	writeJSON(w, http.StatusOK, resp)
 }

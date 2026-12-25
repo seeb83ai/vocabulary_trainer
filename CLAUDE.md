@@ -82,10 +82,13 @@ the changed behaviour.
 - Run `cd service && go test ./... -count=1` before considering a task done.
 
 ### JS tests (Vitest)
-- Add or update tests **only for pure/utility functions** (e.g. `escHtml`, `renderProgress`, `buildFormPayload`,
-  `normalize`, answer-checking helpers). Skip DOM event handlers and async fetch flows.
-- Inline the function under test directly in the test file (do not import from source) so tests stay
-  self-contained and do not depend on module bundling.
+- Add or update tests **only for pure/utility functions** (e.g. `escHtml`, `wordTier`, `buildFormPayload`,
+  `normalizeAnswer`, answer-checking helpers). Skip DOM event handlers and async fetch flows.
+- Load the function under test with `loadFrontend(files, names)` from `test-helpers/load-frontend.js`. It runs the
+  shipped page scripts. Never copy a source function into a test file. Pass `{ html: '<page>.html' }` when a script
+  needs the elements of its page, and `{ fetch: pendingFetch }` when it sends a request at load time.
+- When a rule exists in Go and in JS (tiers, answer checking, tag groups, …), put its cases in a JSON file in
+  `testdata/` next to the Go code. The Go test and the Vitest test both read this file.
 - Test files live in `service/frontend/` as `*.test.js`.
 - Run `npm test` to verify.
 
@@ -220,12 +223,14 @@ individual rows in `schema_migrations` on first run after the upgrade.
 | `service/db/sessions.go` | Server-side sessions (`CreateSession`, `GetSessionUserID`, `DeleteSession`); stores only the SHA-256 of the token; `UpdateUserPassword` deletes all sessions of the user |
 | `service/db/words.go` | Word CRUD, translation links, `GetNextCard`, `tierFilter`, `tagFilterSQL` (tag groups: OR in a group, AND between groups), `validSortExprs` |
 | `service/db/tags.go` | Tag management — `GetAllTags`, `GetTagDetails`, `UpsertTagMeta`, `GetImportableSourceTags` |
+| `service/db/pacing.go` | `NewWordPacing` — decides if the user may get a new word now (daily cap, cap reset, baseline gates, cooldown), `ResetNewWordCap` (per user, in memory). `Next`, `Stats` and `AcknowledgeRandom` use it |
 | `service/db/quiz.go` | Core SM-2 progress — `GetSM2Progress`, `UpdateSM2Progress`, `GetStats`, prev-state, `SharesTranslation` |
+| `service/db/record_answer.go` | The only place that saves a word answer: `RecordAnswer` (quiz, drill, match game) and `AcceptAnswer` (accept as correct), each in one transaction. `answerWritesBySource` lists which writes each source makes. Helpers inside the transaction take a `querier`, never `s.db` |
 | `service/db/confusion.go` | Word/component confusion detection, resolution, mismatch history |
-| `service/db/answer_stats.go` | Answer-bucket counters — `RecordAnswerBuckets` (daily + monthly upsert, prunes daily rows > 30 days), `AcceptAnswerBuckets` |
+| `service/db/answer_stats.go` | Answer-bucket counters — `recordAnswerBuckets` (daily + monthly upsert, prunes daily rows > 30 days), `acceptAnswerBuckets` |
 | `service/db/drill.go` | Difficult-word drill flagging (`FlagDifficultWords`, `GetNextDrillCard`) |
 | `service/db/match_game.go` | Match-game candidate word queries |
-| `service/db/stats.go` | `RecordDailyStat`, `AcceptDailyStat`, `GetTodaySessionInfo` (today's answers over words, components and mnemonic scenes), `GetDailyStatsHistory`, `GetWordStats`, `AdvanceDueDates` |
+| `service/db/stats.go` | `recordDailyStat`, `acceptDailyStat`, `GetTodaySessionInfo` (today's answers over words, components and mnemonic scenes), `GetDailyStatsHistory`, `GetWordStats`, `AdvanceDueDates` |
 | `service/db/hanzi.go` | Hanzi decomposition queries, zh-text translation lookups, `StoreTranslationForZhChar` |
 | `service/db/components.go` | Component (hanzi) core CRUD/progress, `GetNextComponentCard`, `GetComponentList` |
 | `service/db/components_hmm.go` | Component HMM mnemonic scene storage |
@@ -334,7 +339,7 @@ individual rows in `schema_migrations` on first run after the upgrade.
 | `e2e/global-setup.js` | Builds Go binary, starts server on port 18080 with temp SQLite, seeds test user + words |
 | `e2e/global-teardown.js` | Kills server, removes temp SQLite file |
 | `e2e/helpers/api.js` | `seedWord()`, `parseSetCookieHeaders()` helpers for setup scripts |
-| `e2e/helpers/db.js` | Direct-SQLite seeding the REST API can't do (`seedYesterdayBucketSnapshot`, `seedReviewWord`, `getWordProgress`, `getTodayAnswerBuckets`, `makeWordDueNow`, `getWordDueDate`, `seedDueComponent`) |
+| `e2e/helpers/db.js` | Direct-SQLite seeding the REST API can't do (`seedYesterdayBucketSnapshot`, `seedReviewWord`, `getWordProgress`, `getTodayAnswerBuckets`, `makeWordDueNow`, `getWordDueDate`, `setWordDue`, `seedYesterdayAnswers`, `seedDueComponent`) |
 | `e2e/auth.spec.js` | Browser tests: login page, registration, wrong password, auth redirect |
 | `e2e/pwned-password.spec.js` | Browser tests: leaked password blocked on registration and password change (browser and server check), login warning with *Change password* / *Continue* |
 | `e2e/vocab.spec.js` | Browser tests: word list, add word, delete word |
@@ -349,10 +354,11 @@ individual rows in `schema_migrations` on first run after the upgrade.
 | `e2e/shell.spec.js` | Browser tests: app shell (desktop sidebar, phone tab bar + More sheet, 4-tab variant), app language in Settings |
 | `e2e/anki-import.spec.js` | Browser tests: Anki deck import from the Import tab and the ⋯ menu (real `.apkg` from `service/db/testdata/`), guessed field mapping, unchecked suspended notes, edit and uncheck rows, mapping change, existing words (badge, replace), phone layout |
 | `e2e/csv-upload.spec.js` | Browser tests: CSV upload dialog — default translation source, per-row `source` column, invalid rows skipped, file larger than 1 MB |
+| `e2e/difficult-words.spec.js` | Browser tests: difficult-words drill from the success overlay, an accepted answer on the mix-up screen in the drill keeps the errors of normal answers |
 | `e2e/skip-after-wrong.spec.js` | Browser tests: *Skip for today* on the wrong-answer screen after 3 wrong answers in a row on a card; a correct or accepted answer resets the count |
 | `e2e/flag-review.spec.js` | Browser tests: *Flag for review* on the result screen shows a flag set before and removes it on a second click |
 | `e2e/leech.spec.js` | Browser tests: leech warning on the wrong-answer screen (keep training, back to unseen), leech threshold setting |
-| `e2e/new-word-pause.spec.js` | Browser tests: new words paused by the lapsed-words baseline and by a bad session today (accuracy baseline), lapsed baseline setting |
+| `e2e/new-word-pause.spec.js` | Browser tests: new words paused by the lapsed-words baseline and by a bad session today (accuracy baseline), lapsed baseline setting, the reason on the all-done screen in place of *Introduce new words* (issue #703) |
 | `e2e/vocab-lapsed.spec.js` | Browser tests: Vocabulary *Failed last review* chip and reset from the edit sheet |
 | `e2e/tag-groups.spec.js` | Browser tests: tag groups (OR in a group, AND between groups) in the Train session sheet and the Vocabulary filter, ⓘ explanation next to every tag field, phone layout |
 | `e2e/voice-to-zh.spec.js` | Browser tests: Voice → Chinese card, homophone screen with retype, skip with "voice not available" asks the same word in the fallback mode (both voice modes), Settings range row |
@@ -377,6 +383,15 @@ individual rows in `schema_migrations` on first run after the upgrade.
 | `e2e-screenshots/seed.js` | Shared demo data and helpers for both screenshot specs |
 | `playwright.screenshots.config.js`, `playwright.landing.config.js` | Configs for the two screenshot specs |
 | `playwright.config.js` | Playwright configuration (port 18080, Chromium only, 1 worker) |
+
+### Test helpers
+| Path | Purpose |
+|---|---|
+| `test-helpers/load-frontend.js` | `loadFrontend(files, names, { html, fetch })` — runs the shipped page scripts in one scope for Vitest and returns the named functions and variables, `pendingFetch` |
+| `service/sm2/testdata/tier_cases.json` | Cases for Go and Vitest: `ClassifyTier` and `wordTier` |
+| `service/sm2/testdata/answer_cases.json` | Cases for Go and Vitest: `NormalizeAnswer`/`ExpandVariants`/`CheckAnswer` and `normalizeAnswer`/`expandVariants`/`isTransCorrect` |
+| `service/handlers/testdata/hanzi_text_cases.json` | Cases for Go and Vitest: `stripHanziParts`, noise glosses, `isSpeakableZh` |
+| `service/db/testdata/tag_group_cases.json`, `service/db/testdata/coverage_cases.json` | Cases for Go and Vitest: `tagGroupKey`, component coverage selection |
 
 ### Deployment
 | Path | Purpose |

@@ -5,21 +5,16 @@ import (
 	"fmt"
 )
 
-// RecordAnswerBuckets counts one answer in each of the given buckets, in
+// recordAnswerBuckets counts one answer in each of the given buckets, in
 // today's daily row and this month's monthly row. It also deletes the user's
 // daily rows that are older than 30 days.
-func (s *Store) RecordAnswerBuckets(ctx context.Context, userID, wordID int64, buckets []string, correct bool) error {
+func recordAnswerBuckets(ctx context.Context, q querier, userID, wordID int64, buckets []string, correct bool) error {
 	errInc := 1
 	if correct {
 		errInc = 0
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("record answer buckets: %w", err)
-	}
-	defer tx.Rollback()
 	for _, b := range buckets {
-		if _, err := tx.ExecContext(ctx,
+		if _, err := q.ExecContext(ctx,
 			`INSERT INTO answer_stats_daily (user_id, day, word_id, bucket, attempts, errors)
 			 VALUES (?, date('now'), ?, ?, 1, ?)
 			 ON CONFLICT(user_id, day, word_id, bucket) DO UPDATE SET
@@ -27,7 +22,7 @@ func (s *Store) RecordAnswerBuckets(ctx context.Context, userID, wordID int64, b
 			userID, wordID, b, errInc); err != nil {
 			return fmt.Errorf("record daily answer bucket: %w", err)
 		}
-		if _, err := tx.ExecContext(ctx,
+		if _, err := q.ExecContext(ctx,
 			`INSERT INTO answer_stats_monthly (user_id, month, word_id, bucket, attempts, errors)
 			 VALUES (?, strftime('%Y-%m', 'now'), ?, ?, 1, ?)
 			 ON CONFLICT(user_id, month, word_id, bucket) DO UPDATE SET
@@ -36,37 +31,32 @@ func (s *Store) RecordAnswerBuckets(ctx context.Context, userID, wordID int64, b
 			return fmt.Errorf("record monthly answer bucket: %w", err)
 		}
 	}
-	if _, err := tx.ExecContext(ctx,
+	if _, err := q.ExecContext(ctx,
 		`DELETE FROM answer_stats_daily WHERE user_id = ? AND day < date('now', '-30 days')`, userID); err != nil {
 		return fmt.Errorf("prune daily answer buckets: %w", err)
 	}
-	return tx.Commit()
+	return nil
 }
 
-// AcceptAnswerBuckets turns one wrong answer from today into a correct one
+// acceptAnswerBuckets turns one wrong answer from today into a correct one
 // ("accept as correct"): it removes one error from today's daily row and this
 // month's monthly row in each bucket. Attempts stay the same.
-func (s *Store) AcceptAnswerBuckets(ctx context.Context, userID, wordID int64, buckets []string) error {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("accept answer buckets: %w", err)
-	}
-	defer tx.Rollback()
+func acceptAnswerBuckets(ctx context.Context, q querier, userID, wordID int64, buckets []string) error {
 	for _, b := range buckets {
-		if _, err := tx.ExecContext(ctx,
+		if _, err := q.ExecContext(ctx,
 			`UPDATE answer_stats_daily SET errors = MAX(errors - 1, 0)
 			 WHERE user_id = ? AND day = date('now') AND word_id = ? AND bucket = ?`,
 			userID, wordID, b); err != nil {
 			return fmt.Errorf("accept daily answer bucket: %w", err)
 		}
-		if _, err := tx.ExecContext(ctx,
+		if _, err := q.ExecContext(ctx,
 			`UPDATE answer_stats_monthly SET errors = MAX(errors - 1, 0)
 			 WHERE user_id = ? AND month = strftime('%Y-%m', 'now') AND word_id = ? AND bucket = ?`,
 			userID, wordID, b); err != nil {
 			return fmt.Errorf("accept monthly answer bucket: %w", err)
 		}
 	}
-	return tx.Commit()
+	return nil
 }
 
 // AnswerBucketCount holds the counters of one answer bucket.

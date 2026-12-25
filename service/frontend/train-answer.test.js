@@ -1,16 +1,62 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect } from 'vitest';
+import { loadFrontend } from '../../test-helpers/load-frontend.js';
+import answerCases from '../sm2/testdata/answer_cases.json';
+import hanziTextCases from '../handlers/testdata/hanzi_text_cases.json';
+
+const {
+  buildAddTranslationLangOptions, isZhCorrect, isTransCorrect, mergeTranslationMaps,
+  orderLangsPrimaryFirst, stripHanziParts, groupTranslationsByLang, wrongRetypeSatisfied,
+  wrongRetypeFieldsForCard, wordModeLabel, levenshtein, shouldShowAcceptBtn, normalizeAnswer,
+  stripParens, expandVariants, shouldShowAcceptTypo, splitComponentDefs, stripPosTag,
+  dedupeTranslations, numberedPinyinToMarks, splitMoreInfo, markTypedMeaning,
+  numberedMeaningRows, isZhAnswerMode, isDisambigCorrect, isSpeakableZh, componentMeanings,
+  isNoise,
+} = loadFrontend(['i18n.js', 'app.js', 'train-answer.js'], [
+  'buildAddTranslationLangOptions', 'isZhCorrect', 'isTransCorrect', 'mergeTranslationMaps',
+  'orderLangsPrimaryFirst', 'stripHanziParts', 'groupTranslationsByLang',
+  'wrongRetypeSatisfied', 'wrongRetypeFieldsForCard', 'wordModeLabel', 'levenshtein',
+  'shouldShowAcceptBtn', 'normalizeAnswer', 'stripParens', 'expandVariants',
+  'shouldShowAcceptTypo', 'splitComponentDefs', 'stripPosTag', 'dedupeTranslations',
+  'numberedPinyinToMarks', 'splitMoreInfo', 'markTypedMeaning', 'numberedMeaningRows',
+  'isZhAnswerMode', 'isDisambigCorrect', 'isSpeakableZh', 'componentMeanings', 'isNoise',
+]);
+
+// ── Rules that also exist in Go ───────────────────────────────────────────────
+// The JSON files are shared with the Go tests, so Go and JS follow the same rules.
+
+describe('answer cases shared with service/sm2/sm2.go', () => {
+  it.each(answerCases.normalize)('normalizeAnswer("$in")', c => {
+    expect(normalizeAnswer(c.in)).toBe(c.want);
+  });
+
+  it.each(answerCases.variants)('expandVariants("$in")', c => {
+    expect(expandVariants(c.in).sort()).toEqual(c.want);
+  });
+
+  it.each(answerCases.check)('isTransCorrect("$answer", $accepted) is $want', c => {
+    expect(isTransCorrect(c.answer, { en: c.accepted })).toBe(c.want);
+  });
+});
+
+describe('cases shared with service/handlers', () => {
+  it.each(hanziTextCases.strip_hanzi_parts)('stripHanziParts("$in")', c => {
+    expect(stripHanziParts(c.in)).toBe(c.want);
+  });
+
+  it.each(hanziTextCases.noise)('isNoise("$in") is $want', c => {
+    expect(isNoise(c.in)).toBe(c.want);
+  });
+
+  it.each(hanziTextCases.speakable_zh)('isSpeakableZh("$in") is $want', c => {
+    expect(isSpeakableZh(c.in)).toBe(c.want);
+  });
+});
 
 // ── "Add as correct answer" language picker ───────────────────────────────────
-// Mirrors the pure logic in train.js that decides which languages can be
-// picked when attributing a wrong answer as a correct translation, and which
-// one is pre-selected (issue #156: let the user choose the language, default
-// to their primary language).
-
-function buildAddTranslationLangOptions(selectedLangs, primaryLang) {
-  const langs = selectedLangs.length > 0 ? selectedLangs : [primaryLang];
-  const defaultLang = langs.includes(primaryLang) ? primaryLang : langs[0];
-  return { langs, defaultLang };
-}
+// buildAddTranslationLangOptions decides which languages can be picked when
+// attributing a wrong answer as a correct translation, and which one is
+// pre-selected (issue #156: let the user choose the language, default to
+// their primary language).
 
 describe('buildAddTranslationLangOptions', () => {
   it('offers both languages when two are selected', () => {
@@ -41,21 +87,6 @@ describe('buildAddTranslationLangOptions', () => {
 });
 
 // ── New word input validation ──────────────────────────────────────────────────
-// Mirrors the pure helpers added to train.js for the new-word input fields.
-
-function isZhCorrect(inputVal, prompt, traditional = '') {
-  if (!inputVal || !inputVal.trim()) return false;
-  const norm = normalizeAnswer(inputVal);
-  if (expandVariants(prompt).includes(norm)) return true;
-  return (traditional || '').split('/').map(s => s.trim()).filter(Boolean).includes(norm);
-}
-
-function isTransCorrect(inputVal, translations) {
-  if (!inputVal || !inputVal.trim()) return false;
-  const norm = normalizeAnswer(inputVal);
-  const allTrans = Object.values(translations || {}).flat();
-  return allTrans.some(t => expandVariants(t).includes(norm));
-}
 
 describe('isZhCorrect', () => {
   it('accepts a traditional form when one is given', () => {
@@ -153,18 +184,9 @@ describe('isTransCorrect', () => {
 });
 
 // ── Merging capped/extra translations for client-side validation ──────────────
-// Mirrors the pure helper added to train.js so answer validation (the
-// new-word "Got it" gate, the retype-on-wrong gate) keeps accepting
-// translations beyond the display cap even though they're shown collapsed
-// (issue #431/#432/#433).
-
-function mergeTranslationMaps(a, b) {
-  const merged = {};
-  for (const lang of new Set([...Object.keys(a || {}), ...Object.keys(b || {})])) {
-    merged[lang] = [...(a?.[lang] || []), ...(b?.[lang] || [])];
-  }
-  return merged;
-}
+// Answer validation (the new-word "Got it" gate, the retype-on-wrong gate)
+// keeps accepting translations beyond the display cap even though they're
+// shown collapsed (issue #431/#432/#433).
 
 describe('mergeTranslationMaps', () => {
   it('concatenates per-language arrays from both maps', () => {
@@ -191,18 +213,11 @@ describe('mergeTranslationMaps', () => {
 });
 
 // ── Ordering languages primary-first ───────────────────────────────────────────
-// Mirrors the pure helper added to train.js: selectedLangs' own order can
-// drift from primary-first after toggling a language off and back on (it
-// gets appended at the end), so every translation box reorders it before
-// grouping, keeping display order consistent with the primary-first
-// language chips regardless of toggle history.
-
-function orderLangsPrimaryFirst(langs, primaryLang, secondaryLang) {
-  const priority = [primaryLang, secondaryLang].filter(Boolean);
-  const ordered = priority.filter(l => langs.includes(l));
-  const rest = langs.filter(l => !ordered.includes(l));
-  return [...ordered, ...rest];
-}
+// selectedLangs' own order can drift from primary-first after toggling a
+// language off and back on (it gets appended at the end), so every
+// translation box reorders it before grouping, keeping display order
+// consistent with the primary-first language chips regardless of toggle
+// history.
 
 describe('orderLangsPrimaryFirst', () => {
   it('leaves an already primary-first list unchanged', () => {
@@ -227,48 +242,11 @@ describe('orderLangsPrimaryFirst', () => {
 });
 
 // ── Grouping capped translations by language for display ──────────────────────
-// Mirrors the pure helper added to train.js so every translation box (new-word
-// introduction, question hint, correct/wrong result, mismatch "belongs to")
-// shows the first selected language's translations, then the second's — never
-// interleaved — with the same grouping applied to the collapsed "More info"
-// list (issue #431/#432/#433 follow-up).
-
-function isNoise(text) {
-  return /^(CL:|Bsp\.:|ZEW:)/.test(text);
-}
-
-// Mirrors train-answer.js. stripHanziParts removes the parts of a gloss that contain Chinese
-// characters: a part in parentheses, or a hanzi run with its traditional form
-// and pinyin ("為什麼|为什么[wei4 shen2 me5]"). Mirrors stripHanziParts in
-// service/handlers/quiz.go (issue #679).
-function stripHanziParts(text) {
-  return text
-    .replace(/\s*[(（][^()（）]*\p{Script=Han}[^()（）]*[)）]/gu, '')
-    .replace(/\p{Script=Han}+(?:\|\p{Script=Han}+)*(?:\[[^\]]*\])?/gu, '')
-    .replace(/\s+/g, ' ')
-    .replace(/^[ ,;:|，；：]+|[ ,;:|，；：]+$/g, '');
-}
-
-function groupTranslationsByLang(translations, extraTranslations, langs, excludeText, dropNoise = false) {
-  const shown = [];
-  const collapsed = [];
-  // Hanzi in a gloss would show the zh answer too (issue #679).
-  const hideHanzi = list => dropNoise
-    ? list.map(stripHanziParts).filter(txt => txt && txt !== excludeText)
-    : list;
-  for (const lang of langs) {
-    const texts = ((translations || {})[lang] || []).filter(txt => txt !== excludeText);
-    const extra = ((extraTranslations || {})[lang] || []).filter(txt => txt !== excludeText);
-    const clean = dedupeTranslations(hideHanzi(texts.filter(txt => !isNoise(txt))).map(stripPosTag));
-    shown.push(...clean);
-    if (dropNoise) {
-      collapsed.push(...hideHanzi(extra.filter(txt => !isNoise(txt))));
-    } else {
-      collapsed.push(...texts.filter(isNoise), ...extra);
-    }
-  }
-  return { shown, collapsed };
-}
+// Every translation box (new-word introduction, question hint, correct/wrong
+// result, mismatch "belongs to") shows the first selected language's
+// translations, then the second's — never interleaved — with the same
+// grouping applied to the collapsed "More info" list (issue #431/#432/#433
+// follow-up).
 
 describe('groupTranslationsByLang', () => {
   it('orders shown translations by language, first language first', () => {
@@ -359,7 +337,7 @@ describe('groupTranslationsByLang', () => {
 });
 
 // ── stripHanziParts (issue #679) ──────────────────────────────────────────────
-// Mirrors train-answer.js and stripHanziParts in service/handlers/quiz.go.
+// Mirrors stripHanziParts in service/handlers/quiz.go.
 describe('stripHanziParts', () => {
   it('removes a part in parentheses with hanzi', () => {
     expect(stripHanziParts('warum (siehe 为什么)')).toBe('warum');
@@ -376,15 +354,9 @@ describe('stripHanziParts', () => {
 });
 
 // ── Retype-on-wrong gate ─────────────────────────────────────────────────────
-// Mirrors the pure helper added to train.js that decides whether the retype
-// gate shown after a wrong answer is satisfied (reuses isZhCorrect/isTransCorrect,
-// the same helpers the new-word introduction screen uses).
-
-function wrongRetypeSatisfied(zhVal, transVal, correctZh, translations, requireZh = true, requireTrans = true) {
-  if (requireZh && !isZhCorrect(zhVal, correctZh)) return false;
-  if (requireTrans && !isTransCorrect(transVal, translations)) return false;
-  return true;
-}
+// wrongRetypeSatisfied decides whether the retype gate shown after a wrong
+// answer is satisfied (reuses isZhCorrect/isTransCorrect, the same helpers
+// the new-word introduction screen uses).
 
 describe('wrongRetypeSatisfied', () => {
   it('returns true when both the Chinese word and translation are typed correctly', () => {
@@ -411,6 +383,11 @@ describe('wrongRetypeSatisfied', () => {
     expect(wrongRetypeSatisfied('花', 'ausgeben', '花（动词）', { en: ['spend'], de: ['ausgeben'] })).toBe(true);
   });
 
+  it('accepts the traditional form of the Chinese word when one is given', () => {
+    expect(wrongRetypeSatisfied('說話', 'to speak', '说话', { en: ['to speak'] }, true, true, '說話')).toBe(true);
+    expect(wrongRetypeSatisfied('說話', 'to speak', '说话', { en: ['to speak'] })).toBe(false);
+  });
+
   it('ignores the Chinese field when requireZh is false', () => {
     expect(wrongRetypeSatisfied('anything', 'hello', '你好', { en: ['hello'] }, false, true)).toBe(true);
   });
@@ -421,18 +398,12 @@ describe('wrongRetypeSatisfied', () => {
 });
 
 // ── wrongRetypeFieldsForCard ─────────────────────────────────────────────────
-// Mirrors the pure helper that decides which field(s) the retype gate should
+// wrongRetypeFieldsForCard decides which field(s) the retype gate should
 // require, given the user's wrong_answer_retry_mode setting and the direction
 // the current card actually tested (issue #346): "both" always requires both
 // fields; "matched" (or any other/default value) requires only the field(s)
 // that direction tested — the Chinese word for transl_to_zh cards, the
 // translation for every other (zh_to_transl-family) card mode.
-
-function wrongRetypeFieldsForCard(retryMode, cardMode) {
-  if (retryMode === 'both') return { requireZh: true, requireTrans: true };
-  if (cardMode === 'transl_to_zh' || cardMode === 'voice_to_zh') return { requireZh: true, requireTrans: false };
-  return { requireZh: false, requireTrans: true };
-}
 
 describe('wrongRetypeFieldsForCard', () => {
   it('requires both fields in "both" mode regardless of card direction', () => {
@@ -457,13 +428,9 @@ describe('wrongRetypeFieldsForCard', () => {
 });
 
 // ── wordModeLabel ────────────────────────────────────────────────────────────
-// Mirrors the reciprocal of component.modeLabelAlsoWord: a word card whose
+// The reciprocal of component.modeLabelAlsoWord: a word card whose
 // character is also tracked as a component gets a suffix appended to its
 // mode label (e.g. "To Chinese · Also a Component").
-
-function wordModeLabel(baseLabel, isAlsoComponent, suffix) {
-  return isAlsoComponent ? `${baseLabel} · ${suffix}` : baseLabel;
-}
 
 describe('wordModeLabel', () => {
   it('returns the base label unchanged when not also a component', () => {
@@ -476,24 +443,6 @@ describe('wordModeLabel', () => {
 });
 
 // ── levenshtein distance ───────────────────────────────────────────────────────
-// Standard DP edit-distance; inlined per project convention (tests are self-contained).
-
-function levenshtein(a, b) {
-  const m = a.length, n = b.length;
-  const dp = Array.from({ length: m + 1 }, (_, i) =>
-    Array.from({ length: n + 1 }, (_, j) => i === 0 ? j : j === 0 ? i : 0)
-  );
-  for (let i = 1; i <= m; i++) {
-    for (let j = 1; j <= n; j++) {
-      if (a[i - 1] === b[j - 1]) {
-        dp[i][j] = dp[i - 1][j - 1];
-      } else {
-        dp[i][j] = 1 + Math.min(dp[i - 1][j - 1], dp[i - 1][j], dp[i][j - 1]);
-      }
-    }
-  }
-  return dp[m][n];
-}
 
 describe('levenshtein', () => {
   it('returns 1 for a single deletion', () => {
@@ -522,31 +471,6 @@ describe('levenshtein', () => {
 });
 
 // ── shouldShowAcceptBtn ────────────────────────────────────────────────────────
-// Shared typo-tolerance helper; inlined per project convention.
-
-function levenshteinForAccept(a, b) {
-  const m = a.length, n = b.length;
-  const dp = Array.from({ length: m + 1 }, (_, i) =>
-    Array.from({ length: n + 1 }, (_, j) => i === 0 ? j : j === 0 ? i : 0)
-  );
-  for (let i = 1; i <= m; i++) {
-    for (let j = 1; j <= n; j++) {
-      if (a[i - 1] === b[j - 1]) {
-        dp[i][j] = dp[i - 1][j - 1];
-      } else {
-        dp[i][j] = 1 + Math.min(dp[i - 1][j - 1], dp[i - 1][j], dp[i][j - 1]);
-      }
-    }
-  }
-  return dp[m][n];
-}
-
-function shouldShowAcceptBtn(answer, normCorrects, mode) {
-  if (!answer || answer.trim() === '') return false;
-  if (mode === 'always') return true;
-  if (mode === 'typo') return normCorrects.some(c => levenshteinForAccept(answer.toLowerCase().trim(), c.toLowerCase().trim()) === 1);
-  return false;
-}
 
 describe('shouldShowAcceptBtn', () => {
   it('returns false when mode is never', () => {
@@ -583,65 +507,6 @@ describe('shouldShowAcceptBtn', () => {
 });
 
 // ── normalizeAnswer / stripParens / expandVariants / shouldShowAcceptTypo ──────
-// New helpers and the quiz-mode-aware typo gate; inlined per project convention.
-
-const FULLWIDTH_TO_HALFWIDTH = {
-  '？': '?', '！': '!', '，': ',', '。': '.', '：': ':', '；': ';',
-};
-
-function normalizeAnswer(s) {
-  s = s.toLowerCase().trim();
-  s = s.replace(/[？！，。：；]/g, ch => FULLWIDTH_TO_HALFWIDTH[ch]);
-  // Mirrors service/sm2/sm2.go's reDotsRun (issue #343): collapse any run of
-  // halfwidth periods and/or ideographic ellipsis characters (U+2026),
-  // anywhere in the string, into a single space.
-  s = s.replace(/[.…]+/g, ' ');
-  s = s.replace(/[\p{P}\p{S}\s]+$/u, '');
-  return s.trim().split(/\s+/).join(' ');
-}
-
-function stripParens(s) {
-  let prev;
-  do {
-    prev = s;
-    s = s.replace(/\s*[(（][^()（）]*[)）]\s*/g, ' ').trim();
-  } while (s !== prev);
-  return s;
-}
-
-function expandVariants(a) {
-  const seen = new Set();
-  const add = s => { const n = normalizeAnswer(s); if (n) seen.add(n); };
-  add(a);
-  const noParens = stripParens(a);
-  add(noParens);
-  for (const base of [a, noParens]) {
-    for (const part of base.split(/[/,]/)) {
-      add(part);
-      add(stripParens(part));
-    }
-  }
-  return [...seen];
-}
-
-function shouldShowAcceptTypo(answer, result, mode, cardMode) {
-  if (!answer || answer.trim() === '') return false;
-  if (mode === 'always') return true;
-  if (mode !== 'typo') return false;
-  if (cardMode === 'transl_to_zh' || cardMode === 'voice_to_zh') {
-    if (result.user_answer_pinyin && result.pinyin) {
-      return levenshtein(result.user_answer_pinyin.toLowerCase().trim(),
-                         result.pinyin.toLowerCase().trim()) <= 1;
-    }
-    // Pinyin unavailable (typed word not in vocab): fall back to character comparison.
-    const norm = normalizeAnswer(answer);
-    const variants = (result.correct_answers || []).flatMap(expandVariants);
-    return variants.some(c => levenshtein(norm, c) === 1);
-  }
-  const norm = normalizeAnswer(answer);
-  const variants = (result.correct_answers || []).flatMap(expandVariants);
-  return variants.some(c => levenshtein(norm, c) === 1);
-}
 
 describe('normalizeAnswer', () => {
   it('lowercases and trims whitespace', () => {
@@ -783,13 +648,6 @@ describe('shouldShowAcceptTypo', () => {
 // ── splitComponentDefs ─────────────────────────────────────────────────────────
 // Mirrors the `,`/`;` splitting that CheckComponentAnswer does on the backend.
 
-function splitComponentDefs(correctAnswersObj) {
-  return Object.values(correctAnswersObj || {})
-    .flatMap(def => def.split(/[,;]/))
-    .map(s => s.toLowerCase().trim())
-    .filter(s => s.length > 0);
-}
-
 describe('splitComponentDefs', () => {
   it('splits a single-lang definition on commas', () => {
     expect(splitComponentDefs({ en: 'son, child' })).toEqual(expect.arrayContaining(['son', 'child']));
@@ -830,25 +688,9 @@ describe('splitComponentDefs', () => {
 });
 
 // ── stripPosTag / dedupeTranslations ────────────────────────────────────────
-// Mirrors the display-cleanup helpers in train-answer.js (issue #439): hide
-// short HanDeDict/CEDICT part-of-speech tags like "(S)"/"(V)" and collapse
-// duplicate glosses within a single language's translation list.
-
-function stripPosTag(text) {
-  return text.replace(/\s*\([^()]{1,4}\)\s*$/, '').trim();
-}
-
-function dedupeTranslations(texts) {
-  const seen = new Set();
-  const result = [];
-  for (const text of texts) {
-    const key = text.toLowerCase();
-    if (seen.has(key)) continue;
-    seen.add(key);
-    result.push(text);
-  }
-  return result;
-}
+// Display cleanup (issue #439): hide short HanDeDict/CEDICT part-of-speech
+// tags like "(S)"/"(V)" and collapse duplicate glosses within a single
+// language's translation list.
 
 describe('stripPosTag', () => {
   it('strips a trailing 1-character POS tag', () => {
@@ -892,87 +734,9 @@ describe('dedupeTranslations', () => {
 });
 
 // ── Redesign "More info" helpers ─────────────────────────────────────────────
-// Inlined from train-answer.js (numberedPinyinToMarks, splitMoreInfo,
-// markTypedMeaning).
 // numberedPinyinToMarks turns CEDICT-style numbered pinyin ("ge4",
 // "zhi1 dao5", "lu:4") into tone-mark pinyin for display. Syllables without
 // a tone digit pass through unchanged.
-const PINYIN_TONE_MARKS = {
-  a: 'āáǎà', e: 'ēéěè', i: 'īíǐì', o: 'ōóǒò', u: 'ūúǔù', ü: 'ǖǘǚǜ',
-};
-function numberedPinyinToMarks(s) {
-  return String(s || '').replace(/([a-zü:]+)([1-5])/gi, (_, syl, tone) => {
-    let base = syl.replace(/u:|v/gi, 'ü');
-    const n = parseInt(tone, 10);
-    if (n === 5) return base;
-    const lower = base.toLowerCase();
-    // Tone-mark rule: a/e take the mark; in "ou" the o does; otherwise the
-    // last vowel does.
-    let idx = lower.search(/[ae]/);
-    if (idx < 0) idx = lower.indexOf('ou');
-    if (idx < 0) {
-      for (let i = lower.length - 1; i >= 0; i--) {
-        if ('iouü'.includes(lower[i])) { idx = i; break; }
-      }
-    }
-    if (idx < 0) return base;
-    const v = lower[idx];
-    const marked = PINYIN_TONE_MARKS[v][n - 1];
-    return base.slice(0, idx) + marked + base.slice(idx + 1);
-  });
-}
-
-// parseMeasureWord reads one "個|个[ge4]" / "位[wei4]" / "個 个 [ge4]" entry.
-function parseMeasureWord(part) {
-  const m = String(part).trim().match(/^(.*?)\s*(?:\[([^\]]*)\])?$/);
-  if (!m || !m[1]) return null;
-  const forms = m[1].split(/[|\s]+/).filter(Boolean);
-  if (!forms.length) return null;
-  return { zh: forms[forms.length - 1], py: numberedPinyinToMarks(m[2] || '') };
-}
-
-// splitMoreInfo sorts the collapsed "More info" texts of a word (see
-// groupTranslationsByLang) into labelled blocks: extra meanings, measure
-// words (CEDICT "CL:", HanDeDict "ZEW:") and example sentences ("Bsp.:").
-function splitMoreInfo(texts) {
-  const meanings = [];
-  const measureWords = [];
-  const examples = [];
-  for (const raw of texts || []) {
-    const text = String(raw).trim();
-    if (/^CL:/.test(text)) {
-      for (const part of text.replace(/^CL:\s*/, '').split(',')) {
-        const mw = parseMeasureWord(part);
-        if (mw) measureWords.push(mw);
-      }
-    } else if (/^ZEW:/.test(text)) {
-      for (const part of text.replace(/^ZEW:\s*/, '').split(/[,;]/)) {
-        const mw = parseMeasureWord(part);
-        if (mw) measureWords.push(mw);
-      }
-    } else if (/^Bsp\.:/.test(text)) {
-      const [zhPart, ...rest] = text.replace(/^Bsp\.:\s*/, '').split(/\s+--\s+/);
-      const tokens = zhPart.trim().split(/\s+/);
-      // HanDeDict repeats the sentence as "traditional simplified".
-      const zh = tokens.length === 2 ? tokens[1] : zhPart.trim();
-      examples.push({ zh, tr: rest.join(' -- ').trim() });
-    } else if (text) {
-      meanings.push(text);
-    }
-  }
-  return { meanings, measureWords, examples };
-}
-
-// markTypedMeaning flags which of a word's meanings the user typed — the
-// mix-up screen highlights it in the other word's meaning list.
-function markTypedMeaning(meanings, typed) {
-  const want = new Set(expandVariants(typed || ''));
-  return (meanings || []).map(text => ({
-    text,
-    typed: want.size > 0 && expandVariants(text).some(v => want.has(v)),
-  }));
-}
-
 
 describe('numberedPinyinToMarks', () => {
   it('converts tone numbers to marks on the right vowel', () => {
@@ -1043,26 +807,6 @@ describe('markTypedMeaning', () => {
 // numberedMeaningRows builds the new-word card's numbered meaning list: row i
 // pairs the i-th meaning of each language ("year · Jahr"). Rows beyond `cap`,
 // noise annotations and capped-out extras go to `rest` for the folded line.
-function numberedMeaningRows(translations, extra, langs, cap) {
-  const clean = {};
-  const rest = [];
-  for (const lang of langs) {
-    const texts = (translations || {})[lang] || [];
-    clean[lang] = dedupeTranslations(texts.filter(x => !isNoise(x)).map(stripPosTag));
-  }
-  const maxLen = Math.max(0, ...langs.map(l => clean[l].length));
-  const rows = [];
-  for (let i = 0; i < maxLen; i++) {
-    const parts = langs.map(l => clean[l][i]).filter(Boolean);
-    if (i < cap) rows.push(parts.join(' · '));
-    else rest.push(...parts);
-  }
-  for (const lang of langs) {
-    rest.push(...((translations || {})[lang] || []).filter(isNoise));
-    rest.push(...((extra || {})[lang] || []));
-  }
-  return { rows, rest };
-}
 
 describe('numberedMeaningRows', () => {
   it('pairs the meanings of each language by index', () => {
@@ -1087,10 +831,7 @@ describe('numberedMeaningRows', () => {
 });
 
 // ── isZhAnswerMode (issue #571) ─────────────────────────────────────────────
-// Mirrors train-answer.js: the modes where the user types the hanzi.
-function isZhAnswerMode(mode) {
-  return mode === 'transl_to_zh' || mode === 'voice_to_zh';
-}
+// The modes where the user types the hanzi.
 
 describe('isZhAnswerMode', () => {
   it('is true for transl_to_zh and voice_to_zh', () => {
@@ -1104,12 +845,8 @@ describe('isZhAnswerMode', () => {
 });
 
 // ── isDisambigCorrect (issue #624) ──────────────────────────────────────────
-// Mirrors train-answer.js: the answer typed again on the "Other word" and
-// "Same sound, other word" screens.
-function isDisambigCorrect(typed, mode, zhText, translations, traditional = '') {
-  if (mode === 'voice_to_transl') return isTransCorrect(typed, translations);
-  return isZhCorrect(typed, zhText, traditional);
-}
+// The answer typed again on the "Other word" and "Same sound, other word"
+// screens.
 
 describe('isDisambigCorrect', () => {
   it('compares the hanzi on transl_to_zh and voice_to_zh cards', () => {
@@ -1133,14 +870,8 @@ describe('isDisambigCorrect', () => {
 });
 
 // ── Play button for a wrong Chinese answer (issue #638) ───────────────────────
-// Mirrors isSpeakableZh in train-answer.js (and isSpeakableZh in
-// service/handlers/audio.go): only Han characters and sentence punctuation,
-// at least one Han character, at most 40 characters.
-
-function isSpeakableZh(text) {
-  const s = String(text || '').trim();
-  return [...s].length <= 40 && /\p{Script=Han}/u.test(s) && /^[\p{Script=Han}，。！？、；：,.!?]+$/u.test(s);
-}
+// Mirrors isSpeakableZh in service/handlers/audio.go: only Han characters and
+// sentence punctuation, at least one Han character, at most 40 characters.
 
 describe('isSpeakableZh', () => {
   it('accepts Chinese characters', () => {
@@ -1167,11 +898,6 @@ describe('isSpeakableZh', () => {
 });
 
 // ── Component meanings in "More info" (issue #651) ──────────────────────────
-// Inlined from train-answer.js.
-function componentMeanings(defs, langs) {
-  if (!defs) return [];
-  return (langs || []).filter(lang => defs[lang]).map(lang => ({ lang, text: defs[lang] }));
-}
 
 describe('componentMeanings', () => {
   it('lists the definitions in the order of the languages', () => {

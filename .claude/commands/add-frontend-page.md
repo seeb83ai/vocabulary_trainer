@@ -20,7 +20,7 @@ Work through these steps **in order**:
 
 5. **CLAUDE.md file map** — Add both new files to the File map table in `CLAUDE.md`.
 
-6. **JS tests (if applicable)** — If the JS file contains pure utility functions (no DOM, no fetch), add a `service/frontend/<name>.test.js` and inline the function under test (do not import from source).
+6. **JS tests (if applicable)** — If the JS file contains pure utility functions (no DOM, no fetch), add a `service/frontend/<name>.test.js` and load the function under test with `loadFrontend` from `test-helpers/load-frontend.js`. Do not copy it into the test file.
 
 7. **Verify** — Run `cd service && go test ./... -count=1` (route registered) and `npm test` (JS tests if added).
 

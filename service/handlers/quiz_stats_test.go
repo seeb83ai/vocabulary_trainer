@@ -287,7 +287,7 @@ func TestStatsHasUnseen_CapExhausted(t *testing.T) {
 	}
 	seedWord(t, s, "六", "", []string{"six"}) // unseen — beyond cap
 
-	quizH := &handlers.QuizHandler{Store: s, MaxNewPerDay: 5}
+	quizH := &handlers.QuizHandler{Store: s}
 	r := chi.NewRouter()
 	r.Use(handlers.WithUserID(2))
 	r.Post("/api/quiz/acknowledge", quizH.Acknowledge)
@@ -413,20 +413,21 @@ func TestQuizStats_MnemonicsTrue_HmmDueTodayNonZero(t *testing.T) {
 
 func TestStatsHandlerNewAvailable(t *testing.T) {
 	s := openTestDB(t)
-	// Use MaxNewPerDay=0 so new words are blocked by default.
-	quizH := &handlers.QuizHandler{Store: s, MaxNewPerDay: 0}
+	quizH := &handlers.QuizHandler{Store: s}
 	r := chi.NewRouter()
 	r.Use(handlers.WithUserID(2))
 	r.Get("/api/quiz/stats", quizH.Stats)
 	r.Post("/api/quiz/advance", quizH.Advance)
 	ctx := context.Background()
 
+	useDailyCapOfOne(t, s)
+
 	// Seed an unseen word.
 	if _, err := s.CreateWord(ctx, int64(2), models.CreateWordRequest{ZhText: "未见", Translations: map[string][]string{"en": {"unseen"}}}); err != nil {
 		t.Fatal(err)
 	}
 
-	// Before cap reset: new_available should be 0 (cap=0 blocks new words).
+	// Before cap reset: new_available should be 0 (the cap is used).
 	rec := do(t, r, "GET", "/api/quiz/stats", nil)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d", rec.Code)
@@ -454,7 +455,7 @@ func TestStatsHandlerNewAvailable(t *testing.T) {
 func TestStatsNewAvailable_WithLearningWords(t *testing.T) {
 	s := openTestDB(t)
 	// Cap of 5; seed 3 unseen words, acknowledge 1 (puts it in learning phase).
-	quizH := &handlers.QuizHandler{Store: s, MaxNewPerDay: 5}
+	quizH := &handlers.QuizHandler{Store: s}
 	r := chi.NewRouter()
 	r.Use(handlers.WithUserID(2))
 	r.Get("/api/quiz/stats", quizH.Stats)
@@ -669,11 +670,10 @@ func TestQuizStats_ComponentCounts_MatchesNonEnglishLang(t *testing.T) {
 }
 
 // TestQuizStats_MaxNewPerDay_ReflectsUserSetting verifies that the stats
-// endpoint returns the per-user max_new_words_per_day, not the server default.
+// endpoint returns the per-user max_new_words_per_day, not the default.
 func TestQuizStats_MaxNewPerDay_ReflectsUserSetting(t *testing.T) {
 	s := openTestDB(t)
-	// Server default is 100 (set in newRouter via MaxNewPerDay: 100).
-	// Patch the user setting to 3; stats must report 3, not 100.
+	// Patch the user setting to 3; stats must report 3, not the default 5.
 	r := newRouter(s)
 
 	type patchPayload struct {
@@ -737,13 +737,14 @@ func TestStatsHandler_AccuracyPause(t *testing.T) {
 	r := newRouter(s)
 
 	rec := do(t, r, "GET", "/api/quiz/stats", nil)
-	var resp map[string]int
+	var resp map[string]any
 	decodeJSON(t, rec, &resp)
-	if resp["accuracy_pause_pct"] != 62 || resp["accuracy_pause_min"] != 70 {
-		t.Errorf("want pause 62/70, got %d/%d", resp["accuracy_pause_pct"], resp["accuracy_pause_min"])
+	pause, _ := resp["new_pause"].(map[string]any)
+	if pause["reason"] != "accuracy" || pause["value"] != float64(62) || pause["limit"] != float64(70) {
+		t.Errorf("want pause accuracy 62/70, got %v", resp["new_pause"])
 	}
-	if resp["new_available"] != 0 {
-		t.Errorf("new_available: want 0 while paused, got %d", resp["new_available"])
+	if resp["new_available"] != float64(0) {
+		t.Errorf("new_available: want 0 while paused, got %v", resp["new_available"])
 	}
 
 	st.BaselineAccuracyValue = 60
@@ -751,9 +752,9 @@ func TestStatsHandler_AccuracyPause(t *testing.T) {
 		t.Fatal(err)
 	}
 	rec = do(t, r, "GET", "/api/quiz/stats", nil)
-	resp = map[string]int{}
+	resp = map[string]any{}
 	decodeJSON(t, rec, &resp)
-	if _, ok := resp["accuracy_pause_pct"]; ok {
+	if _, ok := resp["new_pause"]; ok {
 		t.Errorf("want no pause at 62%% >= 60%%, got %v", resp)
 	}
 }

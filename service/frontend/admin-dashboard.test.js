@@ -1,18 +1,11 @@
 import { describe, it, expect } from 'vitest';
+import { loadFrontend } from '../../test-helpers/load-frontend.js';
+
+const { buildStatTiles, countChartYAxisOptions } = loadFrontend(['i18n.js', 'app.js', 'admin-dashboard.js'], [
+  'buildStatTiles', 'countChartYAxisOptions',
+]);
 
 // ── buildStatTiles ───────────────────────────────────────────────────────────
-// Inline from admin-dashboard.js to test in isolation.
-
-function buildStatTiles(ov) {
-  return [
-    { label: 'Total users', value: String(ov.users.total) },
-    { label: 'Verified / Unverified', value: `${ov.users.verified} / ${ov.users.unverified}` },
-    { label: 'Admin / Plus / Free', value: `${ov.users.admins} / ${ov.users.plus} / ${ov.users.free}` },
-    { label: 'Active (7d)', value: String(ov.activity.active_last_7_days) },
-    { label: 'Active (30d)', value: String(ov.activity.active_last_30_days) },
-    { label: 'Dormant', value: String(ov.activity.dormant) },
-  ];
-}
 
 function overviewFixture(overrides = {}) {
   return {
@@ -22,11 +15,6 @@ function overviewFixture(overrides = {}) {
 }
 
 // ── countChartYAxisOptions ───────────────────────────────────────────────────
-// Inline from admin-dashboard.js to test in isolation.
-
-function countChartYAxisOptions() {
-  return { beginAtZero: true, ticks: { stepSize: 1, precision: 0 } };
-}
 
 describe('countChartYAxisOptions', () => {
   it('forces integer ticks with a step of 1', () => {

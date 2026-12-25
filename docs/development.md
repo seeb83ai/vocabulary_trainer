@@ -47,6 +47,16 @@ The [file map in CLAUDE.md](../CLAUDE.md#file-map) describes every file. Archite
 | `make test` | Go + JS |
 | `make test-all` | Go + JS + E2E |
 
+The Vitest files are in `service/frontend/*.test.js`. They load the shipped page scripts with `loadFrontend` from `test-helpers/load-frontend.js` and do not copy functions:
+
+```js
+const { wordTier } = loadFrontend(['i18n.js', 'app.js'], ['wordTier']);
+```
+
+List the files in the order of the `<script>` tags of the page. Pass `{ html: 'settings.html' }` when a script needs the elements of its page. Pass `{ fetch: pendingFetch }` when a script sends a request at load time.
+
+Some rules exist in Go and in JS, for example answer checking. Their test cases are JSON files in `service/*/testdata/`, and the Go test and the Vitest test read the same file. Add a new case there when you change such a rule.
+
 The wrong-answer lookups scan all translations of a user. Two benchmarks measure them with 10,000 words. Run them before and after you change `DetectConfusion` or `TranslationPinyins`:
 
 ```bash

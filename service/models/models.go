@@ -222,7 +222,7 @@ type SM2Progress struct {
 	// row and drives the leech warning.
 	Lapses            int
 	ConsecutiveLapses int
-	// LastAttemptAt is read-only here (written by RecordAnswerTimestamps).
+	// LastAttemptAt is read-only here (written by RecordAnswer).
 	LastAttemptAt time.Time
 }
 

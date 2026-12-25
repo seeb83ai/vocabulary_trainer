@@ -26,7 +26,7 @@ import (
 // All standard word / quiz / HMM routes are registered.
 func newRouterForUser(s *db.Store, userID int64) http.Handler {
 	wordsH := &handlers.WordsHandler{Store: s}
-	quizH := &handlers.QuizHandler{Store: s, MaxNewPerDay: 100}
+	quizH := &handlers.QuizHandler{Store: s}
 	hmmH := &handlers.HMMHandler{Store: s}
 	mismatchH := &handlers.MismatchesHandler{Store: s}
 	componentH := &handlers.ComponentHandler{Store: s}

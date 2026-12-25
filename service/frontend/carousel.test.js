@@ -1,19 +1,11 @@
 import { describe, it, expect } from 'vitest';
+import { loadFrontend } from '../../test-helpers/load-frontend.js';
+
+const { nextIndex, slideOpacityClass, dotMarkClass } = loadFrontend(['carousel.js'], [
+  'nextIndex', 'slideOpacityClass', 'dotMarkClass',
+]);
 
 // ── nextIndex / slideOpacityClass / dotMarkClass ────────────────────────────
-// Inlined from carousel.js per project convention (see app.test.js).
-
-function nextIndex(current, total) {
-  return (current + 1) % total;
-}
-
-function slideOpacityClass(isActive) {
-  return isActive ? 'opacity-100' : 'opacity-0';
-}
-
-function dotMarkClass(isActive) {
-  return isActive ? 'bg-blue-600' : 'bg-gray-900/25';
-}
 
 describe('nextIndex', () => {
   it('advances to the next slide', () => {

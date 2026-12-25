@@ -1,15 +1,19 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect } from 'vitest';
+import { loadFrontend } from '../../test-helpers/load-frontend.js';
+
+const {
+  dueDisplayCount, successAdvanceState, computeDayStreak, dueTomorrowCount, newPauseMessage,
+  sessionProgress, weekGrid,
+} = loadFrontend(['i18n.js', 'app.js', 'train-stats.js'], [
+  'dueDisplayCount', 'successAdvanceState', 'computeDayStreak', 'dueTomorrowCount',
+  'newPauseMessage', 'sessionProgress', 'weekGrid',
+]);
 
 // ── due-today display count (#186) ─────────────────────────────────────────
-// Mirrors dueDisplayCount in train.js: the backend may serve a not-yet-due
+// The backend may serve a not-yet-due
 // "session extension" card to avoid immediately repeating a just-answered
 // word; that card isn't counted in stats.due_today, so the displayed
 // remaining count must add 1 back in when such a card is being shown.
-
-function dueDisplayCount(stats, sessionExtension, newWordIntro = false) {
-  return stats.due_today + (stats.hmm_due_today || 0) + (stats.components_due_today || 0)
-    + (sessionExtension ? 1 : 0) + (newWordIntro ? 1 : 0);
-}
 
 describe('dueDisplayCount', () => {
   it('sums due_today, hmm_due_today, and components_due_today', () => {
@@ -46,68 +50,56 @@ describe('dueDisplayCount', () => {
 });
 
 // ── Success-screen advance/introduce-new-word button state ────────────────
-// Mirrors successAdvanceState in train-stats.js. Both success-screen render
+// Both success-screen render
 // paths in train-card.js (the up-front due_today===0 branch, and the
 // "no words available" 404-fallback branch) must derive introduce-new-btn
 // visibility from this single function so they can't drift apart — a
 // mismatch here previously left users with no clickable button once their
 // vocabulary was too small for the 10/20/30 advance buttons to ever enable.
 
-function successAdvanceState(stats) {
-  const allAdvanceDisabled = (stats?.available_to_advance || 0) === 0;
-  const hasUnseen = (stats?.has_unseen || 0) > 0 || (stats?.new_available || 0) > 0;
-  return { allAdvanceDisabled, showIntroduceNew: allAdvanceDisabled && hasUnseen };
-}
-
 describe('successAdvanceState', () => {
   it('enables advance buttons when seen words exist (even fewer than 10)', () => {
     const stats = { available_to_advance: 5, new_available: 0 };
-    expect(successAdvanceState(stats)).toEqual({ allAdvanceDisabled: false, showIntroduceNew: false });
+    expect(successAdvanceState(stats)).toEqual({ allAdvanceDisabled: false, showIntroduceNew: false, pause: null });
   });
 
   it('enables advance buttons with many seen words available', () => {
     const stats = { available_to_advance: 12, new_available: 5 };
-    expect(successAdvanceState(stats)).toEqual({ allAdvanceDisabled: false, showIntroduceNew: false });
+    expect(successAdvanceState(stats)).toEqual({ allAdvanceDisabled: false, showIntroduceNew: false, pause: null });
   });
 
   it('shows introduce-new when no seen words to advance but unseen words exist', () => {
     const stats = { available_to_advance: 0, new_available: 3 };
-    expect(successAdvanceState(stats)).toEqual({ allAdvanceDisabled: true, showIntroduceNew: true });
+    expect(successAdvanceState(stats)).toEqual({ allAdvanceDisabled: true, showIntroduceNew: true, pause: null });
   });
 
   it('hides introduce-new when nothing at all is available', () => {
     const stats = { available_to_advance: 0, new_available: 0 };
-    expect(successAdvanceState(stats)).toEqual({ allAdvanceDisabled: true, showIntroduceNew: false });
+    expect(successAdvanceState(stats)).toEqual({ allAdvanceDisabled: true, showIntroduceNew: false, pause: null });
   });
 
   it('treats missing fields as zero (small brand-new account)', () => {
-    expect(successAdvanceState({})).toEqual({ allAdvanceDisabled: true, showIntroduceNew: false });
+    expect(successAdvanceState({})).toEqual({ allAdvanceDisabled: true, showIntroduceNew: false, pause: null });
   });
 
   it('shows introduce-new via has_unseen when cap is exhausted and no seen words remain', () => {
     const stats = { available_to_advance: 0, new_available: 0, has_unseen: 1 };
-    expect(successAdvanceState(stats)).toEqual({ allAdvanceDisabled: true, showIntroduceNew: true });
+    expect(successAdvanceState(stats)).toEqual({ allAdvanceDisabled: true, showIntroduceNew: true, pause: null });
+  });
+
+  it('hides introduce-new and gives the reason while a baseline pauses new words (#703)', () => {
+    const new_pause = { reason: 'struggling', value: 12, limit: 10 };
+    expect(successAdvanceState({ available_to_advance: 0, has_unseen: 1, new_pause })).toEqual({
+      allAdvanceDisabled: true,
+      showIntroduceNew: false,
+      pause: { key: 'statsBar.newPausedStruggling', params: { value: 12, limit: 10 } },
+    });
+    // Without unseen words there is nothing to pause.
+    expect(successAdvanceState({ available_to_advance: 0, has_unseen: 0, new_pause }).pause).toBeNull();
   });
 });
 
 // ── End-of-session comeback info ──────────────────────────────────────────────
-// Mirror computeDayStreak and dueTomorrowCount in train.js.
-
-function computeDayStreak(days, today) {
-  const trained = new Set((days || []).filter(d => d.attempts > 0).map(d => d.date));
-  let streak = 0;
-  const cur = new Date(today + 'T00:00:00Z');
-  while (trained.has(cur.toISOString().slice(0, 10))) {
-    streak++;
-    cur.setUTCDate(cur.getUTCDate() - 1);
-  }
-  return streak;
-}
-
-function dueTomorrowCount(dates, tomorrow) {
-  const hit = (dates || []).find(d => d.date === tomorrow);
-  return hit ? hit.count : 0;
-}
 
 describe('computeDayStreak', () => {
   it('counts consecutive days ending today', () => {
@@ -174,64 +166,37 @@ describe('dueTomorrowCount', () => {
   });
 });
 
-// ── new-words pause notice: accuracy (#484) and lapsed-words baselines ─────
-// Mirrors newPauseMessage in train-stats.js.
-
-function newPauseMessage(stats) {
-  if (stats.accuracy_pause_pct !== undefined && stats.accuracy_pause_min !== undefined) {
-    return { key: 'statsBar.newPaused', params: { pct: stats.accuracy_pause_pct, min: stats.accuracy_pause_min } };
-  }
-  if (stats.lapsed_pause_count !== undefined && stats.lapsed_pause_max !== undefined) {
-    return { key: 'statsBar.newPausedLapsed', params: { n: stats.lapsed_pause_count, max: stats.lapsed_pause_max } };
-  }
-  return null;
-}
+// ── new-words pause notice (#484, #703) ─────────────────────────────────────
 
 describe('newPauseMessage', () => {
   it('returns null when new words are not paused', () => {
     expect(newPauseMessage({ new_today: 1 })).toBeNull();
+    expect(newPauseMessage(null)).toBeNull();
   });
 
-  it('returns the accuracy message with pct and min, also for 0%', () => {
-    expect(newPauseMessage({ accuracy_pause_pct: 0, accuracy_pause_min: 70 }))
-      .toEqual({ key: 'statsBar.newPaused', params: { pct: 0, min: 70 } });
+  it('returns the message of each reason with value and limit, also for 0', () => {
+    for (const [reason, key] of [
+      ['accuracy', 'statsBar.newPaused'],
+      ['lapsed', 'statsBar.newPausedLapsed'],
+      ['due_today', 'statsBar.newPausedDueToday'],
+      ['struggling', 'statsBar.newPausedStruggling'],
+      ['learning', 'statsBar.newPausedLearning'],
+      ['new_bucket', 'statsBar.newPausedNewBucket'],
+    ]) {
+      expect(newPauseMessage({ new_pause: { reason, value: 12, limit: 0 } }))
+        .toEqual({ key, params: { value: 12, limit: 0 } });
+    }
   });
 
-  it('returns the lapsed-words message with count and limit', () => {
-    expect(newPauseMessage({ lapsed_pause_count: 12, lapsed_pause_max: 10 }))
-      .toEqual({ key: 'statsBar.newPausedLapsed', params: { n: 12, max: 10 } });
-  });
-
-  it('shows the accuracy message first when both baselines pause', () => {
-    expect(newPauseMessage({ accuracy_pause_pct: 62, accuracy_pause_min: 70, lapsed_pause_count: 12, lapsed_pause_max: 10 }).key)
-      .toBe('statsBar.newPaused');
+  it('returns null for a reason that this page does not know', () => {
+    expect(newPauseMessage({ new_pause: { reason: 'other', value: 1, limit: 0 } })).toBeNull();
   });
 });
 
 // ── Redesign session bar / all-done helpers ──────────────────────────────────
-// Inlined from train-stats.js (sessionProgress lives in app.js).
+// sessionProgress lives in app.js.
 // sessionProgress returns the session bar's "X of Y today" numbers: answers
 // given today against answers plus the cards still due.
-function sessionProgress(doneToday, dueLeft) {
-  const done = Math.max(0, doneToday || 0);
-  const total = done + Math.max(0, dueLeft || 0);
-  return { done, total, pct: total > 0 ? Math.round((done / total) * 100) : 0 };
-}
-
-// weekGrid returns the 7 days ending at `today` (YYYY-MM-DD) for the all-done
-// streak card. weekday is 0 = Monday … 6 = Sunday.
-function weekGrid(days, today) {
-  const trained = new Set((days || []).filter(d => d.attempts > 0).map(d => d.date));
-  const out = [];
-  const cur = new Date(today + 'T00:00:00Z');
-  cur.setUTCDate(cur.getUTCDate() - 6);
-  for (let i = 0; i < 7; i++) {
-    const date = cur.toISOString().slice(0, 10);
-    out.push({ date, weekday: (cur.getUTCDay() + 6) % 7, trained: trained.has(date), today: date === today });
-    cur.setUTCDate(cur.getUTCDate() + 1);
-  }
-  return out;
-}
 
 describe('sessionProgress', () => {
   it('counts answers today against answers plus what is still due', () => {

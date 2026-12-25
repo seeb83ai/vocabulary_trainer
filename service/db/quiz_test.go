@@ -358,8 +358,7 @@ func TestResetWordProgress_RemovesFromNewBucketCount(t *testing.T) {
 
 	// A reset word must not be selected as a "New bucket" or "due" card —
 	// it should behave exactly like a freshly created unseen word.
-	baselines := &NewWordBaselines{NewBucketEnabled: true, NewBucketValue: 0}
-	w, _, _, err := s.GetNextCard(ctx, int64(2), nil, 0, "", false, baselines, nil, true)
+	w, _, _, err := s.GetNextCard(ctx, int64(2), nil, "", false, nil, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -494,7 +493,7 @@ func TestSaveSM2PrevState_RoundTrips(t *testing.T) {
 	prog.LearningNewWord = false
 	prog.KnownCorrectCount = 3
 
-	if err := s.SaveSM2PrevState(ctx, id, *prog); err != nil {
+	if err := saveSM2PrevState(ctx, s.db, id, *prog); err != nil {
 		t.Fatalf("SaveSM2PrevState: %v", err)
 	}
 
@@ -534,9 +533,9 @@ func TestClearSM2PrevState_ReturnsNil(t *testing.T) {
 	id := seedWord(t, s, "谢谢", "", []string{"thank you"})
 
 	prog, _ := s.GetSM2Progress(ctx, id)
-	s.SaveSM2PrevState(ctx, id, *prog)
+	saveSM2PrevState(ctx, s.db, id, *prog)
 
-	if err := s.ClearSM2PrevState(ctx, id); err != nil {
+	if err := clearSM2PrevState(ctx, s.db, id); err != nil {
 		t.Fatalf("ClearSM2PrevState: %v", err)
 	}
 	got, err := s.GetSM2PrevState(ctx, id)
@@ -575,7 +574,7 @@ func TestCyclePinMode_RoundTripsAndClears(t *testing.T) {
 		t.Errorf("expected empty pin mode for fresh word, got %q", got)
 	}
 
-	if err := s.SaveCyclePinMode(ctx, id, models.ModeZhPinyinToTransl); err != nil {
+	if err := saveCyclePinMode(ctx, s.db, id, models.ModeZhPinyinToTransl); err != nil {
 		t.Fatalf("SaveCyclePinMode: %v", err)
 	}
 	got, err = s.GetCyclePinMode(ctx, id)
@@ -586,7 +585,7 @@ func TestCyclePinMode_RoundTripsAndClears(t *testing.T) {
 		t.Errorf("GetCyclePinMode: want %s, got %q", models.ModeZhPinyinToTransl, got)
 	}
 
-	if err := s.ClearCyclePinMode(ctx, id); err != nil {
+	if err := clearCyclePinMode(ctx, s.db, id); err != nil {
 		t.Fatalf("ClearCyclePinMode: %v", err)
 	}
 	got, err = s.GetCyclePinMode(ctx, id)
@@ -817,7 +816,7 @@ func TestRecordAnswerTimestamps_SetsAttemptAlwaysAndWrongOnlyOnWrong(t *testing.
 		return
 	}
 
-	if err := s.RecordAnswerTimestamps(ctx, a, true); err != nil {
+	if err := recordAnswerTimestamps(ctx, s.db, a, true); err != nil {
 		t.Fatal(err)
 	}
 	attemptAt, wrongAt := scan()
@@ -828,7 +827,7 @@ func TestRecordAnswerTimestamps_SetsAttemptAlwaysAndWrongOnlyOnWrong(t *testing.
 		t.Error("expected last_wrong_at to remain unset after a correct answer")
 	}
 
-	if err := s.RecordAnswerTimestamps(ctx, a, false); err != nil {
+	if err := recordAnswerTimestamps(ctx, s.db, a, false); err != nil {
 		t.Fatal(err)
 	}
 	_, wrongAt2 := scan()
@@ -853,7 +852,7 @@ func TestRecordAnswerTimestamps_SetsFirstSeenAtWhenNull(t *testing.T) {
 		t.Fatal("expected first_seen_at to be NULL for a freshly seeded word")
 	}
 
-	if err := s.RecordAnswerTimestamps(ctx, a, true); err != nil {
+	if err := recordAnswerTimestamps(ctx, s.db, a, true); err != nil {
 		t.Fatal(err)
 	}
 
@@ -877,7 +876,7 @@ func TestRecordAnswerTimestamps_DoesNotOverwriteFirstSeenAt(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := s.RecordAnswerTimestamps(ctx, a, true); err != nil {
+	if err := recordAnswerTimestamps(ctx, s.db, a, true); err != nil {
 		t.Fatal(err)
 	}
 
@@ -900,11 +899,11 @@ func TestGetWordsWrongToday(t *testing.T) {
 	known := seedWord(t, s, "人", "rén", []string{"person"})
 
 	for _, id := range []int64{today, yesterday, known} {
-		if err := s.RecordAnswerTimestamps(ctx, id, false); err != nil {
+		if err := recordAnswerTimestamps(ctx, s.db, id, false); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := s.RecordAnswerTimestamps(ctx, right, true); err != nil {
+	if err := recordAnswerTimestamps(ctx, s.db, right, true); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.db.ExecContext(ctx,
@@ -951,7 +950,7 @@ func TestMakeWordsWrongTodayDue(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := s.RecordAnswerTimestamps(ctx, today, false); err != nil {
+	if err := recordAnswerTimestamps(ctx, s.db, today, false); err != nil {
 		t.Fatal(err)
 	}
 	before, _ := s.GetSM2Progress(ctx, today)
@@ -984,7 +983,7 @@ func TestGetWordsWrongToday_AfterRetrain(t *testing.T) {
 	a := seedWord(t, s, "水", "shuǐ", []string{"water"})
 	b := seedWord(t, s, "火", "huǒ", []string{"fire"})
 	for _, id := range []int64{a, b} {
-		if err := s.RecordAnswerTimestamps(ctx, id, false); err != nil {
+		if err := recordAnswerTimestamps(ctx, s.db, id, false); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -1008,10 +1007,10 @@ func TestGetWordsWrongToday_AfterRetrain(t *testing.T) {
 		t.Fatalf("right after the retrain: want empty list, got %v", got)
 	}
 
-	if err := s.RecordAnswerTimestamps(ctx, a, true); err != nil {
+	if err := recordAnswerTimestamps(ctx, s.db, a, true); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.RecordAnswerTimestamps(ctx, b, false); err != nil {
+	if err := recordAnswerTimestamps(ctx, s.db, b, false); err != nil {
 		t.Fatal(err)
 	}
 	if got := ids(); len(got) != 1 || got[0] != b {
@@ -1041,7 +1040,7 @@ func TestSM2Progress_LapsesRoundTrip(t *testing.T) {
 	if err := s.UpdateSM2Progress(ctx, *p); err != nil {
 		t.Fatalf("UpdateSM2Progress: %v", err)
 	}
-	if err := s.RecordAnswerTimestamps(ctx, id, false); err != nil {
+	if err := recordAnswerTimestamps(ctx, s.db, id, false); err != nil {
 		t.Fatalf("RecordAnswerTimestamps: %v", err)
 	}
 
@@ -1062,7 +1061,7 @@ func TestSM2PrevState_KeepsLapses(t *testing.T) {
 	ctx := context.Background()
 	id := seedWord(t, s, "记住", "jì zhu", []string{"remember"})
 
-	if err := s.SaveSM2PrevState(ctx, id, models.SM2Progress{WordID: id, Easiness: 2.5, Lapses: 4, ConsecutiveLapses: 2}); err != nil {
+	if err := saveSM2PrevState(ctx, s.db, id, models.SM2Progress{WordID: id, Easiness: 2.5, Lapses: 4, ConsecutiveLapses: 2}); err != nil {
 		t.Fatalf("SaveSM2PrevState: %v", err)
 	}
 	prev, err := s.GetSM2PrevState(ctx, id)
@@ -1084,10 +1083,10 @@ func TestResetWordProgress_ClearsLapsesAndTodaysMistake(t *testing.T) {
 	if err := s.UpdateSM2Progress(ctx, *p); err != nil {
 		t.Fatalf("UpdateSM2Progress: %v", err)
 	}
-	if err := s.RecordAnswerTimestamps(ctx, id, false); err != nil {
+	if err := recordAnswerTimestamps(ctx, s.db, id, false); err != nil {
 		t.Fatalf("RecordAnswerTimestamps: %v", err)
 	}
-	if err := s.SaveSM2PrevState(ctx, id, *p); err != nil {
+	if err := saveSM2PrevState(ctx, s.db, id, *p); err != nil {
 		t.Fatalf("SaveSM2PrevState: %v", err)
 	}
 

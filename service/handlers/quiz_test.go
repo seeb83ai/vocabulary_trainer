@@ -323,20 +323,21 @@ func TestAdvanceHandler_AdvancesWords(t *testing.T) {
 
 func TestAdvanceHandler_ResetCapReflectedInNext(t *testing.T) {
 	s := openTestDB(t)
-	// Use a handler with MaxNewPerDay=0 so new words are normally blocked.
-	quizH := &handlers.QuizHandler{Store: s, MaxNewPerDay: 0}
+	quizH := &handlers.QuizHandler{Store: s}
 	r := chi.NewRouter()
 	r.Use(handlers.WithUserID(2))
 	r.Get("/api/quiz/next", quizH.Next)
 	r.Post("/api/quiz/advance", quizH.Advance)
 	ctx := context.Background()
 
+	useDailyCapOfOne(t, s)
+
 	// Seed a word (unseen).
 	if _, err := s.CreateWord(ctx, int64(2), models.CreateWordRequest{ZhText: "新词", Translations: map[string][]string{"en": {"new word"}}}); err != nil {
 		t.Fatal(err)
 	}
 
-	// With cap=0 and no reset, next should return no words.
+	// With the cap used and no reset, next should return no words.
 	rec := do(t, r, "GET", "/api/quiz/next", nil)
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("expected 404 before cap reset, got %d", rec.Code)

@@ -1248,42 +1248,10 @@ func tierFilter(bucket string) string {
 	return ""
 }
 
-// newLearnerCooldownBypassThreshold: below this many introduced zh words,
-// the cooldown baseline (NewWordBaselines.CooldownMinutes) is skipped. It
-// exists to pace new-word introduction for an established learner; for a
-// brand-new account it only stalls onboarding, since there is nothing yet
-// to space the new word out from.
-const newLearnerCooldownBypassThreshold = 20
-
-// NewWordBaselines controls optional gates that prevent new words from being
-// introduced. Each baseline is independently enabled; all enabled baselines
-// must pass for a new word to be shown.
-type NewWordBaselines struct {
-	DueTodayEnabled   bool
-	DueTodayValue     int // max allowed due-at-day-start count
-	StrugglingEnabled bool
-	StrugglingValue   int // max allowed struggling count
-	LearningEnabled   bool
-	LearningValue     int // max allowed learning count
-	NewBucketEnabled  bool
-	NewBucketValue    int // max allowed New-bucket count
-	AccuracyEnabled   bool
-	AccuracyValue     int // min accuracy in percent over the previous 3 days
-	LapsedEnabled     bool
-	LapsedValue       int // max allowed lapsed words (consecutive_lapses >= 1)
-	CooldownMinutes   int // minutes that must pass since last new word (0 = disabled)
-}
-
-// AccuracyBaselineDays is how many days before today the accuracy baseline
-// pools its answers over (issue #484).
-const AccuracyBaselineDays = 3
-
 // GetNextCard returns the most-overdue card. Falls back to nearest upcoming if none are due.
 // Returns (word, progress, extended, nil) or (nil, nil, false, nil) if no words exist.
-// maxNew caps how many new words (first_seen_at IS NULL) can be introduced today; once
-// the count for today reaches maxNew, only already-seen cards are returned.
-// skipNew forces unseen words to be excluded regardless of the daily cap.
-// baselines provides optional additional gates; a nil pointer means no baselines.
+// allowNew says if an unseen word (first_seen_at IS NULL) may be returned; the
+// caller decides it with NewWordPacing.
 // allowSessionExtension controls whether GetNextCard may widen the search beyond
 // today's due-date bound to avoid immediately repeating an excluded (recently
 // answered) word — see the excludeFilter-only fallback below. When false, only
@@ -1291,136 +1259,14 @@ const AccuracyBaselineDays = 3
 // extended is true when the returned card was pulled in via that widened search,
 // i.e. it is not actually due today; callers should reflect this in any due-today
 // count shown to the user.
-func (s *Store) GetNextCard(ctx context.Context, userID int64, tags []string, maxNew int, bucket string, skipNew bool, baselines *NewWordBaselines, excludeIDs []int64, allowSessionExtension bool) (*models.Word, *models.SM2Progress, bool, error) {
+func (s *Store) GetNextCard(ctx context.Context, userID int64, tags []string, bucket string, allowNew bool, excludeIDs []int64, allowSessionExtension bool) (*models.Word, *models.SM2Progress, bool, error) {
 	// Build optional tag filter
 	tagFilter, tagArgs := tagFilterSQL(tags)
 	bucketSQL := tierFilter(bucket)
 
-	// Count new words already introduced today (per user, not per-tag).
-	var newToday int
-	if err := s.db.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM sm2_progress p
-		 JOIN words w ON w.id = p.word_id
-		 WHERE w.language = 'zh' AND w.user_id = ? AND date(p.first_seen_at) = date('now')`, userID).Scan(&newToday); err != nil {
-		return nil, nil, false, fmt.Errorf("count new today: %w", err)
-	}
-
-	// When the daily cap is reached or the user chose to skip new words then exclude never-presented words.
 	newWordFilter := ""
-	newWordsBlocked := false
-	if skipNew || newToday >= maxNew {
+	if !allowNew {
 		newWordFilter = " AND p.first_seen_at IS NOT NULL"
-		newWordsBlocked = true
-	}
-
-	// Evaluate optional baselines — each enabled gate can block new words.
-	if newWordFilter == "" && baselines != nil {
-		if baselines.DueTodayEnabled {
-			snap, err := s.EnsureDueTodaySnapshot(ctx, userID)
-			if err != nil {
-				return nil, nil, false, fmt.Errorf("due today snapshot: %w", err)
-			}
-			if snap > baselines.DueTodayValue {
-				newWordFilter = " AND p.first_seen_at IS NOT NULL"
-				newWordsBlocked = true
-			}
-		}
-		if newWordFilter == "" && baselines.StrugglingEnabled {
-			var struggling int
-			if err := s.db.QueryRowContext(ctx,
-				`SELECT COUNT(*) FROM sm2_progress p
-				 JOIN words w ON w.id = p.word_id
-				 WHERE w.language = 'zh' AND w.user_id = ?
-				   AND p.first_seen_at IS NOT NULL
-				   AND p.is_known = 0`+tierFilter("0-49"),
-				userID).Scan(&struggling); err != nil {
-				return nil, nil, false, fmt.Errorf("count struggling: %w", err)
-			}
-			if struggling > baselines.StrugglingValue {
-				newWordFilter = " AND p.first_seen_at IS NOT NULL"
-				newWordsBlocked = true
-			}
-		}
-		if newWordFilter == "" && baselines.CooldownMinutes > 0 {
-			var introduced int
-			if err := s.db.QueryRowContext(ctx,
-				`SELECT COUNT(*) FROM sm2_progress p
-				 JOIN words w ON w.id = p.word_id
-				 WHERE w.language = 'zh' AND w.user_id = ? AND p.first_seen_at IS NOT NULL`,
-				userID).Scan(&introduced); err != nil {
-				return nil, nil, false, fmt.Errorf("count introduced words: %w", err)
-			}
-			if introduced >= newLearnerCooldownBypassThreshold {
-				var recentCount int
-				if err := s.db.QueryRowContext(ctx,
-					`SELECT COUNT(*) FROM sm2_progress p
-					 JOIN words w ON w.id = p.word_id
-					 WHERE w.language = 'zh' AND w.user_id = ?
-					   AND p.first_seen_at >= datetime('now', ?)`,
-					userID, fmt.Sprintf("-%d minutes", baselines.CooldownMinutes)).Scan(&recentCount); err != nil {
-					return nil, nil, false, fmt.Errorf("check cooldown: %w", err)
-				}
-				if recentCount > 0 {
-					newWordFilter = " AND p.first_seen_at IS NOT NULL"
-					newWordsBlocked = true
-				}
-			}
-		}
-		if newWordFilter == "" && baselines.LearningEnabled {
-			var learning int
-			if err := s.db.QueryRowContext(ctx,
-				`SELECT COUNT(*) FROM sm2_progress p
-				 JOIN words w ON w.id = p.word_id
-				 WHERE w.language = 'zh' AND w.user_id = ?
-				   AND p.first_seen_at IS NOT NULL
-				   AND p.is_known = 0`+tierFilter("50-69"),
-				userID).Scan(&learning); err != nil {
-				return nil, nil, false, fmt.Errorf("count learning: %w", err)
-			}
-			if learning > baselines.LearningValue {
-				newWordFilter = " AND p.first_seen_at IS NOT NULL"
-				newWordsBlocked = true
-			}
-		}
-		if newWordFilter == "" && baselines.NewBucketEnabled {
-			var newBucket int
-			newBucketArgs := append([]any{userID}, tagArgs...)
-			if err := s.db.QueryRowContext(ctx,
-				`SELECT COUNT(*) FROM sm2_progress p
-				 JOIN words w ON w.id = p.word_id
-				 WHERE w.language = 'zh' AND w.user_id = ?
-				   AND p.is_known = 0
-				   AND p.learning_new_word = 1
-				   AND p.first_seen_at IS NOT NULL
-				   AND p.due_date <= CURRENT_TIMESTAMP`+tagFilter,
-				newBucketArgs...).Scan(&newBucket); err != nil {
-				return nil, nil, false, fmt.Errorf("count new bucket: %w", err)
-			}
-			if newBucket > baselines.NewBucketValue {
-				newWordFilter = " AND p.first_seen_at IS NOT NULL"
-				newWordsBlocked = true
-			}
-		}
-		if newWordFilter == "" && baselines.AccuracyEnabled {
-			pct, ok, err := s.GetRecentAccuracy(ctx, userID, AccuracyBaselineDays)
-			if err != nil {
-				return nil, nil, false, err
-			}
-			if ok && pct < float64(baselines.AccuracyValue) {
-				newWordFilter = " AND p.first_seen_at IS NOT NULL"
-				newWordsBlocked = true
-			}
-		}
-		if newWordFilter == "" && baselines.LapsedEnabled {
-			lapsed, err := s.CountLapsedWords(ctx, userID)
-			if err != nil {
-				return nil, nil, false, err
-			}
-			if lapsed > baselines.LapsedValue {
-				newWordFilter = " AND p.first_seen_at IS NOT NULL"
-				newWordsBlocked = true
-			}
-		}
 	}
 
 	// Only quiz on zh words — they are the canonical unit; en words are just
@@ -1468,7 +1314,7 @@ func (s *Store) GetNextCard(ctx context.Context, userID int64, tags []string, ma
 	// there are no learning_new_word=1 cards currently due. Advanced seen words
 	// may have due_dates shifted far into the past (larger interval = larger
 	// shift), so ORDER BY due_date alone would pick them ahead of unseen words.
-	if !newWordsBlocked {
+	if allowNew {
 		var learningDue int
 		learningDueArgs := append([]any{userID}, tagArgs...)
 		if err := s.db.QueryRowContext(ctx,
