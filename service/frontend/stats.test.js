@@ -1,13 +1,11 @@
 import { describe, it, expect } from 'vitest';
+import { loadFrontend } from '../../test-helpers/load-frontend.js';
+
+const { formatDateLabel, statsSummary } = loadFrontend(['i18n.js', 'app.js', 'stats.js'], [
+  'formatDateLabel', 'statsSummary',
+]);
 
 // ── formatDateLabel ────────────────────────────────────────────────────────────
-// Inline from stats.js to test in isolation.
-
-function formatDateLabel(dateStr) {
-  const parts = dateStr.split('-');
-  const months = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
-  return months[parseInt(parts[1], 10) - 1] + ' ' + parseInt(parts[2], 10);
-}
 
 describe('formatDateLabel', () => {
   it('formats January 1st', () => {
@@ -32,47 +30,6 @@ describe('formatDateLabel', () => {
 });
 
 // ── statsSummary (redesign summary tiles) ────────────────────────────────────
-// Inlined from stats.js.
-function statsSummary(days, today) {
-  const byDate = new Map((days || []).map(d => [d.date, d]));
-  const shift = (date, n) => {
-    const d = new Date(date + 'T00:00:00Z');
-    d.setUTCDate(d.getUTCDate() + n);
-    return d.toISOString().slice(0, 10);
-  };
-  const windowTotals = (fromOffset, toOffset) => {
-    let attempts = 0, mistakes = 0, seconds = 0;
-    for (let i = fromOffset; i <= toOffset; i++) {
-      const d = byDate.get(shift(today, -i));
-      if (!d) continue;
-      attempts += d.attempts || 0;
-      mistakes += d.mistakes || 0;
-      seconds += d.training_seconds || 0;
-    }
-    return { attempts, mistakes, seconds };
-  };
-  const pct = w => (w.attempts > 0 ? Math.round(((w.attempts - w.mistakes) / w.attempts) * 100) : null);
-  const current = windowTotals(0, 13);
-  const previous = windowTotals(14, 27);
-  const accuracy = pct(current);
-  const prevAccuracy = pct(previous);
-  // The streak ends today, or yesterday while today has no answers yet.
-  let streak = 0;
-  let offset = (byDate.get(today)?.attempts || 0) > 0 ? 0 : 1;
-  while ((byDate.get(shift(today, -offset))?.attempts || 0) > 0) {
-    streak++;
-    offset++;
-  }
-  const todayRow = byDate.get(today);
-  return {
-    answersToday: todayRow?.attempts || 0,
-    mistakesToday: todayRow?.mistakes || 0,
-    accuracy,
-    accuracyDelta: accuracy !== null && prevAccuracy !== null ? accuracy - prevAccuracy : null,
-    streak,
-    trainingSeconds: current.seconds,
-  };
-}
 
 describe('statsSummary', () => {
   const day = (date, attempts, mistakes, seconds = 0) => ({ date, attempts, mistakes, training_seconds: seconds });

@@ -1,10 +1,11 @@
 import { describe, it, expect } from 'vitest';
+import { loadFrontend, pendingFetch } from '../../test-helpers/load-frontend.js';
+
+const { filledCount } = loadFrontend(['i18n.js', 'app.js', 'mnemonics.js'], ['filledCount'], {
+  html: 'mnemonics.html', fetch: pendingFetch,
+});
 
 // ── filledCount (redesign: tab counts) ───────────────────────────────────────
-// Inlined from mnemonics.js.
-function filledCount(values) {
-  return (values || []).filter(v => (v || '').trim() !== '').length;
-}
 
 describe('filledCount', () => {
   it('counts non-blank values', () => {

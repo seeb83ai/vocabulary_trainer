@@ -1,17 +1,11 @@
 import { describe, it, expect } from 'vitest';
+import { loadFrontend } from '../../test-helpers/load-frontend.js';
+
+const { activeTabClasses, initialTab, networkErrorText } = loadFrontend(['i18n.js', 'index.js'], [
+  'activeTabClasses', 'initialTab', 'networkErrorText',
+]);
 
 // ── activeTabClasses / initialTab ───────────────────────────────────────────
-// Inlined from index.js per project convention (see app.test.js / toast.test.js)
-// to keep tests self-contained and independent of module bundling.
-
-function activeTabClasses(isActive) {
-  return 'flex-1 py-2 rounded-lg text-sm font-semibold transition ' +
-    (isActive ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-500 hover:text-gray-800');
-}
-
-function initialTab(hash) {
-  return hash === '#register' ? 'register' : 'signin';
-}
 
 describe('activeTabClasses', () => {
   it('gives the active tab a white background and dark text', () => {
@@ -37,10 +31,7 @@ describe('initialTab', () => {
   });
 });
 
-// Inlined from index.js.
-function networkErrorText(err) {
-  return err?.name === 'TimeoutError' ? err.message : 'Network error. Please try again.';
-}
+// ── networkErrorText ────────────────────────────────────────────────────────
 
 describe('networkErrorText', () => {
   it('shows a timeout with its own message', () => {
