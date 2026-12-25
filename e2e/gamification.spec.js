@@ -74,9 +74,6 @@ test.describe('Gamification — match game', () => {
         new_word_mode_0: 'transl_to_zh',
         new_word_mode_1: 'zh_pinyin_to_transl',
         new_word_mode_2: 'zh_to_transl',
-        // PATCH replaces the full settings row — booleans not sent here would
-        // otherwise reset to the JSON zero-value (false), so preserve the
-        // pre-existing default here explicitly rather than clobbering it.
         extend_session_with_extra_words: true,
         gamification_enabled: true,
         gamification_frequency: 1,
@@ -593,10 +590,7 @@ test.describe('Gamification — match game', () => {
 
   // Regression: auto-saving a *different* settings card must not silently
   // disable gamification. Every card's auto-save sends the full settings
-  // payload (built fresh from the whole page's current DOM state) precisely
-  // because the PATCH handler decodes a missing boolean field as false and
-  // writes it straight through — a partial payload from any one card would
-  // silently wipe fields owned by the others.
+  // payload (built fresh from the whole page's current DOM state).
   // Issue #350: a word shown in "newest words" match-game mode must not
   // reappear until the user makes an error answering it in normal training —
   // it previously had no anti-repeat bookkeeping at all and could reappear
@@ -625,6 +619,10 @@ test.describe('Gamification — match game', () => {
         game_mode_newest: true,
         game_mode_hardest: false,
         game_mode_last_mistakes: false,
+        // The words of this test must not add sub-words (水) to the shared
+        // user: later specs would get them as new words. afterAll turns
+        // this setting on again.
+        auto_subwords: false,
       },
     });
 

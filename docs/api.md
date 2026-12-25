@@ -86,7 +86,7 @@ All endpoints are under `/api` and use JSON. Except for the demo endpoints, they
 | `GET` | `/api/pinyin-quiz/audio/{filename}` | Serve a pinyin pronunciation MP3 file |
 | `GET` | `/api/pinyin-quiz/tags` | List pinyin consonant group tags |
 | `GET` | `/api/settings` | Get user settings (language prefs, quiz modes, masked API key status). `traditional_available` is `true` when the dictionaries have traditional forms, so `show_traditional` can show a hint |
-| `PATCH` | `/api/settings` | Update language preferences and per-tier quiz mode configuration |
+| `PATCH` | `/api/settings` | Update language preferences, quiz modes and the other training settings. Fields that the request omits keep their value |
 | `PATCH` | `/api/training-filters` | Persist training page filter state (mode, tier, langs, tags, mnemonics, components) server-side for cross-device sync |
 | `POST` | `/api/sentences/generate` | Generate example sentences from known words with the LLM: `{"tags": [...], "count": 1-20, "focus": "all|hardest|mixups|frequent", "even": true}` (`focus` and `even` are optional; defaults `all` and `true`) → `{"focus_words": [...], "sentences": [{"zh_text", "pinyin", "translations"}]}`. Only sentences that consist of known words and that the user does not have yet. `400` when no known word matches the tags (for `mixups`: no mix-up of known words) or `focus` is not valid, `403` without plus role or own key, `503` without LLM |
 | `GET` | `/api/texts` | List the reading texts of the user (`sort=newest\|least_read`, `tag`, `focus` query params) → `{"texts": [...], "pinyin_mode", "translation_mode", "generating", "llm_available", "daily_limit"}`. Each text has `status` (`generating`, `audio`, `ready`, `failed`), `sentence_count` and `audio_count` |

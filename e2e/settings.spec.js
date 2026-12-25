@@ -66,10 +66,9 @@ test.describe('Settings – Daily Learning', () => {
   });
 
   test('skip new words visible toggle saves and persists', async ({ page }) => {
-    // Force a known baseline: other specs' direct-API PATCH calls can omit
-    // this field, and the handler treats a missing bool as false — leaving
-    // this already-unchecked, which would make toggle.uncheck() below a
-    // silent no-op (autosave only fires on a real change event).
+    // Force a known baseline: an already unchecked toggle would make
+    // toggle.uncheck() below a silent no-op (autosave only fires on a real
+    // change event).
     const before = await page.request.get('/api/settings');
     const beforeSettings = await before.json();
     await page.request.patch('/api/settings', { data: { ...beforeSettings, skip_new_words_visible: true } });
@@ -248,8 +247,25 @@ test.describe('Settings – Match-game round summary', () => {
 test.describe('Settings – Translation ranking', () => {
   test.use({ storageState: 'e2e/.auth/user.json' });
 
-  test('translation ranking toggle is visible and defaults to unchecked', async ({ page }) => {
+  async function patchRanking(page, data) {
+    const res = await page.request.patch('/api/settings', { data });
+    expect(res.ok()).toBe(true);
+  }
+
+  // A new user has ranking on. These tests start with ranking off.
+  test.beforeEach(async ({ page }) => {
+    await patchRanking(page, { translation_ranking_enabled: false, max_translations_shown: 3 });
+  });
+
+  test('translation ranking toggle is visible and shows the stored settings', async ({ page }) => {
+    await patchRanking(page, { translation_ranking_enabled: true, max_translations_shown: 4 });
     await page.goto('/settings');
+    await expect(page.locator('#translation-ranking-enabled')).toBeVisible();
+    await expect(page.locator('#translation-ranking-enabled')).toBeChecked();
+    await expect(page.locator('#max-translations-shown')).toHaveValue('4');
+
+    await patchRanking(page, { translation_ranking_enabled: false, max_translations_shown: 3 });
+    await page.reload();
     await expect(page.locator('#translation-ranking-enabled')).toBeVisible();
     await expect(page.locator('#translation-ranking-enabled')).not.toBeChecked();
     await expect(page.locator('#max-translations-shown')).toHaveValue('3');

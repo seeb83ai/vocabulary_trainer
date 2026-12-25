@@ -1,9 +1,12 @@
 package handlers_test
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"vocabulary_trainer/llm"
@@ -1368,14 +1371,14 @@ func TestSettingsPatch_TranslationUserOrder(t *testing.T) {
 		t.Errorf("translation_user_order: want last after update, got %v", st["translation_user_order"])
 	}
 
-	// Omitting the field (older clients) falls back to the default.
+	// Omitting the field keeps the stored value.
 	rec = do(t, r, "PATCH", "/api/settings", baseSettingsPatch())
 	if rec.Code != http.StatusOK {
 		t.Fatalf("patch status %d: %s", rec.Code, rec.Body.String())
 	}
 	decodeJSON(t, do(t, r, "GET", "/api/settings", nil), &st)
-	if st["translation_user_order"] != "first" {
-		t.Errorf("translation_user_order: want first when omitted, got %v", st["translation_user_order"])
+	if st["translation_user_order"] != "last" {
+		t.Errorf("translation_user_order: want last kept when omitted, got %v", st["translation_user_order"])
 	}
 }
 
@@ -1876,5 +1879,283 @@ func TestPutAPIKeys_LocalLLMURL_OnlyPublicOrAllowlisted(t *testing.T) {
 	}
 	if rec := put("http://192.168.0.50:1234"); rec.Code != http.StatusOK {
 		t.Errorf("allowlisted URL: want 200, got %d: %s", rec.Code, rec.Body)
+	}
+}
+
+// settingChange is one PATCH /api/settings field with a value that is not the
+// default.
+type settingChange struct {
+	field string
+	value any
+}
+
+// nonDefaultSettings lists every field that PATCH /api/settings can change.
+// secondary_lang comes before primary_lang, because the two must differ.
+func nonDefaultSettings() []settingChange {
+	return []settingChange{
+		{"secondary_lang", ""},
+		{"primary_lang", "de"},
+		{"prog_new", "zh_to_transl"},
+		{"prog_tier_struggling", "zh_to_transl"},
+		{"prog_tier_learning", "transl_to_zh"},
+		{"prog_tier_practicing", "voice_to_transl"},
+		{"prog_tier_mastered", "zh_to_transl"},
+		{"new_word_mode_0", "zh_to_transl"},
+		{"new_word_mode_1", "zh_to_transl"},
+		{"new_word_mode_2", "transl_to_zh"},
+		{"cycle_sequence", "transl_to_zh,zh_to_transl"},
+		{"cycle_advance_on_success_only", true},
+		{"cycle_advance_on_known_only", true},
+		{"new_word_require_zh", false},
+		{"new_word_require_trans", false},
+		{"accept_correct_mode", "always"},
+		{"max_new_words_per_day", 11},
+		{"new_word_cooldown_minutes", 7},
+		{"skip_new_words_visible", false},
+		{"extend_session_with_extra_words", false},
+		{"baseline_due_today_enabled", true},
+		{"baseline_due_today_value", 21},
+		{"baseline_struggling_enabled", true},
+		{"baseline_struggling_value", 12},
+		{"baseline_learning_enabled", true},
+		{"baseline_learning_value", 23},
+		{"baseline_new_bucket_enabled", true},
+		{"baseline_new_bucket_value", 14},
+		{"baseline_accuracy_enabled", true},
+		{"baseline_accuracy_value", 65},
+		{"leech_threshold", 6},
+		{"baseline_lapsed_enabled", false},
+		{"baseline_lapsed_value", 17},
+		{"gamification_enabled", true},
+		{"gamification_frequency", 9},
+		{"game_mode_mismatch", false},
+		{"game_mode_newest", false},
+		{"game_mode_hardest", false},
+		{"game_mode_last_mistakes", false},
+		{"gamification_hide_pinyin_from_bucket", "50-69"},
+		{"match_game_pinyin_reveal", "off"},
+		{"match_game_sm2_update", "never"},
+		{"match_game_show_summary", false},
+		{"blur_pinyin", true},
+		{"no_auto_voice_on_blur", true},
+		{"celebrate_bucket_change", true},
+		{"skip_reveal_answer", true},
+		{"voice_unavailable", true},
+		{"random_mode_range_transl_to_zh", "new,85-100"},
+		{"random_mode_range_zh_to_transl", "0-49,85-100"},
+		{"random_mode_range_zh_pinyin_to_transl", "new,50-69"},
+		{"random_mode_range_zh_to_transl_no_sound", "70-84,85-100"},
+		{"random_mode_range_voice_to_transl", "off"},
+		{"random_mode_range_voice_to_zh", "85-100,85-100"},
+		{"wrong_answer_retry_mode", "both"},
+		{"component_coverage_threshold", 33.5},
+		{"sentence_blank_enabled", true},
+		{"sentence_blank_ratio", 55},
+		{"sentence_highlight_enabled", false},
+		{"show_traditional", true},
+		{"auto_subwords", false},
+		{"translation_ranking_enabled", true},
+		{"autoplay_always", true},
+		{"autofocus_desktop", false},
+		{"autofocus_mobile", true},
+		{"max_translations_shown", 9},
+		{"translation_hide_unranked", true},
+		{"translation_user_order", "last"},
+	}
+}
+
+// settingsNotPatchable are the fields of GET /api/settings that PATCH
+// /api/settings must not change, each with a value that a client could send.
+func settingsNotPatchable() map[string]any {
+	return map[string]any{
+		"ui_lang":               "de",
+		"deepl_key_set":         false,
+		"deepl_key_masked":      "sent-by-client",
+		"llm_key_set":           false,
+		"llm_key_masked":        "sent-by-client",
+		"llm_provider":          "openai",
+		"llm_local_url":         "http://127.0.0.1:1",
+		"llm_local_allowed":     true,
+		"traditional_available": true,
+		"train_mode":            "cycle",
+		"train_bucket":          "new",
+		"train_langs":           []string{"zh"},
+		"train_tags":            []string{"sent-by-client"},
+		"train_mnemonics":       true,
+		"train_components":      true,
+	}
+}
+
+func patchSettingsOK(t *testing.T, r http.Handler, body any) {
+	t.Helper()
+	if rec := do(t, r, http.MethodPatch, "/api/settings", body); rec.Code != http.StatusOK {
+		t.Fatalf("PATCH /api/settings %v: status %d: %s", body, rec.Code, rec.Body)
+	}
+}
+
+func compareSettings(t *testing.T, step string, got, want map[string]any) {
+	t.Helper()
+	for k, v := range want {
+		if fmt.Sprint(got[k]) != fmt.Sprint(v) {
+			t.Errorf("%s: %s = %v, want %v", step, k, got[k], v)
+		}
+	}
+	for k, v := range got {
+		if _, ok := want[k]; !ok {
+			t.Errorf("%s: unexpected field %s = %v", step, k, v)
+		}
+	}
+}
+
+// The two lists above must cover every field, so that a new setting cannot
+// miss the tests below.
+func TestSettingsPatch_FieldListsAreComplete(t *testing.T) {
+	known := map[string]bool{}
+	for _, c := range nonDefaultSettings() {
+		known[c.field] = true
+	}
+	for f := range settingsNotPatchable() {
+		if known[f] {
+			t.Errorf("%s is in both lists", f)
+		}
+		known[f] = true
+	}
+	typ := reflect.TypeOf(models.UserSettings{})
+	for i := 0; i < typ.NumField(); i++ {
+		name, _, _ := strings.Cut(typ.Field(i).Tag.Get("json"), ",")
+		if !known[name] {
+			t.Errorf("setting %s is in no list", name)
+		}
+		delete(known, name)
+	}
+	for name := range known {
+		t.Errorf("%s is not a field of models.UserSettings", name)
+	}
+}
+
+func TestSettingsPatch_OneFieldKeepsAllOthers(t *testing.T) {
+	s := openTestDB(t)
+	r := newRouter(s)
+
+	// Set all fields to a value that is not the default.
+	want := getSettingsMap(t, r)
+	all := map[string]any{}
+	for _, c := range nonDefaultSettings() {
+		if fmt.Sprint(want[c.field]) == fmt.Sprint(c.value) {
+			t.Errorf("%s: %v is the default, the test needs a different value", c.field, c.value)
+		}
+		all[c.field] = c.value
+		want[c.field] = c.value
+	}
+	patchSettingsOK(t, r, all)
+	compareSettings(t, "all fields", getSettingsMap(t, r), want)
+
+	// The languages and the quiz modes were required before.
+	patchSettingsOK(t, r, baseSettingsPatch())
+	for k, v := range baseSettingsPatch() {
+		want[k] = v
+	}
+	compareSettings(t, "languages and quiz modes", getSettingsMap(t, r), want)
+
+	patchSettingsOK(t, r, map[string]any{"sentence_blank_ratio": 40})
+	want["sentence_blank_ratio"] = 40
+	compareSettings(t, "sentence_blank_ratio", getSettingsMap(t, r), want)
+
+	patchSettingsOK(t, r, map[string]any{})
+	compareSettings(t, "empty object", getSettingsMap(t, r), want)
+}
+
+func TestSettingsPatch_EachFieldAlone(t *testing.T) {
+	s := openTestDB(t)
+	r := newRouter(s)
+
+	want := getSettingsMap(t, r)
+	for _, c := range nonDefaultSettings() {
+		patchSettingsOK(t, r, map[string]any{c.field: c.value})
+		want[c.field] = c.value
+		compareSettings(t, c.field, getSettingsMap(t, r), want)
+	}
+
+	// null has no value, so it also keeps the stored one.
+	for _, c := range nonDefaultSettings() {
+		patchSettingsOK(t, r, map[string]any{c.field: nil})
+		compareSettings(t, c.field+" null", getSettingsMap(t, r), want)
+	}
+}
+
+func TestSettingsPatch_EmptyStringSetsDefault(t *testing.T) {
+	s := openTestDB(t)
+	r := newRouter(s)
+
+	want := getSettingsMap(t, r)
+	for _, c := range nonDefaultSettings() {
+		switch c.field {
+		case "cycle_sequence", "accept_correct_mode", "gamification_hide_pinyin_from_bucket",
+			"match_game_pinyin_reveal", "match_game_sm2_update", "wrong_answer_retry_mode",
+			"translation_user_order", "random_mode_range_voice_to_transl":
+			patchSettingsOK(t, r, map[string]any{c.field: c.value})
+			patchSettingsOK(t, r, map[string]any{c.field: ""})
+			compareSettings(t, c.field, getSettingsMap(t, r), want)
+		}
+	}
+	// The primary language and the quiz modes have no empty value.
+	for _, field := range []string{"primary_lang", "prog_new", "new_word_mode_0"} {
+		rec := do(t, r, http.MethodPatch, "/api/settings", map[string]any{field: ""})
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("empty %s: status %d, want 400", field, rec.Code)
+		}
+	}
+	compareSettings(t, "after rejected requests", getSettingsMap(t, r), want)
+}
+
+func TestSettingsPatch_IgnoresFieldsOfOtherEndpoints(t *testing.T) {
+	s := openTestDB(t)
+	r := newRouter(s)
+	ctx := context.Background()
+
+	if err := s.UpdateUserAPIKeys(ctx, 2, "deepl-enc", "anthropic", "llm-enc", "https://llm.example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if rec := do(t, r, http.MethodPut, "/api/settings/ui-lang", map[string]any{"ui_lang": "zh"}); rec.Code != http.StatusOK {
+		t.Fatalf("PUT ui-lang: status %d: %s", rec.Code, rec.Body)
+	}
+	if rec := do(t, r, http.MethodPatch, "/api/training-filters", map[string]any{
+		"mode": "progressive", "bucket": "0-49", "langs": []string{"de", "en"},
+		"mnemonics": false, "components": false, "tags": []string{"hsk-1", "food"},
+	}); rec.Code != http.StatusOK {
+		t.Fatalf("PATCH training-filters: status %d: %s", rec.Code, rec.Body)
+	}
+
+	want, wantSalt, _, _, err := s.GetUserSettingsRaw(ctx, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want.UILang != "zh" || want.TrainMode != "progressive" {
+		t.Fatalf("setup did not change user 2: %+v", want)
+	}
+
+	body := settingsNotPatchable()
+	body["api_key_salt"] = "sent-by-client"
+	body["deepl_key"] = "sent-by-client"
+	body["llm_key"] = "sent-by-client"
+	body["blur_pinyin"] = true
+	rec := do(t, r, http.MethodPatch, "/api/settings", body)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("PATCH /api/settings: status %d: %s", rec.Code, rec.Body)
+	}
+	if got := strings.TrimSpace(rec.Body.String()); got != `{"status":"ok"}` {
+		t.Errorf("response = %s, want only the status", got)
+	}
+
+	want.BlurPinyin = true
+	got, salt, deeplEnc, llmEnc, err := s.GetUserSettingsRaw(ctx, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("settings changed:\n got %+v\nwant %+v", got, want)
+	}
+	if salt != wantSalt || deeplEnc != "deepl-enc" || llmEnc != "llm-enc" {
+		t.Errorf("API keys changed: salt %q (want %q), deepl %q, llm %q", salt, wantSalt, deeplEnc, llmEnc)
 	}
 }
