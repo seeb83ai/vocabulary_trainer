@@ -157,6 +157,8 @@ func TestRecordAnswer_AllOrNothing(t *testing.T) {
 		{name: "quiz wrong", rec: answerRecord(0, SourceQuiz, false), targets: []string{
 			"UPDATE OF prev_state ON sm2_progress", "UPDATE OF cycle_pin_mode ON sm2_progress", "INSERT ON daily_stats"}},
 		{name: "drill wrong", rec: answerRecord(0, SourceDrill, false), targets: []string{"INSERT ON daily_stats"}},
+		{name: "match", wrongFirst: true, rec: answerRecord(0, SourceMatch, true), targets: []string{
+			"UPDATE OF total_attempts ON sm2_progress", "UPDATE OF prev_state ON sm2_progress"}},
 		{name: "match without progress", rec: answerRecord(0, SourceMatchNoProgress, true), targets: []string{
 			"UPDATE OF last_attempt_at ON sm2_progress"}},
 		{name: "accept", wrongFirst: true, accept: true, rec: answerRecord(0, SourceQuiz, true), targets: []string{

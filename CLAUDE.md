@@ -225,11 +225,12 @@ individual rows in `schema_migrations` on first run after the upgrade.
 | `service/db/tags.go` | Tag management — `GetAllTags`, `GetTagDetails`, `UpsertTagMeta`, `GetImportableSourceTags` |
 | `service/db/pacing.go` | `NewWordPacing` — decides if the user may get a new word now (daily cap, cap reset, baseline gates, cooldown), `ResetNewWordCap` (per user, in memory). `Next`, `Stats` and `AcknowledgeRandom` use it |
 | `service/db/quiz.go` | Core SM-2 progress — `GetSM2Progress`, `UpdateSM2Progress`, `GetStats`, prev-state, `SharesTranslation` |
+| `service/db/record_answer.go` | The only place that saves a word answer: `RecordAnswer` (quiz, drill, match game) and `AcceptAnswer` (accept as correct), each in one transaction. `answerWritesBySource` lists which writes each source makes. Helpers inside the transaction take a `querier`, never `s.db` |
 | `service/db/confusion.go` | Word/component confusion detection, resolution, mismatch history |
-| `service/db/answer_stats.go` | Answer-bucket counters — `RecordAnswerBuckets` (daily + monthly upsert, prunes daily rows > 30 days), `AcceptAnswerBuckets` |
+| `service/db/answer_stats.go` | Answer-bucket counters — `recordAnswerBuckets` (daily + monthly upsert, prunes daily rows > 30 days), `acceptAnswerBuckets` |
 | `service/db/drill.go` | Difficult-word drill flagging (`FlagDifficultWords`, `GetNextDrillCard`) |
 | `service/db/match_game.go` | Match-game candidate word queries |
-| `service/db/stats.go` | `RecordDailyStat`, `AcceptDailyStat`, `GetTodaySessionInfo` (today's answers over words, components and mnemonic scenes), `GetDailyStatsHistory`, `GetWordStats`, `AdvanceDueDates` |
+| `service/db/stats.go` | `recordDailyStat`, `acceptDailyStat`, `GetTodaySessionInfo` (today's answers over words, components and mnemonic scenes), `GetDailyStatsHistory`, `GetWordStats`, `AdvanceDueDates` |
 | `service/db/hanzi.go` | Hanzi decomposition queries, zh-text translation lookups, `StoreTranslationForZhChar` |
 | `service/db/components.go` | Component (hanzi) core CRUD/progress, `GetNextComponentCard`, `GetComponentList` |
 | `service/db/components_hmm.go` | Component HMM mnemonic scene storage |

@@ -370,7 +370,7 @@ func (s *Store) GetWordCountByDueDate(ctx context.Context, userID int64, tags []
 	return result, rows.Err()
 }
 
-// sm2PrevState is the internal JSON encoding for SaveSM2PrevState.
+// sm2PrevState is the internal JSON encoding for saveSM2PrevState.
 type sm2PrevState struct {
 	Easiness          float64 `json:"ef"`
 	Repetitions       int     `json:"reps"`
@@ -611,9 +611,4 @@ func (s *Store) MakeWordsWrongTodayDue(ctx context.Context, userID int64) (int, 
 	}
 	n, _ := res.RowsAffected()
 	return int(n), nil
-}
-
-// RecordAnswerTimestamps runs recordAnswerTimestamps outside a transaction.
-func (s *Store) RecordAnswerTimestamps(ctx context.Context, wordID int64, correct bool) error {
-	return recordAnswerTimestamps(ctx, s.db, wordID, correct)
 }

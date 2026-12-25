@@ -138,9 +138,11 @@ func TestAnswerWrites(t *testing.T) {
 			Correct: 7, Attempts: 10, Known: 4, Lapses: 1, LapseRun: 1, AttemptedToday: true, WrongStamped: true,
 			DrillFlag: true, Buckets: none}},
 
+		// New progress ends the chance to accept the wrong answer. The accept
+		// would go back to the state before it and lose the match answer.
 		{"quiz wrong, then match", "always", []step{quizWrong, match(true)}, savedAnswer{
 			Correct: 8, Attempts: 12, Known: 4, Lapses: 2, LapseRun: 2, AttemptedToday: true, WrongStamped: true,
-			Pending: true, Pin: pin, DrillFlag: true,
+			Pin: pin, DrillFlag: true,
 			Buckets: bucket(1, 1), DayAttempts: 1, DayMistakes: 1}},
 		{"quiz wrong, then match without progress", "never", []step{quizWrong, match(true)}, savedAnswer{
 			Correct: 7, Attempts: 11, Known: 4, Lapses: 2, LapseRun: 2, AttemptedToday: true, WrongStamped: true,
@@ -199,6 +201,28 @@ func allowWrite(t *testing.T, s *db.Store) {
 	}
 }
 
+// Wrong answer (1st attempt), match game (2nd), accept: the accept used to go
+// back to the state before the wrong answer, so one attempt was lost.
+func TestAcceptCorrect_AfterMatchAnswerKeepsAttempts(t *testing.T) {
+	s := openTestDB(t)
+	r := newRouter(s)
+	id := seedReviewWord(t, s, "记住", "remember", 0)
+	do(t, r, "POST", "/api/quiz/answer", map[string]any{"word_id": id, "mode": "zh_to_transl", "answer": "remembr"})
+	do(t, r, "POST", "/api/quiz/match-answer", map[string]any{"zh_word_id": id, "correct": true})
+
+	rec := do(t, r, "POST", "/api/quiz/accept-correct", map[string]any{"word_id": id, "mode": "zh_to_transl"})
+	if rec.Code != http.StatusNotFound {
+		t.Errorf("accept after a match answer: status = %d, want 404 (body: %s)", rec.Code, rec.Body)
+	}
+	p, err := s.GetSM2Progress(context.Background(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.TotalAttempts != 2 || p.TotalCorrect != 1 {
+		t.Errorf("counters = %d/%d, want 1/2", p.TotalCorrect, p.TotalAttempts)
+	}
+}
+
 // An answer is saved completely or not at all (issue #705). A failed write
 // gives a 500, and the learner can send the same answer again.
 func TestAnswer_FailedWriteSavesNothing(t *testing.T) {
@@ -216,6 +240,8 @@ func TestAnswer_FailedWriteSavesNothing(t *testing.T) {
 		{"correct answer, daily stats", "always", nil, "/api/quiz/answer", quiz("remember"), "INSERT ON daily_stats"},
 		{"accept, answer buckets", "always", quiz("xyz"), "/api/quiz/accept-correct", quiz(""), "UPDATE ON answer_stats_monthly"},
 		{"accept, daily stats", "always", quiz("xyz"), "/api/quiz/accept-correct", quiz(""), "UPDATE ON daily_stats"},
+		{"match, prev_state", "always", quiz("xyz"), "/api/quiz/match-answer", map[string]any{"correct": true}, "UPDATE OF prev_state ON sm2_progress"},
+		{"match, timestamps", "never", nil, "/api/quiz/match-answer", map[string]any{"correct": false}, "UPDATE OF last_attempt_at ON sm2_progress"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

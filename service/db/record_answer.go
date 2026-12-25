@@ -22,7 +22,7 @@ const (
 
 // answerWrites lists the writes of one answer.
 type answerWrites struct {
-	progress   bool // SM-2 progress
+	progress   bool // SM-2 progress. Without encounter it also clears prev_state.
 	firstTry   bool // known_correct_count
 	lapses     bool // lapse counters and leech warning
 	timestamps bool // last_attempt_at, last_wrong_at, first_seen_at
@@ -86,21 +86,23 @@ func (s *Store) RecordAnswer(ctx context.Context, a AnswerRecord) (AnswerOutcome
 			return out, err
 		}
 	}
-	if writes.encounter {
-		if a.Correct {
-			err = endEncounter(ctx, tx, a.WordID)
-		} else {
-			err = saveSM2PrevState(ctx, tx, a.WordID, out.Prev)
-			// Under advance-only-if-known/success a wrong answer does not move the
-			// cycle position. Pin the mode just shown, else a tier change from this
-			// answer selects a different mode next time (issue #400).
-			if err == nil && a.PinCycleMode {
-				err = saveCyclePinMode(ctx, tx, a.WordID, a.Mode)
-			}
+	switch {
+	case writes.encounter && a.Correct:
+		err = endEncounter(ctx, tx, a.WordID)
+	case writes.encounter:
+		err = saveSM2PrevState(ctx, tx, a.WordID, out.Prev)
+		// Under advance-only-if-known/success a wrong answer does not move the
+		// cycle position. Pin the mode just shown, else a tier change from this
+		// answer selects a different mode next time (issue #400).
+		if err == nil && a.PinCycleMode {
+			err = saveCyclePinMode(ctx, tx, a.WordID, a.Mode)
 		}
-		if err != nil {
-			return out, fmt.Errorf("record answer: %w", err)
-		}
+	case writes.progress:
+		// An accept of an older wrong answer would overwrite the new progress.
+		err = clearSM2PrevState(ctx, tx, a.WordID)
+	}
+	if err != nil {
+		return out, fmt.Errorf("record answer: %w", err)
 	}
 	if writes.buckets && len(a.Buckets) > 0 {
 		if err := recordAnswerBuckets(ctx, tx, a.UserID, a.WordID, a.Buckets, a.Correct); err != nil {
@@ -131,10 +133,11 @@ func recordProgress(ctx context.Context, q querier, a AnswerRecord, writes answe
 	updated := sm2.ProcessAnswer(*progress, a.Correct)
 
 	if writes.firstTry && a.Correct {
-		// Without a wrong answer in this encounter, the word is known.
+		// Without a wrong answer in this encounter, the word is known. A match
+		// answer clears prev_state, but the pin stays until the encounter ends.
 		var open bool
 		if err := q.QueryRowContext(ctx,
-			`SELECT COALESCE(prev_state, '') <> '' FROM sm2_progress WHERE word_id = ?`, a.WordID).Scan(&open); err != nil {
+			`SELECT COALESCE(prev_state, '') <> '' OR COALESCE(cycle_pin_mode, '') <> '' FROM sm2_progress WHERE word_id = ?`, a.WordID).Scan(&open); err != nil {
 			return fmt.Errorf("record answer: read encounter: %w", err)
 		}
 		if !open {

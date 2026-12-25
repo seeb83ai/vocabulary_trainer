@@ -50,8 +50,6 @@ type WordStore interface {
 // QuizStore: SM-2 progress, confusion pairs, and daily stats.
 type QuizStore interface {
 	GetSM2Progress(ctx context.Context, wordID int64) (*models.SM2Progress, error)
-	UpdateSM2Progress(ctx context.Context, p models.SM2Progress) error
-	RecordAnswerTimestamps(ctx context.Context, wordID int64, correct bool) error
 	RecordAnswer(ctx context.Context, a AnswerRecord) (AnswerOutcome, error)
 	AcceptAnswer(ctx context.Context, a AnswerRecord) (AnswerOutcome, error)
 	IsLearningNewWord(ctx context.Context, userID, wordID int64) (bool, error)

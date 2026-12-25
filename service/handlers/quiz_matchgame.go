@@ -2,8 +2,9 @@ package handlers
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
-	"log"
+	"errors"
 	"math/rand"
 	"net/http"
 	"strconv"
@@ -359,38 +360,26 @@ func (h *QuizHandler) MatchAnswer(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "word not found")
 		return
 	}
+	source := db.SourceMatch
 	if !updateProgress {
-		if err := h.Store.RecordAnswerTimestamps(r.Context(), req.ZhWordID, req.Correct); err != nil {
-			log.Printf("match-answer: RecordAnswerTimestamps word %d: %v", req.ZhWordID, err)
-		}
-		writeJSON(w, http.StatusOK, models.AnswerResponse{Correct: req.Correct, ZhText: zhWord.ZhText, Pinyin: zhWord.Pinyin})
+		source = db.SourceMatchNoProgress
+	}
+	saved, err := h.Store.RecordAnswer(r.Context(), db.AnswerRecord{
+		UserID: userID, WordID: req.ZhWordID, Correct: req.Correct, Source: source,
+	})
+	if errors.Is(err, sql.ErrNoRows) {
+		writeError(w, http.StatusNotFound, "progress not found")
 		return
 	}
-
-	progress, err := h.Store.GetSM2Progress(r.Context(), req.ZhWordID)
 	if err != nil {
 		internalError(w, err)
 		return
 	}
-	if progress == nil {
-		writeError(w, http.StatusNotFound, "progress not found")
+	if !updateProgress {
+		writeJSON(w, http.StatusOK, models.AnswerResponse{Correct: req.Correct, ZhText: zhWord.ZhText, Pinyin: zhWord.Pinyin})
 		return
 	}
-
-	updated := sm2.ProcessAnswer(*progress, req.Correct)
-
-	if err := h.Store.UpdateSM2Progress(r.Context(), updated); err != nil {
-		internalError(w, err)
-		return
-	}
-	// Deliberately does NOT call h.Store.RecordAnswerTimestamps: last_attempt_at/
-	// last_wrong_at exist purely to drive the "newest"/"last mistakes"
-	// match-game repeat-avoidance rules (see RecordAnswerTimestamps and
-	// GetLastMistakesForGame) and must only reflect real training answers
-	// (quiz.go's Answer handler). Stamping them here would let a word answered
-	// inside the match-game immediately re-satisfy its own repeat-avoidance
-	// check and reappear in the very next round without ever being answered
-	// in regular training (issue #449).
+	updated := saved.Updated
 
 	writeJSON(w, http.StatusOK, models.AnswerResponse{
 		Correct:       req.Correct,
