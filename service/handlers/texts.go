@@ -17,32 +17,11 @@ import (
 // maxTextTopicRunes caps the topic a learner types for a reading text.
 const maxTextTopicRunes = 100
 
-type textsStore interface {
-	traditionalStore
-	CreateText(ctx context.Context, userID int64, spec models.Text) (int64, error)
-	GetText(ctx context.Context, userID, id int64) (*models.Text, error)
-	ListTexts(ctx context.Context, userID int64, opts db.TextListOptions) ([]models.Text, error)
-	DeleteText(ctx context.Context, userID, id int64) (bool, error)
-	RetryText(ctx context.Context, userID, id int64) (bool, error)
-	MarkTextRead(ctx context.Context, userID, id int64) (bool, error)
-	CountTextsToday(ctx context.Context, userID int64) (int, error)
-	HasGeneratingText(ctx context.Context, userID int64) (bool, error)
-	GetSentenceVocab(ctx context.Context, userID int64, tags []string, focus string, even bool, maxFocus int, usage string) (*db.SentenceVocab, error)
-	GetKnownVocab(ctx context.Context, userID int64) (*db.SentenceVocab, error)
-	LookupPinyin(ctx context.Context, simplified string) (string, error)
-	LookupDictionaryBatch(ctx context.Context, texts, langs []string) (map[string]map[string][]string, error)
-	ChineseForms(ctx context.Context, text string) (simplified, traditional string, err error)
-	translationCandidateStore
-	GetTextSubtitleModes(ctx context.Context, userID int64) (pinyin, translation string, err error)
-	SetTextSubtitleModes(ctx context.Context, userID int64, pinyin, translation string) error
-	GetUserSettings(ctx context.Context, userID int64) (*models.UserSettings, error)
-}
-
 // TextsHandler serves the reading texts: generated Chinese texts from the
 // learner's known words, with sentence audio made by the TextWorker.
 // DailyLimit caps the texts a learner creates per day (0: no limit).
 type TextsHandler struct {
-	Store      textsStore
+	Store      *db.Store
 	LLM        *LLMHandler
 	Worker     *TextWorker
 	DailyLimit int

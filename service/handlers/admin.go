@@ -2,12 +2,13 @@ package handlers
 
 import (
 	"net/http"
+	"vocabulary_trainer/db"
 )
 
 // AdminHandler serves cross-user usage insights. Every route using it must
 // be gated behind RequireAdmin.
 type AdminHandler struct {
-	Store adminStore
+	Store *db.Store
 }
 
 // Overview handles GET /api/admin/overview. The optional exclude_seed=1

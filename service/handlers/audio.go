@@ -11,13 +11,14 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+	"vocabulary_trainer/db"
 	"vocabulary_trainer/tts"
 
 	"github.com/go-chi/chi/v5"
 )
 
 type AudioHandler struct {
-	Store    audioStore
+	Store    *db.Store
 	AudioDir string // absolute path where MP3 files are stored, e.g. /data/audio
 	// Synth synthesises speech for the given text. Defaults to tts.Synthesize
 	// when nil; overridable in tests to exercise the failure path.

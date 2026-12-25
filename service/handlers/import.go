@@ -6,12 +6,13 @@ import (
 	"net/http"
 	"strings"
 	"unicode/utf8"
+	"vocabulary_trainer/db"
 	"vocabulary_trainer/models"
 )
 
 // ImportHandler handles cross-user word import from the shared library user (user_id=1).
 type ImportHandler struct {
-	Store  importStore
+	Store  *db.Store
 	Worker *ImportWorker
 }
 
@@ -50,7 +51,7 @@ var dictLangs = []string{"en", "de"}
 
 // dictionaryTranslations looks up every cedict_entries definition for
 // zhText across dictLangs, keyed by language.
-func dictionaryTranslations(ctx context.Context, store importStore, zhText string) (map[string][]string, error) {
+func dictionaryTranslations(ctx context.Context, store *db.Store, zhText string) (map[string][]string, error) {
 	translations := map[string][]string{}
 	for _, lang := range dictLangs {
 		defs, err := store.LookupDictionary(ctx, zhText, lang)

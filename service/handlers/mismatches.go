@@ -2,11 +2,12 @@ package handlers
 
 import (
 	"net/http"
+	"vocabulary_trainer/db"
 	"vocabulary_trainer/models"
 )
 
 type MismatchesHandler struct {
-	Store mismatchesStore
+	Store *db.Store
 }
 
 func (h *MismatchesHandler) List(w http.ResponseWriter, r *http.Request) {

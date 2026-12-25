@@ -13,7 +13,7 @@ import (
 
 // SettingsHandler serves GET/PATCH /api/settings and PUT /api/settings/api-keys.
 type SettingsHandler struct {
-	store  settingsStore
+	store  *db.Store
 	secret []byte
 	// LLMAllowedHosts (LLM_ALLOWED_HOSTS) lists the non-public host:port
 	// endpoints users may set as their local LLM URL.
