@@ -47,6 +47,7 @@ func (h *SettingsHandler) Get(w http.ResponseWriter, r *http.Request) {
 }
 
 // Patch handles PATCH /api/settings — updates language prefs and quiz mode settings.
+// Fields that the body omits keep their stored value.
 func (h *SettingsHandler) Patch(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		PrimaryLang                      string   `json:"primary_lang"`
@@ -117,6 +118,22 @@ func (h *SettingsHandler) Patch(w http.ResponseWriter, r *http.Request) {
 		MaxTranslationsShown             int      `json:"max_translations_shown"`
 		TranslationHideUnranked          bool     `json:"translation_hide_unranked"`
 		TranslationUserOrder             string   `json:"translation_user_order"`
+	}
+	// Fill req with the stored settings first: decoding the body leaves the
+	// fields that it omits unchanged.
+	current, _, _, _, err := h.store.GetUserSettingsRaw(r.Context(), UserIDFromContext(r.Context()))
+	if err != nil {
+		internalError(w, err)
+		return
+	}
+	stored, err := json.Marshal(current)
+	if err != nil {
+		internalError(w, err)
+		return
+	}
+	if err := json.Unmarshal(stored, &req); err != nil {
+		internalError(w, err)
+		return
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid JSON")
@@ -221,7 +238,7 @@ func (h *SettingsHandler) Patch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Resolve max_new_words_per_day: nil means field was omitted → keep stored value.
+	// Resolve max_new_words_per_day: nil means null was sent → keep stored value.
 	var resolvedMaxNew int
 	if req.MaxNewWordsPerDay == nil {
 		if existing, err := h.store.GetUserSettings(r.Context(), UserIDFromContext(r.Context())); err == nil {
@@ -257,8 +274,8 @@ func (h *SettingsHandler) Patch(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "baseline_accuracy_value must be between 0 and 100")
 		return
 	}
-	// leech_threshold and the lapsed baseline: nil means field was omitted →
-	// keep stored value.
+	// leech_threshold and the lapsed baseline: nil means null was sent → keep
+	// stored value.
 	resolvedLeechThreshold, resolvedLapsedEnabled, resolvedLapsedValue := 5, true, 10
 	if req.LeechThreshold == nil || req.BaselineLapsedEnabled == nil || req.BaselineLapsedValue == nil {
 		if existing, err := h.store.GetUserSettings(r.Context(), UserIDFromContext(r.Context())); err == nil {
@@ -288,16 +305,15 @@ func (h *SettingsHandler) Patch(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "sentence_blank_ratio must be between 0 and 100")
 		return
 	}
-	// 0/omitted (e.g. a partial PATCH that doesn't touch this field) falls
-	// back to the default rather than storing a nonsensical "show 0" value.
+	// 0 falls back to the default rather than storing a nonsensical "show 0"
+	// value.
 	resolvedMaxTranslationsShown := req.MaxTranslationsShown
 	if resolvedMaxTranslationsShown < 1 {
 		resolvedMaxTranslationsShown = 3
 	}
 
-	// Resolve gamification_enabled: nil means the field was omitted (as every
-	// settings.js save button except Gamification's currently does) → keep
-	// the stored value instead of resetting it to false.
+	// Resolve gamification_enabled: nil means null was sent → keep the stored
+	// value.
 	var resolvedGamificationEnabled bool
 	if req.GamificationEnabled == nil {
 		if existing, err := h.store.GetUserSettings(r.Context(), UserIDFromContext(r.Context())); err == nil {
@@ -307,7 +323,7 @@ func (h *SettingsHandler) Patch(w http.ResponseWriter, r *http.Request) {
 		resolvedGamificationEnabled = *req.GamificationEnabled
 	}
 
-	// Omitted by older clients → keep the stored value.
+	// nil means null was sent → keep the stored value.
 	resolvedMatchGameShowSummary := true
 	if req.MatchGameShowSummary == nil {
 		if existing, err := h.store.GetUserSettings(r.Context(), UserIDFromContext(r.Context())); err == nil {

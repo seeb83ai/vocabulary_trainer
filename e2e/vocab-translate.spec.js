@@ -4,9 +4,7 @@ import { BASE_URL, ADMIN_EMAIL, ADMIN_PASSWORD } from './global-setup.js';
 import { captureForPR } from './helpers/screenshot.js';
 import { openAuthModal } from './helpers/auth.js';
 
-// PATCH /api/settings replaces the whole settings row, so swapping just the
-// language pair means round-tripping the current settings with those two
-// fields overridden (mirrors the pattern in gamification.spec.js).
+// Sends the current settings back with the two languages changed.
 async function setLangs(page, primaryLang, secondaryLang) {
   const current = await (await page.request.get(`${BASE_URL}/api/settings`)).json();
   const res = await page.request.patch(`${BASE_URL}/api/settings`, {

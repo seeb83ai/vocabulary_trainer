@@ -756,9 +756,7 @@ document.getElementById('component-coverage-threshold')?.addEventListener('input
 // ── Auto-save ────────────────────────────────────────────────────────────────
 // Every settings card except Change Password and API Keys (both security-
 // sensitive, explicit-submit flows) saves automatically as the user edits it.
-// Whatever field changed, the full settings payload is sent — the PATCH
-// handler treats most fields as plain (non-pointer) values that get zeroed
-// out if omitted, so a partial payload would silently wipe unrelated settings.
+// Whatever field changed, the full settings payload is sent.
 
 function buildFullSettingsPayload() {
   return {
