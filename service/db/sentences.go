@@ -132,8 +132,7 @@ func (s *Store) getSentenceCandidates(ctx context.Context, userID int64) ([]mode
 	return out, rows.Err()
 }
 
-// getKnownWordSet returns the user's zh words that have been reviewed at
-// least once (total_attempts > 0), excluding sentence-tagged rows — this is
+// getKnownWordSet returns the user's known zh words (see knownWords) — this is
 // the segmentation dictionary used to decide sentence eligibility.
 func (s *Store) getKnownWordSet(ctx context.Context, userID int64) (map[string]int64, error) {
 	words, err := s.knownWords(ctx, userID, nil)
