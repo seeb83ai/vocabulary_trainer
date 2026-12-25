@@ -24,7 +24,7 @@ const defaultAnkiMaxBytes = 50 << 20
 // AnkiHandler imports Anki deck exports (.apkg). Parse reads the file and
 // returns its notes for the review list; the browser keeps them.
 type AnkiHandler struct {
-	Store ankiStore
+	Store *db.Store
 	Audio *AudioHandler
 	// MaxBytes / MaxRows bound the upload; zero means use the package defaults.
 	MaxBytes int64

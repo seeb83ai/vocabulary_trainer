@@ -18,7 +18,7 @@ import (
 )
 
 type QuizHandler struct {
-	Store quizStore
+	Store *db.Store
 }
 
 // Langs returns the distinct translation languages available in the database.

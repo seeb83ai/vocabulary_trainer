@@ -24,7 +24,7 @@ const (
 )
 
 type UploadCSVHandler struct {
-	Store uploadCSVStore
+	Store *db.Store
 	Audio *AudioHandler
 	// MaxBytes / MaxRows bound the upload; zero means use the package defaults.
 	MaxBytes int64
@@ -333,7 +333,7 @@ func (h *UploadCSVHandler) UploadCSV(w http.ResponseWriter, r *http.Request) {
 // its traditional form, and a variant of a word the learner has (花（动词）
 // for 花 (动词)) takes that word's spelling (issue #631). existing maps
 // match keys to texts and gets the new word.
-func canonicalZhText(ctx context.Context, store uploadCSVStore, existing map[string]string, zhText string) (string, string) {
+func canonicalZhText(ctx context.Context, store *db.Store, existing map[string]string, zhText string) (string, string) {
 	traditional := ""
 	if simp, trad, err := store.ChineseForms(ctx, zhText); err != nil {
 		log.Printf("import ChineseForms %q: %v", zhText, err)

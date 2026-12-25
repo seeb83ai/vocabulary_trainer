@@ -19,7 +19,7 @@ the next.
 | 11 | Quiz-answer seams | 5.1, 5.2, 5.3 | — |
 | 12 | Tier single-source | 5.4 | — |
 | 13 | Training-init + card scheduler | 5.5, 5.6 | 11 |
-| 14 | Split Store into sub-stores | 5.7 | 13 |
+| 14 | Split Store into sub-stores (reversed in #706) | 5.7 | 13 |
 | 15 | Test coverage | 6.1, 6.2, 6.3, 6.4 | — |
 
 Only 13→11 and 14→13 are hard dependencies; everything else can be reordered freely.

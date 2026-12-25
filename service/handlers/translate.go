@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"vocabulary_trainer/db"
 
 	"github.com/mozillazg/go-pinyin"
 )
@@ -20,7 +21,7 @@ var deepLHTTPClient = &http.Client{Timeout: 30 * time.Second}
 type TranslateHandler struct {
 	APIKey          string
 	TargetLang      string
-	Store           translateStore
+	Store           *db.Store
 	SettingsHandler *SettingsHandler // may be nil when auth is disabled
 	// BaseURL overrides the DeepL API endpoint. Empty uses the real DeepL
 	// endpoints (selected by API key suffix); tests point it at a local

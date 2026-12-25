@@ -11,7 +11,6 @@ import (
 	"time"
 	"vocabulary_trainer/db"
 	"vocabulary_trainer/llm"
-	"vocabulary_trainer/models"
 	"vocabulary_trainer/tts"
 )
 
@@ -23,18 +22,6 @@ const (
 	textTTSBackoff     = 30 * time.Second
 )
 
-type textWorkerStore interface {
-	ListTextGenerateJobs(ctx context.Context) ([]db.TextJob, error)
-	GetText(ctx context.Context, userID, id int64) (*models.Text, error)
-	GetSentenceVocab(ctx context.Context, userID int64, tags []string, focus string, even bool, maxFocus int, usage string) (*db.SentenceVocab, error)
-	SaveTextResult(ctx context.Context, textID int64, title string, titleTr map[string]string, sentences []models.TextSentence, wordIDs []int64) error
-	FailText(ctx context.Context, textID int64, errMsg string) error
-	NextTextTTSJob(ctx context.Context, now time.Time) (*db.TextJob, error)
-	RescheduleTextTTSJob(ctx context.Context, jobID int64, attempts int, next time.Time) error
-	FinishTextTTSJob(ctx context.Context, job db.TextJob, ok bool) error
-	GetUserRole(ctx context.Context, userID int64) (string, error)
-}
-
 // TextWorker runs the jobs of reading texts: it generates queued texts with
 // the LLM, then makes the sentence audio with TTS, one call per Interval for
 // all users. The jobs live in the database, so Run resumes them after a
@@ -42,7 +29,7 @@ type textWorkerStore interface {
 // the handler hands its client over with UseClient; a resumed job without it
 // uses ServerLLM (plus or admin users only) or fails with a hint to retry.
 type TextWorker struct {
-	store     textWorkerStore
+	store     *db.Store
 	ServerLLM llm.Client
 	Synth     func(text string) ([]byte, error)
 	AudioDir  string
@@ -55,7 +42,7 @@ type TextWorker struct {
 	wake    chan struct{}
 }
 
-func NewTextWorker(store textWorkerStore, serverLLM llm.Client, audioDir string) *TextWorker {
+func NewTextWorker(store *db.Store, serverLLM llm.Client, audioDir string) *TextWorker {
 	return &TextWorker{
 		store: store, ServerLLM: serverLLM, Synth: tts.Synthesize, AudioDir: audioDir,
 		Now: time.Now, Interval: textTTSInterval,

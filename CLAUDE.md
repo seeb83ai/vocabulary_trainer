@@ -141,6 +141,9 @@ Keep `README.md` short: pitch, quick start, one-line feature list, links. Put de
 
 - **No extra abstractions.** Don't add interfaces, wrapper types, middleware layers, or utility helpers
   unless they are used in at least two places.
+- **Handlers use `*db.Store` directly.** Do not declare an interface for the store or for a part of it (issue #706).
+  Exception: a function whose test needs a fake store, for example `componentIniter` in `words.go`. For a failed read
+  or write, change the test database with `ExecForTest` (see `record_answer_test.go`).
 - Match the style of the surrounding code exactly (package layout, error handling pattern, SQL style).
 - SQL queries stay in `service/db/` — no SQL anywhere else. Each file in that package owns a logical domain (see File map).
 - All datetime columns are scanned as `string` and parsed with `parseDateTime()` — never scan directly into `time.Time`.

@@ -120,7 +120,7 @@ func (h *ComponentHandler) SaveCompScene(w http.ResponseWriter, r *http.Request)
 }
 
 type ComponentHandler struct {
-	Store componentStore
+	Store *db.Store
 }
 
 // componentToSM2 adapts a ComponentProgress (which has no streak-bonus or

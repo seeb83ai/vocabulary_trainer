@@ -18,11 +18,11 @@ const importChunkSize = 200
 // skipped (or tagged), so nothing is imported twice, but the finished job's
 // imported/tagged/skipped counters then only describe the last run.
 type ImportWorker struct {
-	store importStore
+	store *db.Store
 	wake  chan struct{}
 }
 
-func NewImportWorker(store importStore) *ImportWorker {
+func NewImportWorker(store *db.Store) *ImportWorker {
 	return &ImportWorker{store: store, wake: make(chan struct{}, 1)}
 }
 
