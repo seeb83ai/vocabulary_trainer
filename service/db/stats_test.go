@@ -37,7 +37,7 @@ func TestRecordDailyStat_UserIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := s.RecordDailyStat(ctx, int64(2), true); err != nil {
+	if _, err := recordDailyStat(ctx, s.db, int64(2), true); err != nil {
 		t.Fatal(err)
 	}
 
@@ -155,13 +155,13 @@ func TestRecordDailyStat_IncrementsCounts(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := s.RecordDailyStat(ctx, int64(2), true); err != nil {
+	if _, err := recordDailyStat(ctx, s.db, int64(2), true); err != nil {
 		t.Fatalf("RecordDailyStat(correct): %v", err)
 	}
-	if _, err := s.RecordDailyStat(ctx, int64(2), true); err != nil {
+	if _, err := recordDailyStat(ctx, s.db, int64(2), true); err != nil {
 		t.Fatalf("RecordDailyStat(correct): %v", err)
 	}
-	if _, err := s.RecordDailyStat(ctx, int64(2), false); err != nil {
+	if _, err := recordDailyStat(ctx, s.db, int64(2), false); err != nil {
 		t.Fatalf("RecordDailyStat(wrong): %v", err)
 	}
 
@@ -193,7 +193,7 @@ func TestRecordDailyStat_StreakResets(t *testing.T) {
 
 	// wrong, correct, correct, wrong, correct
 	for _, correct := range []bool{false, true, true, false, true} {
-		if _, err := s.RecordDailyStat(ctx, int64(2), correct); err != nil {
+		if _, err := recordDailyStat(ctx, s.db, int64(2), correct); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -273,7 +273,7 @@ func TestGetTodaySessionInfo_WithData(t *testing.T) {
 	}
 
 	// Record a daily stat (1 correct answer).
-	if _, err := s.RecordDailyStat(ctx, int64(2), true); err != nil {
+	if _, err := recordDailyStat(ctx, s.db, int64(2), true); err != nil {
 		t.Fatal(err)
 	}
 
@@ -298,7 +298,7 @@ func TestGetTodaySessionInfo_CountsComponentAnswers(t *testing.T) {
 	s := openTestDB(t)
 	ctx := context.Background()
 
-	if _, err := s.RecordDailyStat(ctx, int64(2), true); err != nil {
+	if _, err := recordDailyStat(ctx, s.db, int64(2), true); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.RecordComponentStat(ctx, int64(2), true); err != nil {
@@ -356,13 +356,13 @@ func TestAcceptDailyStat_UndoesMistake(t *testing.T) {
 	s := openTestDB(t)
 	ctx := context.Background()
 
-	if _, err := s.RecordDailyStat(ctx, int64(2), true); err != nil {
+	if _, err := recordDailyStat(ctx, s.db, int64(2), true); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.RecordDailyStat(ctx, int64(2), false); err != nil {
+	if _, err := recordDailyStat(ctx, s.db, int64(2), false); err != nil {
 		t.Fatal(err)
 	}
-	streak, err := s.AcceptDailyStat(ctx, int64(2))
+	streak, err := acceptDailyStat(ctx, s.db, int64(2))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -385,7 +385,7 @@ func TestAcceptDailyStat_NoRowToday(t *testing.T) {
 	s := openTestDB(t)
 	ctx := context.Background()
 
-	if _, err := s.AcceptDailyStat(ctx, int64(2)); err != nil {
+	if _, err := acceptDailyStat(ctx, s.db, int64(2)); err != nil {
 		t.Fatal(err)
 	}
 	attempts, mistakes, _, err := s.GetTodaySessionInfo(ctx, int64(2))
@@ -514,7 +514,7 @@ func TestGetWordsImprovedToday_NoPriorDay_ReturnsZero(t *testing.T) {
 	s := openTestDB(t)
 	ctx := context.Background()
 	seedWord(t, s, "猫", "", []string{"cat"})
-	if _, err := s.RecordDailyStat(ctx, int64(2), true); err != nil {
+	if _, err := recordDailyStat(ctx, s.db, int64(2), true); err != nil {
 		t.Fatal(err)
 	}
 
@@ -792,7 +792,7 @@ func TestRecordDailyStat_BucketExcludesKnownWords(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := s.RecordDailyStat(ctx, int64(2), true); err != nil {
+	if _, err := recordDailyStat(ctx, s.db, int64(2), true); err != nil {
 		t.Fatal(err)
 	}
 

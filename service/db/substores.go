@@ -51,6 +51,9 @@ type WordStore interface {
 type QuizStore interface {
 	GetSM2Progress(ctx context.Context, wordID int64) (*models.SM2Progress, error)
 	UpdateSM2Progress(ctx context.Context, p models.SM2Progress) error
+	RecordAnswerTimestamps(ctx context.Context, wordID int64, correct bool) error
+	RecordAnswer(ctx context.Context, a AnswerRecord) (AnswerOutcome, error)
+	AcceptAnswer(ctx context.Context, a AnswerRecord) (AnswerOutcome, error)
 	IsLearningNewWord(ctx context.Context, userID, wordID int64) (bool, error)
 	SkipWord(ctx context.Context, userID, wordID int64, days int) error
 	AcknowledgeWord(ctx context.Context, userID, wordID int64) error
@@ -73,17 +76,7 @@ type QuizStore interface {
 	GetHardestWordsForGame(ctx context.Context, userID int64, count int) ([]models.MatchGameWord, error)
 	GetLastMistakesForGame(ctx context.Context, userID int64, count int) ([]models.MatchGameWord, error)
 	MarkWordsShownInGame(ctx context.Context, userID int64, wordIDs []int64, mode string) error
-	RecordAnswerTimestamps(ctx context.Context, wordID int64, correct bool) error
-	RecordAnswerBuckets(ctx context.Context, userID, wordID int64, buckets []string, correct bool) error
-	AcceptAnswerBuckets(ctx context.Context, userID, wordID int64, buckets []string) error
-	SaveSM2PrevState(ctx context.Context, wordID int64, p models.SM2Progress) error
-	GetSM2PrevState(ctx context.Context, wordID int64) (*models.SM2Progress, error)
-	ClearSM2PrevState(ctx context.Context, wordID int64) error
-	SaveCyclePinMode(ctx context.Context, wordID int64, mode string) error
 	GetCyclePinMode(ctx context.Context, wordID int64) (string, error)
-	ClearCyclePinMode(ctx context.Context, wordID int64) error
-	RecordDailyStat(ctx context.Context, userID int64, correct bool) (int, error)
-	AcceptDailyStat(ctx context.Context, userID int64) (int, error)
 	EnsureDueTodaySnapshot(ctx context.Context, userID int64) (int, error)
 	RecordTrainingTime(ctx context.Context, userID int64, seconds int) error
 	GetDailyStatsHistory(ctx context.Context, userID int64) ([]models.DailyStat, error)
@@ -94,7 +87,6 @@ type QuizStore interface {
 	FlagDifficultWords(ctx context.Context, userID int64, count int) (int, error)
 	GetWordsWrongToday(ctx context.Context, userID int64, langs []string) ([]models.WrongTodayWord, error)
 	MakeWordsWrongTodayDue(ctx context.Context, userID int64) (int, error)
-	ClearDrillFlag(ctx context.Context, wordID int64) error
 	ClearAllDrillFlags(ctx context.Context, userID int64) error
 	CountDrillFlags(ctx context.Context, userID int64) (int, error)
 	GetWordsImprovedToday(ctx context.Context, userID int64) (int, error)

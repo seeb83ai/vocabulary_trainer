@@ -70,7 +70,7 @@ func TestTierBoundaries_DailyStatBuckets(t *testing.T) {
 	for _, c := range tierBoundaryCases {
 		t.Run(c.name, func(t *testing.T) {
 			setTierProgress(t, s, id, c.correct, c.attempts, c.bonus, c.learning)
-			if _, err := s.RecordDailyStat(ctx, 2, true); err != nil {
+			if _, err := recordDailyStat(ctx, s.db, 2, true); err != nil {
 				t.Fatal(err)
 			}
 			hist, err := s.GetDailyStatsHistory(ctx, 2)

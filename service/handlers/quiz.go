@@ -12,7 +12,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 	"vocabulary_trainer/db"
 	"vocabulary_trainer/models"
 	"vocabulary_trainer/sm2"
@@ -503,101 +502,19 @@ func (h *QuizHandler) Answer(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	progress, err := h.Store.GetSM2Progress(r.Context(), req.WordID)
-	if err != nil {
-		internalError(w, err)
-		return
-	}
-	if progress == nil {
+	rec := answerRecord(UserIDFromContext(r.Context()), req.WordID, req.Mode, req.Drill, userSettings)
+	rec.Correct = correct
+	rec.Buckets = answerBuckets(req.Mode, req.PinyinSeen, req.AudioPlayed, req.PlayPressed, zhWord, userSettings)
+	saved, err := h.Store.RecordAnswer(r.Context(), rec)
+	if errors.Is(err, sql.ErrNoRows) {
 		writeError(w, http.StatusNotFound, "progress not found")
 		return
 	}
-	prevTier := sm2.ClassifyTier(*progress).String()
-
-	// A word with no pending prev_state has not been answered wrong yet in
-	// this encounter, so a correct answer now is "known" — correct on the
-	// first try. Checked before UpdateSM2Progress so it reflects the state
-	// coming into this answer, not any state this request is about to write.
-	prevBeforeAnswer, prevErr := h.Store.GetSM2PrevState(r.Context(), req.WordID)
-	if prevErr != nil {
-		log.Printf("answer: GetSM2PrevState word %d: %v", req.WordID, prevErr)
-	}
-	firstTry := prevErr == nil && prevBeforeAnswer == nil
-
-	updated := sm2.ProcessAnswer(*progress, correct)
-	if correct && firstTry {
-		updated.KnownCorrectCount++
-	}
-	// Lapse tracking judges the state coming into this answer (due, New
-	// bucket, last attempt), not the state ProcessAnswer just computed.
-	leechLapses := 0
-	if !req.Drill {
-		if reviewed, counted := sm2.RecordReview(*progress, correct, time.Now()); counted {
-			updated.Lapses, updated.ConsecutiveLapses = reviewed.Lapses, reviewed.ConsecutiveLapses
-			threshold := 5
-			if userSettings != nil {
-				threshold = userSettings.LeechThreshold
-			}
-			if !correct && threshold > 0 && updated.ConsecutiveLapses%threshold == 0 {
-				leechLapses = updated.ConsecutiveLapses
-			}
-		}
-	}
-	graduated := progress.LearningNewWord && !updated.LearningNewWord
-
-	if err := h.Store.UpdateSM2Progress(r.Context(), updated); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			writeError(w, http.StatusNotFound, "word not found")
-			return
-		}
+	if err != nil {
 		internalError(w, err)
 		return
 	}
-
-	ctx := r.Context()
-	if err := h.Store.RecordAnswerTimestamps(ctx, req.WordID, correct); err != nil {
-		log.Printf("answer: RecordAnswerTimestamps word %d: %v", req.WordID, err)
-	}
-	if correct {
-		if err := h.Store.ClearSM2PrevState(ctx, req.WordID); err != nil {
-			log.Printf("answer: ClearSM2PrevState word %d: %v", req.WordID, err)
-		}
-		// The encounter is resolved — any pinned cycle mode (see below) no
-		// longer applies; the next question re-derives its position/bucket normally.
-		if err := h.Store.ClearCyclePinMode(ctx, req.WordID); err != nil {
-			log.Printf("answer: ClearCyclePinMode word %d: %v", req.WordID, err)
-		}
-		// A correctly-answered word leaves the difficult-words drill.
-		if err := h.Store.ClearDrillFlag(ctx, req.WordID); err != nil {
-			log.Printf("answer: ClearDrillFlag word %d: %v", req.WordID, err)
-		}
-	} else {
-		if err := h.Store.SaveSM2PrevState(ctx, req.WordID, *progress); err != nil {
-			log.Printf("answer: SaveSM2PrevState word %d: %v", req.WordID, err)
-		}
-		// Under advance-only-if-known/success, a wrong answer doesn't move the
-		// cycle position counter, so pin the exact mode just shown — otherwise a
-		// tier shift from this wrong answer could re-filter the cycle sequence
-		// into a different mode next time (issue #400).
-		if userSettings != nil && (userSettings.CycleAdvanceOnKnownOnly || userSettings.CycleAdvanceOnSuccessOnly) {
-			if err := h.Store.SaveCyclePinMode(ctx, req.WordID, req.Mode); err != nil {
-				log.Printf("answer: SaveCyclePinMode word %d: %v", req.WordID, err)
-			}
-		}
-	}
-
-	if !req.Drill {
-		if buckets := answerBuckets(req.Mode, req.PinyinSeen, req.AudioPlayed, req.PlayPressed, zhWord, userSettings); len(buckets) > 0 {
-			if err := h.Store.RecordAnswerBuckets(ctx, UserIDFromContext(ctx), req.WordID, buckets, correct); err != nil {
-				log.Printf("answer: RecordAnswerBuckets word %d: %v", req.WordID, err)
-			}
-		}
-	}
-
-	sessionStreak, err := h.Store.RecordDailyStat(r.Context(), UserIDFromContext(r.Context()), correct)
-	if err != nil {
-		log.Printf("answer: RecordDailyStat user %d: %v", UserIDFromContext(r.Context()), err)
-	}
+	updated := saved.Updated
 
 	resultTranslations, resultTranslationsExtra, err := loadTranslationsForResult(r.Context(), h.Store, req.WordID, derefPinyin(zhWord.Pinyin), zhWord.Translations, userSettings)
 	if err != nil {
@@ -621,8 +538,8 @@ func (h *QuizHandler) Answer(w http.ResponseWriter, r *http.Request) {
 		Repetitions:       updated.Repetitions,
 		GraduateReps:      sm2.LearningGraduateReps,
 		LearningNewWord:   updated.LearningNewWord,
-		Graduated:         graduated,
-		LeechLapses:       leechLapses,
+		Graduated:         saved.Graduated,
+		LeechLapses:       saved.LeechLapses,
 		NeedsReview:       zhWord.NeedsReview,
 	}
 	resp.ComponentDefinitions = componentDefinitionsThatDiffer(componentDefs, zhWord.Translations)
@@ -634,11 +551,11 @@ func (h *QuizHandler) Answer(w http.ResponseWriter, r *http.Request) {
 	}
 
 	resp.Tier = sm2.ClassifyTier(updated).String()
-	if prevTier != "" && prevTier != resp.Tier {
+	if prevTier := sm2.ClassifyTier(saved.Prev).String(); prevTier != "" && prevTier != resp.Tier {
 		resp.PrevTier = prevTier
 	}
-	if correct && sessionStreak > 1 {
-		resp.SessionStreak = sessionStreak
+	if correct && saved.SessionStreak > 1 {
+		resp.SessionStreak = saved.SessionStreak
 	}
 
 	if !correct {
@@ -846,45 +763,18 @@ func (h *QuizHandler) AcceptCorrect(w http.ResponseWriter, r *http.Request) {
 
 	userSettings, _ := h.Store.GetUserSettings(ctx, userID)
 
-	prev, err := h.Store.GetSM2PrevState(ctx, req.WordID)
+	rec := answerRecord(userID, req.WordID, req.Mode, req.Drill, userSettings)
+	rec.Buckets = answerBuckets(req.Mode, req.PinyinSeen, req.AudioPlayed, req.PlayPressed, zhWord, userSettings)
+	saved, err := h.Store.AcceptAnswer(ctx, rec)
+	if errors.Is(err, sql.ErrNoRows) {
+		writeError(w, http.StatusNotFound, "no pending accept-correct for this word")
+		return
+	}
 	if err != nil {
 		internalError(w, err)
 		return
 	}
-	if prev == nil {
-		writeError(w, http.StatusNotFound, "no pending accept-correct for this word")
-		return
-	}
-
-	updated := sm2.ProcessAnswer(*prev, true)
-	graduated := prev.LearningNewWord && !updated.LearningNewWord
-	// prev holds the lapse counters from before the wrong answer. If that
-	// answer counted a lapse, the accepted answer replaces it as a correct
-	// review, which also ends the run of consecutive lapses.
-	if cur, err := h.Store.GetSM2Progress(ctx, req.WordID); err == nil && cur != nil && cur.Lapses > prev.Lapses {
-		updated.ConsecutiveLapses = 0
-	}
-
-	if err := h.Store.UpdateSM2Progress(ctx, updated); err != nil {
-		internalError(w, err)
-		return
-	}
-	_ = h.Store.RecordAnswerTimestamps(ctx, req.WordID, true)
-	_ = h.Store.ClearSM2PrevState(ctx, req.WordID)
-	// Accepting a typo as correct resolves the encounter, same as a correct answer.
-	_ = h.Store.ClearCyclePinMode(ctx, req.WordID)
-	// Accepting a typo as correct also retires the word from the difficult drill.
-	_ = h.Store.ClearDrillFlag(ctx, req.WordID)
-
-	if !req.Drill {
-		if buckets := answerBuckets(req.Mode, req.PinyinSeen, req.AudioPlayed, req.PlayPressed, zhWord, userSettings); len(buckets) > 0 {
-			if err := h.Store.AcceptAnswerBuckets(ctx, userID, req.WordID, buckets); err != nil {
-				log.Printf("accept-correct: AcceptAnswerBuckets word %d: %v", req.WordID, err)
-			}
-		}
-	}
-
-	sessionStreak, _ := h.Store.AcceptDailyStat(ctx, userID)
+	updated := saved.Updated
 
 	langs := req.Langs
 	if len(langs) == 0 {
@@ -932,13 +822,26 @@ func (h *QuizHandler) AcceptCorrect(w http.ResponseWriter, r *http.Request) {
 		Repetitions:       updated.Repetitions,
 		GraduateReps:      sm2.LearningGraduateReps,
 		LearningNewWord:   updated.LearningNewWord,
-		Graduated:         graduated,
+		Graduated:         saved.Graduated,
 	}
-	if sessionStreak > 1 {
-		resp.SessionStreak = sessionStreak
+	if saved.SessionStreak > 1 {
+		resp.SessionStreak = saved.SessionStreak
 	}
 	resp.SceneText, _ = h.Store.GetHMMSceneText(ctx, req.WordID)
 	writeJSON(w, http.StatusOK, resp)
+}
+
+// answerRecord returns the save request of a quiz or drill answer.
+func answerRecord(userID, wordID int64, mode string, drill bool, st *models.UserSettings) db.AnswerRecord {
+	rec := db.AnswerRecord{UserID: userID, WordID: wordID, Mode: mode, Source: db.SourceQuiz, LeechThreshold: 5}
+	if drill {
+		rec.Source = db.SourceDrill
+	}
+	if st != nil {
+		rec.LeechThreshold = st.LeechThreshold
+		rec.PinCycleMode = st.CycleAdvanceOnKnownOnly || st.CycleAdvanceOnSuccessOnly
+	}
+	return rec
 }
 
 // answerBuckets returns the answer and help buckets of a word answer.

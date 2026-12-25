@@ -9,28 +9,28 @@ import (
 	"vocabulary_trainer/sm2"
 )
 
-// RecordDailyStat upserts today's daily_stats row after an answer submission.
+// recordDailyStat upserts today's daily_stats row after an answer submission.
 // It returns the updated session streak (consecutive correct answers today).
-func (s *Store) RecordDailyStat(ctx context.Context, userID int64, correct bool) (int, error) {
+func recordDailyStat(ctx context.Context, q querier, userID int64, correct bool) (int, error) {
 	mistakeInc := 0
 	if !correct {
 		mistakeInc = 1
 	}
-	return s.recordDailyStat(ctx, userID, correct, 1, mistakeInc)
+	return addDailyStat(ctx, q, userID, correct, 1, mistakeInc)
 }
 
-// AcceptDailyStat records "Accept as correct" for today's last wrong answer:
+// acceptDailyStat records "Accept as correct" for today's last wrong answer:
 // the card stays one attempt and its mistake is removed. Without a row for
 // today it counts as one correct answer. It returns the updated session streak.
-func (s *Store) AcceptDailyStat(ctx context.Context, userID int64) (int, error) {
-	return s.recordDailyStat(ctx, userID, true, 0, -1)
+func acceptDailyStat(ctx context.Context, q querier, userID int64) (int, error) {
+	return addDailyStat(ctx, q, userID, true, 0, -1)
 }
 
-// recordDailyStat adds attemptInc and mistakeInc to today's daily_stats row
+// addDailyStat adds attemptInc and mistakeInc to today's daily_stats row
 // (a new row starts at one attempt) and refreshes the word and bucket counts.
-func (s *Store) recordDailyStat(ctx context.Context, userID int64, correct bool, attemptInc, mistakeInc int) (int, error) {
+func addDailyStat(ctx context.Context, q querier, userID int64, correct bool, attemptInc, mistakeInc int) (int, error) {
 	var wordsSeen int
-	if err := s.db.QueryRowContext(ctx,
+	if err := q.QueryRowContext(ctx,
 		`SELECT COUNT(*) FROM sm2_progress p
 		 JOIN words w ON w.id = p.word_id
 		 WHERE w.user_id = ? AND w.language = 'zh' AND p.first_seen_at IS NOT NULL`, userID).Scan(&wordsSeen); err != nil {
@@ -41,7 +41,7 @@ func (s *Store) recordDailyStat(ctx context.Context, userID int64, correct bool,
 		return `COALESCE(SUM(CASE WHEN 1 = 1` + tierFilter(bucket) + ` THEN 1 ELSE 0 END), 0)`
 	}
 	var bNew, bStruggling, bLearning, bPracticing, bMastered int
-	if err := s.db.QueryRowContext(ctx, `
+	if err := q.QueryRowContext(ctx, `
 		SELECT `+inTier("new")+`, `+inTier("0-49")+`, `+inTier("50-69")+`, `+inTier("70-84")+`, `+inTier("85-100")+`
 		FROM sm2_progress p
 		JOIN words w ON w.id = p.word_id
@@ -61,7 +61,7 @@ func (s *Store) recordDailyStat(ctx context.Context, userID int64, correct bool,
 		insertMistakes = 1
 	}
 
-	_, err := s.db.ExecContext(ctx, `
+	_, err := q.ExecContext(ctx, `
 		INSERT INTO daily_stats (user_id, date, attempts, mistakes, words_seen,
 			correct_streak, current_streak,
 			bucket_new, bucket_struggling, bucket_learning, bucket_practicing, bucket_mastered)
@@ -90,7 +90,7 @@ func (s *Store) recordDailyStat(ctx context.Context, userID int64, correct bool,
 		return 0, fmt.Errorf("upsert daily stat: %w", err)
 	}
 	var streak int
-	_ = s.db.QueryRowContext(ctx, `SELECT current_streak FROM daily_stats WHERE user_id = ? AND date = date('now')`, userID).Scan(&streak)
+	_ = q.QueryRowContext(ctx, `SELECT current_streak FROM daily_stats WHERE user_id = ? AND date = date('now')`, userID).Scan(&streak)
 	return streak, nil
 }
 

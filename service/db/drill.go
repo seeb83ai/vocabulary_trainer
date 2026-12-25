@@ -107,10 +107,10 @@ func (s *Store) FlagDifficultWords(ctx context.Context, userID int64, count int)
 	return len(order), nil
 }
 
-// ClearDrillFlag clears the difficult-words drill flag for a single word
+// clearDrillFlag clears the difficult-words drill flag for a single word
 // (called after the word is answered correctly).
-func (s *Store) ClearDrillFlag(ctx context.Context, wordID int64) error {
-	_, err := s.db.ExecContext(ctx,
+func clearDrillFlag(ctx context.Context, q querier, wordID int64) error {
+	_, err := q.ExecContext(ctx,
 		`UPDATE sm2_progress SET drill_flag = 0 WHERE word_id = ?`, wordID)
 	return err
 }

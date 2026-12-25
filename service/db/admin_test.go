@@ -51,10 +51,10 @@ func TestGetAdminOverview_ExcludeSeedUsers(t *testing.T) {
 	}
 
 	// Activity/usage for the seed accounts (ids 1, 2) and the real user (id 3).
-	if _, err := s.RecordDailyStat(ctx, 2, true); err != nil {
+	if _, err := recordDailyStat(ctx, s.db, 2, true); err != nil {
 		t.Fatalf("record daily stat: %v", err)
 	}
-	if _, err := s.RecordDailyStat(ctx, 3, true); err != nil {
+	if _, err := recordDailyStat(ctx, s.db, 3, true); err != nil {
 		t.Fatalf("record daily stat: %v", err)
 	}
 	if err := s.RecordUsageEvent(ctx, 2, "GET /train"); err != nil {
@@ -100,10 +100,10 @@ func TestGetAdminOverview_QuizVolumeAndActivity(t *testing.T) {
 	s := openTestDB(t)
 	ctx := context.Background()
 
-	if _, err := s.RecordDailyStat(ctx, 2, true); err != nil {
+	if _, err := recordDailyStat(ctx, s.db, 2, true); err != nil {
 		t.Fatalf("record daily stat: %v", err)
 	}
-	if _, err := s.RecordDailyStat(ctx, 2, false); err != nil {
+	if _, err := recordDailyStat(ctx, s.db, 2, false); err != nil {
 		t.Fatalf("record daily stat: %v", err)
 	}
 

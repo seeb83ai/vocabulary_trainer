@@ -15,10 +15,14 @@ import (
 
 // GetSM2Progress returns the SM-2 progress for a word.
 func (s *Store) GetSM2Progress(ctx context.Context, wordID int64) (*models.SM2Progress, error) {
+	return getSM2Progress(ctx, s.db, wordID)
+}
+
+func getSM2Progress(ctx context.Context, q querier, wordID int64) (*models.SM2Progress, error) {
 	var p models.SM2Progress
 	var dueDate, lastAttemptAt string
 	var learning int
-	err := s.db.QueryRowContext(ctx,
+	err := q.QueryRowContext(ctx,
 		`SELECT word_id, repetitions, easiness, interval_days, due_date, total_correct, total_attempts, streak_bonus, learning_new_word, known_correct_count,
 		        lapses, consecutive_lapses, COALESCE(last_attempt_at, '')
 		 FROM sm2_progress WHERE word_id = ?`, wordID).
@@ -39,11 +43,15 @@ func (s *Store) GetSM2Progress(ctx context.Context, wordID int64) (*models.SM2Pr
 
 // UpdateSM2Progress saves updated SM-2 state back to the DB.
 func (s *Store) UpdateSM2Progress(ctx context.Context, p models.SM2Progress) error {
+	return updateSM2Progress(ctx, s.db, p)
+}
+
+func updateSM2Progress(ctx context.Context, q querier, p models.SM2Progress) error {
 	learningInt := 0
 	if p.LearningNewWord {
 		learningInt = 1
 	}
-	res, err := s.db.ExecContext(ctx,
+	res, err := q.ExecContext(ctx,
 		`UPDATE sm2_progress
 		 SET repetitions = ?, easiness = ?, interval_days = ?, due_date = ?,
 		     total_correct = ?, total_attempts = ?, streak_bonus = ?, learning_new_word = ?, known_correct_count = ?,
@@ -63,23 +71,23 @@ func (s *Store) UpdateSM2Progress(ctx context.Context, p models.SM2Progress) err
 	return nil
 }
 
-// RecordAnswerTimestamps stamps sm2_progress.last_attempt_at (always) and
+// recordAnswerTimestamps stamps sm2_progress.last_attempt_at (always) and
 // last_wrong_at (only when correct=false) for the given word. These drive the
 // "hardest words" and "last mistakes" match-game modes' repeat-avoidance
 // rules (issue #288) and are independent bookkeeping, not part of the SM-2
 // algorithm itself. A wrong answer also clears wrong_retrained, so the word
 // is in "today's mistakes" again (issue #537).
-func (s *Store) RecordAnswerTimestamps(ctx context.Context, wordID int64, correct bool) error {
+func recordAnswerTimestamps(ctx context.Context, q querier, wordID int64, correct bool) error {
 	now := time.Now().UTC().Format("2006-01-02 15:04:05")
 	if correct {
-		_, err := s.db.ExecContext(ctx,
+		_, err := q.ExecContext(ctx,
 			`UPDATE sm2_progress SET last_attempt_at = ?, first_seen_at = COALESCE(first_seen_at, ?) WHERE word_id = ?`, now, now, wordID)
 		if err != nil {
 			return fmt.Errorf("record answer timestamps: %w", err)
 		}
 		return nil
 	}
-	_, err := s.db.ExecContext(ctx,
+	_, err := q.ExecContext(ctx,
 		`UPDATE sm2_progress SET last_attempt_at = ?, last_wrong_at = ?, wrong_retrained = 0, first_seen_at = COALESCE(first_seen_at, ?) WHERE word_id = ?`, now, now, now, wordID)
 	if err != nil {
 		return fmt.Errorf("record answer timestamps: %w", err)
@@ -376,10 +384,10 @@ type sm2PrevState struct {
 	ConsecutiveLapses int     `json:"clap"`
 }
 
-// SaveSM2PrevState serialises p to JSON and stores it in the prev_state column
+// saveSM2PrevState serialises p to JSON and stores it in the prev_state column
 // of sm2_progress for the given word. Called before applying a wrong answer so
 // AcceptCorrect can restore the pre-answer state without trusting client data.
-func (s *Store) SaveSM2PrevState(ctx context.Context, wordID int64, p models.SM2Progress) error {
+func saveSM2PrevState(ctx context.Context, q querier, wordID int64, p models.SM2Progress) error {
 	blob, err := json.Marshal(sm2PrevState{
 		Easiness:          p.Easiness,
 		Repetitions:       p.Repetitions,
@@ -395,7 +403,7 @@ func (s *Store) SaveSM2PrevState(ctx context.Context, wordID int64, p models.SM2
 	if err != nil {
 		return fmt.Errorf("marshal prev state: %w", err)
 	}
-	_, err = s.db.ExecContext(ctx,
+	_, err = q.ExecContext(ctx,
 		`UPDATE sm2_progress SET prev_state = ? WHERE word_id = ?`, string(blob), wordID)
 	return err
 }
@@ -403,8 +411,12 @@ func (s *Store) SaveSM2PrevState(ctx context.Context, wordID int64, p models.SM2
 // GetSM2PrevState reads the stored pre-answer SM-2 state for a word.
 // Returns nil, nil when no previous state is stored (column is NULL).
 func (s *Store) GetSM2PrevState(ctx context.Context, wordID int64) (*models.SM2Progress, error) {
+	return getSM2PrevState(ctx, s.db, wordID)
+}
+
+func getSM2PrevState(ctx context.Context, q querier, wordID int64) (*models.SM2Progress, error) {
 	var raw sql.NullString
-	err := s.db.QueryRowContext(ctx,
+	err := q.QueryRowContext(ctx,
 		`SELECT prev_state FROM sm2_progress WHERE word_id = ?`, wordID).Scan(&raw)
 	if err == sql.ErrNoRows {
 		return nil, nil
@@ -434,20 +446,20 @@ func (s *Store) GetSM2PrevState(ctx context.Context, wordID int64) (*models.SM2P
 	}, nil
 }
 
-// ClearSM2PrevState sets prev_state = NULL for the given word.
+// clearSM2PrevState sets prev_state = NULL for the given word.
 // Called after a correct answer or after AcceptCorrect.
-func (s *Store) ClearSM2PrevState(ctx context.Context, wordID int64) error {
-	_, err := s.db.ExecContext(ctx,
+func clearSM2PrevState(ctx context.Context, q querier, wordID int64) error {
+	_, err := q.ExecContext(ctx,
 		`UPDATE sm2_progress SET prev_state = NULL WHERE word_id = ?`, wordID)
 	return err
 }
 
-// SaveCyclePinMode records the quiz mode last shown for a word so a subsequent
+// saveCyclePinMode records the quiz mode last shown for a word so a subsequent
 // wrong answer, under cycle_advance_on_known_only or cycle_advance_on_success_only,
 // repeats the same mode instead of re-deriving the cycle position from the word's
 // (possibly just-shifted) accuracy-tier bucket. Called after a wrong answer.
-func (s *Store) SaveCyclePinMode(ctx context.Context, wordID int64, mode string) error {
-	_, err := s.db.ExecContext(ctx,
+func saveCyclePinMode(ctx context.Context, q querier, wordID int64, mode string) error {
+	_, err := q.ExecContext(ctx,
 		`UPDATE sm2_progress SET cycle_pin_mode = ? WHERE word_id = ?`, mode, wordID)
 	return err
 }
@@ -466,11 +478,11 @@ func (s *Store) GetCyclePinMode(ctx context.Context, wordID int64) (string, erro
 	return raw.String, nil
 }
 
-// ClearCyclePinMode sets cycle_pin_mode = NULL for the given word.
+// clearCyclePinMode sets cycle_pin_mode = NULL for the given word.
 // Called whenever the word's cycle position actually advances (any correct
 // answer, or AcceptCorrect), ending the pinned encounter.
-func (s *Store) ClearCyclePinMode(ctx context.Context, wordID int64) error {
-	_, err := s.db.ExecContext(ctx,
+func clearCyclePinMode(ctx context.Context, q querier, wordID int64) error {
+	_, err := q.ExecContext(ctx,
 		`UPDATE sm2_progress SET cycle_pin_mode = NULL WHERE word_id = ?`, wordID)
 	return err
 }
@@ -599,4 +611,9 @@ func (s *Store) MakeWordsWrongTodayDue(ctx context.Context, userID int64) (int, 
 	}
 	n, _ := res.RowsAffected()
 	return int(n), nil
+}
+
+// RecordAnswerTimestamps runs recordAnswerTimestamps outside a transaction.
+func (s *Store) RecordAnswerTimestamps(ctx context.Context, wordID int64, correct bool) error {
+	return recordAnswerTimestamps(ctx, s.db, wordID, correct)
 }

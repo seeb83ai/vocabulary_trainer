@@ -181,3 +181,70 @@ func TestAnswerWrites(t *testing.T) {
 		})
 	}
 }
+
+// failWrite makes every UPDATE of the given sm2_progress columns, or every
+// write to the given table, fail until allowWrite.
+func failWrite(t *testing.T, s *db.Store, event string) {
+	t.Helper()
+	if _, err := s.ExecForTest(`CREATE TRIGGER fail_write BEFORE ` + event +
+		` BEGIN SELECT RAISE(ABORT, 'write failed'); END`); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func allowWrite(t *testing.T, s *db.Store) {
+	t.Helper()
+	if _, err := s.ExecForTest(`DROP TRIGGER fail_write`); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// An answer is saved completely or not at all (issue #705). A failed write
+// gives a 500, and the learner can send the same answer again.
+func TestAnswer_FailedWriteSavesNothing(t *testing.T) {
+	quiz := func(text string) map[string]any {
+		return map[string]any{"mode": models.ModeZhToTransl, "answer": text, "pinyin_seen": false, "audio_played": false}
+	}
+	cases := []struct {
+		name, matchSM2 string
+		before         map[string]any // a quiz answer that comes first
+		path           string
+		body           map[string]any
+		fail           string
+	}{
+		{"wrong answer, prev_state", "always", nil, "/api/quiz/answer", quiz("xyz"), "UPDATE OF prev_state ON sm2_progress"},
+		{"correct answer, daily stats", "always", nil, "/api/quiz/answer", quiz("remember"), "INSERT ON daily_stats"},
+		{"accept, answer buckets", "always", quiz("xyz"), "/api/quiz/accept-correct", quiz(""), "UPDATE ON answer_stats_monthly"},
+		{"accept, daily stats", "always", quiz("xyz"), "/api/quiz/accept-correct", quiz(""), "UPDATE ON daily_stats"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s := openTestDB(t)
+			r := newRouter(s)
+			setMatchGameSM2Update(t, r, tc.matchSM2)
+			id := seedReviewWord(t, s, "记住", "remember", 1)
+			if tc.before != nil {
+				tc.before["word_id"] = id
+				do(t, r, "POST", "/api/quiz/answer", tc.before)
+			}
+			before := readSavedAnswer(t, s, id)
+
+			failWrite(t, s, tc.fail)
+			tc.body["word_id"], tc.body["zh_word_id"] = id, id
+			if rec := do(t, r, "POST", tc.path, tc.body); rec.Code != http.StatusInternalServerError {
+				t.Errorf("status = %d, want 500 (body: %s)", rec.Code, rec.Body)
+			}
+			if got := readSavedAnswer(t, s, id); !reflect.DeepEqual(got, before) {
+				t.Errorf("a failed answer was saved in part:\n got %+v\nwant %+v", got, before)
+			}
+
+			allowWrite(t, s)
+			if rec := do(t, r, "POST", tc.path, tc.body); rec.Code != http.StatusOK {
+				t.Errorf("retry: status = %d, want 200 (body: %s)", rec.Code, rec.Body)
+			}
+			if got := readSavedAnswer(t, s, id); reflect.DeepEqual(got, before) {
+				t.Errorf("the retry was not saved: %+v", got)
+			}
+		})
+	}
+}

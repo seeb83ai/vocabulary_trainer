@@ -38,7 +38,7 @@ func TestRecordAnswerBuckets_WrongAnswerInTwoBuckets(t *testing.T) {
 	ctx := context.Background()
 	id := seedWord(t, s, "你好", "nǐ hǎo", []string{"hello"})
 
-	if err := s.RecordAnswerBuckets(ctx, 2, id, []string{"pinyin", "voice"}, false); err != nil {
+	if err := recordAnswerBuckets(ctx, s.db, 2, id, []string{"pinyin", "voice"}, false); err != nil {
 		t.Fatalf("RecordAnswerBuckets: %v", err)
 	}
 
@@ -57,7 +57,7 @@ func TestRecordAnswerBuckets_CorrectAnswerAddsAttemptOnly(t *testing.T) {
 	id := seedWord(t, s, "你好", "nǐ hǎo", []string{"hello"})
 
 	for _, correct := range []bool{false, true, true} {
-		if err := s.RecordAnswerBuckets(ctx, 2, id, []string{"zh_only"}, correct); err != nil {
+		if err := recordAnswerBuckets(ctx, s.db, 2, id, []string{"zh_only"}, correct); err != nil {
 			t.Fatalf("RecordAnswerBuckets: %v", err)
 		}
 	}
@@ -90,7 +90,7 @@ func TestRecordAnswerBuckets_PrunesDailyRowsOlderThan30Days(t *testing.T) {
 		t.Fatalf("seed monthly row: %v", err)
 	}
 
-	if err := s.RecordAnswerBuckets(ctx, 2, id, []string{"zh_only"}, true); err != nil {
+	if err := recordAnswerBuckets(ctx, s.db, 2, id, []string{"zh_only"}, true); err != nil {
 		t.Fatalf("RecordAnswerBuckets: %v", err)
 	}
 
@@ -110,12 +110,12 @@ func TestAcceptAnswerBuckets_RemovesTheError(t *testing.T) {
 	ctx := context.Background()
 	id := seedWord(t, s, "你好", "nǐ hǎo", []string{"hello"})
 
-	if err := s.RecordAnswerBuckets(ctx, 2, id, []string{"pinyin", "voice"}, false); err != nil {
+	if err := recordAnswerBuckets(ctx, s.db, 2, id, []string{"pinyin", "voice"}, false); err != nil {
 		t.Fatalf("RecordAnswerBuckets: %v", err)
 	}
 	// The second accept has no error left to remove; counts must not go negative.
 	for i := 0; i < 2; i++ {
-		if err := s.AcceptAnswerBuckets(ctx, 2, id, []string{"pinyin", "voice"}); err != nil {
+		if err := acceptAnswerBuckets(ctx, s.db, 2, id, []string{"pinyin", "voice"}); err != nil {
 			t.Fatalf("AcceptAnswerBuckets: %v", err)
 		}
 	}
@@ -136,7 +136,7 @@ func TestAnswerBuckets_DeletedWithTheWord(t *testing.T) {
 	ctx := context.Background()
 	id := seedWord(t, s, "你好", "nǐ hǎo", []string{"hello"})
 
-	if err := s.RecordAnswerBuckets(ctx, 2, id, []string{"zh_only"}, false); err != nil {
+	if err := recordAnswerBuckets(ctx, s.db, 2, id, []string{"zh_only"}, false); err != nil {
 		t.Fatalf("RecordAnswerBuckets: %v", err)
 	}
 	if err := s.DeleteWord(ctx, 2, id); err != nil {

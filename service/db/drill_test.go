@@ -114,7 +114,7 @@ func TestGetNextDrillCard_OrdersByDueDateAndIgnoresHorizon(t *testing.T) {
 	}
 
 	// Clear the soon flag — the far-future flagged word must still be returned.
-	if err := s.ClearDrillFlag(ctx, soon); err != nil {
+	if err := clearDrillFlag(ctx, s.db, soon); err != nil {
 		t.Fatal(err)
 	}
 	w2, _, err := s.GetNextDrillCard(ctx, int64(2))
