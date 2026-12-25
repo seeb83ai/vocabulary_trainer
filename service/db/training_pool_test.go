@@ -26,6 +26,12 @@ func setDue(t *testing.T, s *Store, id int64, expr string) {
 	}
 }
 
+// One second before and after the end of today (UTC).
+const (
+	lastSecondToday     = `datetime(date('now', '+1 day'), '-1 second')`
+	firstSecondTomorrow = `datetime(date('now', '+1 day'), '+1 second')`
+)
+
 func TestSentenceCard_NeverAsksForKnownWord(t *testing.T) {
 	s := openTestDB(t)
 	wo, mai, niunai, _ := seedSentenceScenario(t, s)
@@ -165,6 +171,68 @@ func TestGetNextCard_KnownComponentWordDoesNotBlockCompound(t *testing.T) {
 	}
 	if w == nil || w.ID != compound {
 		t.Errorf("got %+v, want 你好 (more frequent, its component is known)", w)
+	}
+}
+
+func TestGetHMMBreakdown_DueTodayEndsAtMidnight(t *testing.T) {
+	s := openTestDB(t)
+	ctx := context.Background()
+	seedHMMLibrary(t, s.db)
+	if err := s.EnsureHMMProgress(ctx, testUserID); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		due  string
+		want int
+	}{{lastSecondToday, 1}, {firstSecondTomorrow, 0}} {
+		if _, err := s.db.Exec(`UPDATE hmm_progress SET due_date = ` + c.due); err != nil {
+			t.Fatal(err)
+		}
+		rows, err := s.GetHMMBreakdown(ctx, testUserID)
+		if err != nil || len(rows) == 0 {
+			t.Fatalf("GetHMMBreakdown = %v, %v", rows, err)
+		}
+		due := 0
+		for _, r := range rows {
+			if r.EntityType == models.HMMEntityActor {
+				due = r.DueToday
+			}
+		}
+		stats, err := s.GetHMMStats(ctx, testUserID, []string{models.HMMEntityActor})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if due != c.want || due != stats.DueToday {
+			t.Errorf("due at %s: breakdown %d, stats %d, want %d", c.due, due, stats.DueToday, c.want)
+		}
+	}
+}
+
+func TestGetPinyinStats_CountsSoundsDueLaterToday(t *testing.T) {
+	s := openTestDB(t)
+	ctx := context.Background()
+	id := seedPinyinSounds(t, s)[0].ID
+	if err := s.AcknowledgePinyinSound(ctx, pinyinTestUserID, id); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		due  string
+		want int
+	}{{lastSecondToday, 1}, {firstSecondTomorrow, 0}} {
+		if _, err := s.db.Exec(`UPDATE pinyin_progress SET due_date = `+c.due+` WHERE sound_id = ?`, id); err != nil {
+			t.Fatal(err)
+		}
+		due, _, err := s.GetPinyinStats(ctx, pinyinTestUserID, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		card, _, err := s.GetNextPinyinCard(ctx, pinyinTestUserID, nil, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if due != c.want || (card != nil) != (c.want > 0) {
+			t.Errorf("due at %s: stats %d, next card %v, want %d", c.due, due, card != nil, c.want)
+		}
 	}
 }
 

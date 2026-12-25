@@ -291,7 +291,7 @@ WHERE p.user_id = ? AND ` + hmmNameFilter + typeFilter
 
 	dueArgs := append([]any{userID}, typeArgs...)
 	if err := s.db.QueryRowContext(ctx,
-		`SELECT COUNT(*) `+baseQuery+` AND p.due_date < date('now', '+1 day')`,
+		`SELECT COUNT(*) `+baseQuery+dueToday,
 		dueArgs...).Scan(&stats.DueToday); err != nil {
 		return stats, fmt.Errorf("count hmm due: %w", err)
 	}
@@ -314,7 +314,7 @@ func (s *Store) GetHMMBreakdown(ctx context.Context, userID int64) ([]HMMEntityB
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT p.entity_type,
 		       COUNT(*) AS total,
-		       SUM(CASE WHEN p.due_date < datetime('now', '+1 day') THEN 1 ELSE 0 END) AS due_today,
+		       SUM(CASE WHEN 1 = 1`+dueToday+` THEN 1 ELSE 0 END) AS due_today,
 		       SUM(p.total_correct)  AS total_correct,
 		       SUM(p.total_attempts) AS total_attempts
 		FROM hmm_progress p`+hmmBaseJoins+`

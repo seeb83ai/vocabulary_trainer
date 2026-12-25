@@ -324,7 +324,7 @@ func (s *Store) AcknowledgePinyinSound(ctx context.Context, userID, soundID int6
 	return nil
 }
 
-// GetPinyinStats returns due/total counts for the given user, optionally filtered by tags.
+// GetPinyinStats returns due-today/total counts for the given user, optionally filtered by tags.
 func (s *Store) GetPinyinStats(ctx context.Context, userID int64, tags []string) (due, total int, err error) {
 	tagFilter := ""
 	var tagArgs []any
@@ -341,7 +341,7 @@ func (s *Store) GetPinyinStats(ctx context.Context, userID int64, tags []string)
 	err = s.db.QueryRowContext(ctx,
 		`SELECT COUNT(*) FROM pinyin_progress p
 		 JOIN pinyin_sounds s ON s.id = p.sound_id
-		 WHERE p.user_id = ? AND p.due_date <= CURRENT_TIMESTAMP AND p.first_seen_date IS NOT NULL`+tagFilter, args...).Scan(&due)
+		 WHERE p.user_id = ? AND p.first_seen_date IS NOT NULL`+dueToday+tagFilter, args...).Scan(&due)
 	if err != nil {
 		return 0, 0, fmt.Errorf("count pinyin due: %w", err)
 	}
