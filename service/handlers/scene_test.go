@@ -1,0 +1,210 @@
+package handlers_test
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"reflect"
+	"strings"
+	"testing"
+	"vocabulary_trainer/db"
+	"vocabulary_trainer/handlers"
+	"vocabulary_trainer/llm"
+	"vocabulary_trainer/models"
+
+	"github.com/go-chi/chi/v5"
+)
+
+// sceneRouter registers the scene routes of words and components for one user,
+// with the given LLM client.
+func sceneRouter(s *db.Store, userID int64, client llm.Client) http.Handler {
+	hmmH := &handlers.HMMHandler{Store: s}
+	componentH := &handlers.ComponentHandler{Store: s}
+	llmH := &handlers.LLMHandler{Store: s, Client: client}
+	r := chi.NewRouter()
+	r.Use(handlers.WithUserID(userID))
+	r.Get("/api/words/{id}/hmm/context", hmmH.GetSceneContext)
+	r.Put("/api/words/{id}/hmm", hmmH.SaveScene)
+	r.Delete("/api/words/{id}/hmm", hmmH.DeleteScene)
+	r.Post("/api/words/{id}/hmm/generate-scene", llmH.GenerateScene)
+	r.Get("/api/components/{char}/hmm/context", componentH.GetComponentHMMContext)
+	r.Put("/api/components/{char}/hmm", componentH.SaveCompScene)
+	r.Post("/api/components/{char}/hmm/generate-scene", llmH.GenerateCompScene)
+	return r
+}
+
+// seedSceneChar stores the decomposition of 班 (bān): 王 and 刂. It returns the
+// API path of 班 as a word of user 2 and as a component.
+func seedSceneChar(t *testing.T, s *db.Store) (wordPath, componentPath string) {
+	t.Helper()
+	ctx := context.Background()
+	for _, err := range []error{
+		s.SeedHanziDecompositionForTest(ctx, "王", "king"),
+		s.SeedHanziDecompositionForTest(ctx, "刂", "knife"),
+		s.SeedHanziDecompositionWithPinyinForTest(ctx, "班", "class", `["bān"]`),
+		s.SeedHanziDecompositionWithDecompForTest(ctx, "班", "class", "⿲王刂王"),
+	} {
+		if err != nil {
+			t.Fatalf("seed decomposition: %v", err)
+		}
+	}
+	id := seedWordForUser(t, s, 2, "班", "bān", []string{"class", "team"})
+	return fmt.Sprintf("/api/words/%d", id), "/api/components/班"
+}
+
+// Issue #715: words and components share one scene context and one save.
+func TestScene_SaveAndContext(t *testing.T) {
+	s := openTestDB(t)
+	wordPath, componentPath := seedSceneChar(t, s)
+	r := sceneRouter(s, 2, nil)
+
+	for _, tc := range []struct{ name, path string }{
+		{"word", wordPath}, {"component", componentPath},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if rec := do(t, r, http.MethodPut, tc.path+"/hmm", models.HMMSaveSceneRequest{
+				SceneText:    tc.name + " scene",
+				ActorName:    "Bruce Lee",
+				LocationName: "Grand Canyon",
+				RoomName:     "Entrance",
+				Props:        []models.HMMProp{{Radical: "王", PropName: "crown"}},
+			}); rec.Code != http.StatusOK {
+				t.Fatalf("save: want 200, got %d: %s", rec.Code, rec.Body.String())
+			}
+
+			rec := do(t, r, http.MethodGet, tc.path+"/hmm/context", nil)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("context: want 200, got %d: %s", rec.Code, rec.Body.String())
+			}
+			var got models.HMMSceneContext
+			decodeJSON(t, rec, &got)
+			if got.Initial != "b" || got.Final != "an" || got.Tone != 1 {
+				t.Errorf("syllable = %q %q %d, want b an 1", got.Initial, got.Final, got.Tone)
+			}
+			if got.MultiChar || got.Decomposition != "⿲王刂王" || !reflect.DeepEqual(got.Radicals, []string{"王", "刂"}) {
+				t.Errorf("multi_char %v, decomposition %q, radicals %q", got.MultiChar, got.Decomposition, got.Radicals)
+			}
+			if want := map[string]string{"王": "king", "刂": "knife"}; !reflect.DeepEqual(got.RadicalDefs, want) {
+				t.Errorf("radical_defs = %v, want %v", got.RadicalDefs, want)
+			}
+			if got.Actor == nil || got.Actor.ActorName != "Bruce Lee" ||
+				got.Location == nil || got.Location.LocationName != "Grand Canyon" ||
+				got.ToneRoom == nil || got.ToneRoom.RoomName != "Entrance" {
+				t.Errorf("actor %+v, location %+v, tone room %+v", got.Actor, got.Location, got.ToneRoom)
+			}
+			if want := []models.HMMProp{{Radical: "王", PropName: "crown"}}; !reflect.DeepEqual(got.Props, want) {
+				t.Errorf("props = %v, want %v", got.Props, want)
+			}
+			if got.Scene == nil || got.Scene.SceneText != tc.name+" scene" {
+				t.Errorf("scene = %+v", got.Scene)
+			}
+		})
+	}
+}
+
+// The decomposition that the user types in the builder is saved for both.
+func TestScene_SaveDecomposition(t *testing.T) {
+	s := openTestDB(t)
+	wordPath, componentPath := seedSceneChar(t, s)
+	r := sceneRouter(s, 2, nil)
+	for i, path := range []string{wordPath, componentPath} {
+		want := []string{"⿰王王", "⿰王刂"}[i]
+		if rec := do(t, r, http.MethodPut, path+"/hmm", map[string]any{"decomposition": want}); rec.Code != http.StatusOK {
+			t.Fatalf("save: want 200, got %d: %s", rec.Code, rec.Body.String())
+		}
+		if got, _ := s.GetHanziDecompositionString(context.Background(), "班"); got != want {
+			t.Errorf("decomposition = %q, want %q", got, want)
+		}
+	}
+}
+
+// ADR-0004: hmm_scenes has no user_id. Each path must check the owner of the
+// word before it reads or writes the scene.
+func TestIsolation_WordScene_OtherUserGets404(t *testing.T) {
+	s := openTestDB(t)
+	wordPath, _ := seedSceneChar(t, s)
+	owner := sceneRouter(s, 2, nil)
+	if rec := do(t, owner, http.MethodPut, wordPath+"/hmm", map[string]any{"scene_text": "private"}); rec.Code != http.StatusOK {
+		t.Fatalf("save: want 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	var sent llm.Request
+	// User 1 is an admin, so the LLM role check does not stop the request.
+	other := sceneRouter(s, 1, &captureLLMClient{out: &sent, text: "x"})
+	for _, tc := range []struct{ method, path string }{
+		{http.MethodGet, wordPath + "/hmm/context"},
+		{http.MethodPut, wordPath + "/hmm"},
+		{http.MethodDelete, wordPath + "/hmm"},
+		{http.MethodPost, wordPath + "/hmm/generate-scene"},
+	} {
+		rec := do(t, other, tc.method, tc.path, map[string]any{"scene_text": "changed"})
+		if rec.Code != http.StatusNotFound {
+			t.Errorf("%s %s: want 404, got %d: %s", tc.method, tc.path, rec.Code, rec.Body.String())
+		}
+	}
+	if sent.User != "" {
+		t.Errorf("prompt was sent for the word of another user: %q", sent.User)
+	}
+	rec := do(t, owner, http.MethodGet, wordPath+"/hmm/context", nil)
+	if !strings.Contains(rec.Body.String(), `"scene_text":"private"`) {
+		t.Errorf("scene of the owner changed: %s", rec.Body.String())
+	}
+}
+
+func TestScene_InvalidRequests(t *testing.T) {
+	s := openTestDB(t)
+	wordPath, componentPath := seedSceneChar(t, s)
+	r := sceneRouter(s, 2, &mockLLMClient{text: "x"})
+	for _, tc := range []struct {
+		method, path string
+		body         any
+		want         int
+	}{
+		{http.MethodGet, "/api/words/abc/hmm/context", nil, http.StatusBadRequest},
+		{http.MethodPut, "/api/words/abc/hmm", nil, http.StatusBadRequest},
+		{http.MethodPut, wordPath + "/hmm", "no object", http.StatusBadRequest},
+		{http.MethodPut, componentPath + "/hmm", "no object", http.StatusBadRequest},
+		{http.MethodPost, componentPath + "/hmm/generate-scene", "no object", http.StatusBadRequest},
+		{http.MethodPost, "/api/components/丂/hmm/generate-scene", map[string]any{}, http.StatusNotFound},
+		// The scene builder also opens for a component without data.
+		{http.MethodGet, "/api/components/丂/hmm/context", nil, http.StatusOK},
+	} {
+		if rec := do(t, r, tc.method, tc.path, tc.body); rec.Code != tc.want {
+			t.Errorf("%s %s: want %d, got %d: %s", tc.method, tc.path, tc.want, rec.Code, rec.Body.String())
+		}
+	}
+}
+
+func TestLLMGenerateScene_Prompt(t *testing.T) {
+	s := openTestDB(t)
+	wordPath, componentPath := seedSceneChar(t, s)
+	var sent llm.Request
+	r := sceneRouter(s, 2, &captureLLMClient{out: &sent, text: "scene"})
+
+	for _, tc := range []struct{ path, kind, meaning string }{
+		{wordPath, "word", "class, team"},
+		{componentPath, "character", "class"},
+	} {
+		t.Run(tc.kind, func(t *testing.T) {
+			rec := do(t, r, http.MethodPost, tc.path+"/hmm/generate-scene", map[string]any{
+				"actor": "Bruce Lee", "location": "Grand Canyon", "room": "Entrance", "props": []string{"crown", " ", "knife"},
+			})
+			if rec.Code != http.StatusOK {
+				t.Fatalf("want 200, got %d: %s", rec.Code, rec.Body.String())
+			}
+			want := "Chinese " + tc.kind + ": <word>班</word>\n" +
+				"Meaning: <meaning>" + tc.meaning + "</meaning>\n" +
+				"Actor: <actor>Bruce Lee</actor> (initial consonant: <initial>b</initial>)\n" +
+				"Location: <location>Grand Canyon</location> (final sound: <final>an</final>)\n" +
+				"Room: <room>Entrance</room> (tone: <tone>1</tone>)\n" +
+				"Props: <props>crown, knife</props>\n\n" +
+				"Answer in German\n" +
+				"Write one vivid, memorable movie scene where the actor is in the location, " +
+				"in the room, interacting with the props in a way that encodes the " + tc.kind + "'s meaning. " +
+				"Be concrete, visual, and strange enough to be memorable."
+			if sent.User != want {
+				t.Errorf("prompt =\n%s\nwant\n%s", sent.User, want)
+			}
+		})
+	}
+}
