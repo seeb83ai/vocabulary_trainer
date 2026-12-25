@@ -119,7 +119,7 @@ func newRouter(s *db.Store) http.Handler {
 
 func newRouterWithUserID(s *db.Store, userID int64) http.Handler {
 	wordsH := &handlers.WordsHandler{Store: s}
-	quizH := &handlers.QuizHandler{Store: s, MaxNewPerDay: 100}
+	quizH := &handlers.QuizHandler{Store: s}
 	mismatchH := &handlers.MismatchesHandler{Store: s}
 	importH := &handlers.ImportHandler{Store: s, Worker: handlers.NewImportWorker(s)}
 	tagsH := &handlers.TagsHandler{Store: s}

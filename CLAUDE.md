@@ -220,6 +220,7 @@ individual rows in `schema_migrations` on first run after the upgrade.
 | `service/db/sessions.go` | Server-side sessions (`CreateSession`, `GetSessionUserID`, `DeleteSession`); stores only the SHA-256 of the token; `UpdateUserPassword` deletes all sessions of the user |
 | `service/db/words.go` | Word CRUD, translation links, `GetNextCard`, `tierFilter`, `tagFilterSQL` (tag groups: OR in a group, AND between groups), `validSortExprs` |
 | `service/db/tags.go` | Tag management — `GetAllTags`, `GetTagDetails`, `UpsertTagMeta`, `GetImportableSourceTags` |
+| `service/db/pacing.go` | `NewWordPacing` — decides if the user may get a new word now (daily cap, cap reset, baseline gates, cooldown), `ResetNewWordCap` (per user, in memory). `Next`, `Stats` and `AcknowledgeRandom` use it |
 | `service/db/quiz.go` | Core SM-2 progress — `GetSM2Progress`, `UpdateSM2Progress`, `GetStats`, prev-state, `SharesTranslation` |
 | `service/db/confusion.go` | Word/component confusion detection, resolution, mismatch history |
 | `service/db/answer_stats.go` | Answer-bucket counters — `RecordAnswerBuckets` (daily + monthly upsert, prunes daily rows > 30 days), `AcceptAnswerBuckets` |

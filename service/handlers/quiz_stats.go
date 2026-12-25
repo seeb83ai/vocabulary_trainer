@@ -4,7 +4,6 @@ import (
 	"math"
 	"net/http"
 	"strings"
-	"time"
 	"vocabulary_trainer/db"
 	"vocabulary_trainer/models"
 )
@@ -85,26 +84,17 @@ func (h *QuizHandler) Stats(w http.ResponseWriter, r *http.Request) {
 		internalError(w, err)
 		return
 	}
-	maxNew := h.MaxNewPerDay
+	pacing, err := h.Store.NewWordPacing(r.Context(), userID, tags)
+	if err != nil {
+		internalError(w, err)
+		return
+	}
 	userSettings, _ := h.Store.GetUserSettings(r.Context(), userID)
 	primaryLang := "en"
 	if userSettings != nil {
-		if h.MaxNewPerDay > 0 && userSettings.MaxNewWordsPerDay >= 1 {
-			maxNew = userSettings.MaxNewWordsPerDay
-		}
 		primaryLang = userSettings.PrimaryLang
 	}
 	langs := parseLangs(r, primaryLang)
-	h.mu.Lock()
-	cap := maxNew
-	if h.capResetDate == time.Now().Format("2006-01-02") {
-		extra := maxNew
-		if extra < 1 {
-			extra = 1
-		}
-		cap = h.newCapBase + extra
-	}
-	h.mu.Unlock()
 	newAvailable := 0
 	hasUnseen := 0
 	// When drilling a specific tier, don't introduce new words (they have no tier yet).
@@ -117,12 +107,7 @@ func (h *QuizHandler) Stats(w http.ResponseWriter, r *http.Request) {
 		if n > 0 {
 			hasUnseen = 1
 		}
-		if newToday < cap {
-			if remaining := cap - newToday; n > remaining {
-				n = remaining
-			}
-			newAvailable = n
-		}
+		newAvailable = min(n, pacing.Remaining)
 	}
 	// Accuracy baseline (issue #484): mirrors the gate in db.GetNextCard.
 	pausePct := -1
@@ -186,7 +171,7 @@ func (h *QuizHandler) Stats(w http.ResponseWriter, r *http.Request) {
 		"due_today":            due,
 		"total":                total,
 		"new_today":            newToday,
-		"max_new_per_day":      maxNew,
+		"max_new_per_day":      pacing.PerDay,
 		"today_attempts":       todayAttempts,
 		"today_mistakes":       todayMistakes,
 		"available_to_advance": availableToAdvance,

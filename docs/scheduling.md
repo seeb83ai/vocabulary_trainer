@@ -10,7 +10,9 @@ Each user sets their own daily new-word limit, in **Settings → Daily Learning*
 MAX_NEW_WORDS=5   # default for new accounts
 ```
 
-A *new word* is one that has never appeared as a quiz card before. The app tracks this with a `first_seen_date` column in the database. Once you reach the daily cap, the app serves only cards you have already seen at least once. Reviews and retry cards are always available, regardless of the cap. The counter resets at midnight, server-local date.
+A *new word* is one that has never appeared as a quiz card before. The app tracks this with a `first_seen_date` column in the database. Once you reach the daily cap, the app serves only cards you have already seen at least once. Reviews and retry cards are always available, regardless of the cap. The counter resets at midnight UTC.
+
+On the "All done for today!" screen, **Introduce new words** and **Also introduce new words today** reset the cap: you get your full daily number of new words again, until midnight UTC. The reset applies only to your account. The server keeps it in memory, so a restart of the server removes it.
 
 The training page stats bar shows **New today: X / Y**, so you can see how many new words you have left for the day.
 

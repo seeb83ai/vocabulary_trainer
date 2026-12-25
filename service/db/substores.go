@@ -57,6 +57,8 @@ type QuizStore interface {
 	ResetWordProgress(ctx context.Context, userID, id int64) error
 	AcknowledgeRandomWords(ctx context.Context, userID int64, n int) (int, error)
 	GetStats(ctx context.Context, userID int64, tags []string, bucket string) (dueToday, total, newToday int, err error)
+	NewWordPacing(ctx context.Context, userID int64, tags []string) (NewWordPacing, error)
+	ResetNewWordCap(ctx context.Context, userID int64) error
 	CountUnseenZhWords(ctx context.Context, userID int64, tags []string) (int, error)
 	CountLearningNewWords(ctx context.Context, userID int64, tags []string) (int, error)
 	GetWordCountByDueDate(ctx context.Context, userID int64, tags []string) ([]models.DueDateCount, error)
