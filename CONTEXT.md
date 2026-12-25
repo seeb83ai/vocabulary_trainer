@@ -25,20 +25,30 @@ A hanzi radical or sub-character part shown during vocabulary entry introduction
 A user-defined organisational label (e.g. `HSK1`, `food`, `travel`) attached to vocabulary entries. Tags filter which entries appear in training and on the vocabulary list. Tags are purely organisational — they never affect SM-2 scheduling parameters or quiz difficulty.
 
 **Quiz mode**
-The direction and format of a single review card. Four modes exist:
-- **EN → ZH** — translation prompt, Chinese answer
-- **ZH → EN** — Chinese prompt, translation answer
-- **ZH + Pinyin → EN** — Chinese + pinyin prompt, translation answer
-- **Progressive** — auto-selects direction based on the user's accuracy and attempt count for that entry
+The direction and format of a single review card, or the rule that picks it. "Translation" is the native-language side.
+
+Fixed directions:
+- **Translation → ZH** (`transl_to_zh`)
+- **ZH → Translation** (`zh_to_transl`), also without sound (`zh_to_transl_no_sound`)
+- **ZH + Pinyin → Translation** (`zh_pinyin_to_transl`)
+- **Voice → Translation** (`voice_to_transl`) — only the audio plays
+- **Voice → ZH** (`voice_to_zh`) — only the audio plays, the answer is hanzi
+
+Modes that pick a direction for each card:
+- **Random** — any direction that the settings allow for the tier of the entry
+- **Progressive** — by the tier of the entry
+- **Cycle** — the next step of a sequence from the settings
+
+A card in the learning phase follows its own three steps from the settings, whatever mode is selected.
 
 **Daily new-word cap**
-A per-instance limit on how many brand-new vocabulary entries are introduced per day (default: 5, set via `MAX_NEW_WORDS`). Once the cap is reached, only previously-seen cards are served for the rest of the day. Prevents cognitive overload.
+A per-user limit on how many brand-new vocabulary entries are introduced per day (UTC). Each user sets it in the settings. `MAX_NEW_WORDS` (default: 5) is only the start value for new accounts. Once the cap is reached, only previously-seen cards are served for the rest of the day, unless the user resets the cap. Prevents cognitive overload. Other gates can also pause new entries, see `docs/scheduling.md`.
 
 **Pinyin training**
 A separate learning mode for tone and sound discrimination. Users hear a pinyin syllable and identify it. Tracked by its own SM-2 progress table (`pinyin_progress`), independent of vocabulary entry progress.
 
 **Mnemonic (HMM)**
-A Hanzi Movie Method scene linking a character to an actor (pinyin initial), location (pinyin final), room (tone), and prop (radical). Mnemonics are memory aids — they appear during training to support recall but are not quizzed independently. A user builds their personal mnemonic library at `/mnemonics`.
+A Hanzi Movie Method scene linking a character to an actor (pinyin initial), location (pinyin final), room (tone), and prop (radical). A user builds their personal mnemonic library of actors, locations, rooms and props at `/mnemonics`. Scenes are memory aids: they appear during training to support recall and are not quizzed. The named library entries are quizzed with their own cards (for example initial → actor) and have their own SM-2 progress (`hmm_progress`).
 
 **Answer bucket**
 The help a user had on a quiz card before the answer: hanzi only (`zh_only`), pinyin seen (`pinyin`), sound played with the hanzi visible (`voice`), sound only (`voice_only`), or the translation → Chinese direction (`to_zh`). An answer with pinyin and sound counts in both buckets. Help buckets (`pinyin_reveal_offered`, `pinyin_revealed`, `play_offered`, `play_pressed`) count the cards where the user could reveal a blurred pinyin hint or press play, and the cards where they did. The app counts attempts and errors per word and bucket, per day (kept 30 days) and per month (kept), to find a user's weaknesses. Drill answers do not count.
@@ -63,12 +73,12 @@ A record that a learner deleted a library reference, so that a list sync does no
 
 ## Architecture invariants
 
-- Chinese (`language = 'zh'`) is the fixed pivot language. All quiz prompts are zh vocabulary entries. Pinyin training, character components, and mnemonics are Chinese-specific features and will not be generalised to other languages.
-- SM-2 progress is always tracked on the zh vocabulary entry. `word_id` in quiz responses always refers to the zh entry, never a translation.
+- Chinese (`language = 'zh'`) is the fixed pivot language. Every vocabulary quiz card belongs to a zh vocabulary entry. Pinyin training, character components, and mnemonics are Chinese-specific features and will not be generalised to other languages.
+- The SM-2 progress of vocabulary is always tracked on the zh vocabulary entry. Components, pinyin sounds and mnemonic library entries have their own progress tables. `word_id` in quiz responses always refers to the zh entry, never a translation.
 - `GetNextCard` must always filter `WHERE w.language = 'zh'`.
 
 ## What this app is not
 
 - Not a general-purpose language learning platform — Chinese is a hard constraint, not a configuration option.
-- Not gamified — no points, streaks, leaderboards, or goal-setting (as of writing).
+- Not a competitive game. There are no points, leaderboards or rewards. The app shows a day streak and has an optional match game, and both only support the daily reviews.
 - Not an SRS research tool — SM-2 parameters are frozen; the app is optimised for practical daily use, not algorithm experimentation.
