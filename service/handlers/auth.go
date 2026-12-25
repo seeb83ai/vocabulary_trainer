@@ -87,7 +87,7 @@ func RequireAdmin(store *db.Store) func(http.Handler) http.Handler {
 
 // AuthHandler handles login/logout/registration and provides middleware.
 type AuthHandler struct {
-	store         authStore
+	store         *db.Store
 	secret        []byte // seals the settings-key cookie (SESSION_SECRET)
 	emailSender   *email.Sender
 	appURL        string

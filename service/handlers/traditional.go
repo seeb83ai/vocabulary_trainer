@@ -3,17 +3,14 @@ package handlers
 import (
 	"context"
 	"log"
+	"vocabulary_trainer/db"
 	"vocabulary_trainer/models"
 )
-
-type traditionalStore interface {
-	TraditionalOf(ctx context.Context, ids []int64) (map[int64]string, error)
-}
 
 // traditionalForms returns the traditional forms of the given zh words when
 // the user turned on show_traditional, else nil. A lookup error only costs
 // the hint, so it is logged, not returned.
-func traditionalForms(ctx context.Context, store traditionalStore, st *models.UserSettings, ids ...int64) map[int64]string {
+func traditionalForms(ctx context.Context, store *db.Store, st *models.UserSettings, ids ...int64) map[int64]string {
 	if st == nil || !st.ShowTraditional || len(ids) == 0 {
 		return nil
 	}
@@ -36,7 +33,7 @@ var zhPromptModes = map[string]bool{
 
 // addConfusionTraditional sets the traditional forms of the word sides of
 // mix-ups.
-func addConfusionTraditional(ctx context.Context, store traditionalStore, st *models.UserSettings, items []*models.ConfusionDetail) {
+func addConfusionTraditional(ctx context.Context, store *db.Store, st *models.UserSettings, items []*models.ConfusionDetail) {
 	var ids []int64
 	for _, c := range items {
 		if c.ZhKind == models.ConfusionKindWord {

@@ -5,16 +5,10 @@ import (
 	"database/sql"
 	"math"
 	"sort"
+	"vocabulary_trainer/db"
 	"vocabulary_trainer/models"
 	"vocabulary_trainer/sm2"
 )
-
-// translationCandidateStore is the minimal store surface needed to load
-// ranked translations for a quiz card.
-type translationCandidateStore interface {
-	GetTranslationCandidatesForWord(ctx context.Context, wordID int64, targetLang string) ([]models.TranslationCandidate, error)
-	GetTranslationsForWord(ctx context.Context, wordID int64, targetLang string) ([]models.Word, error)
-}
 
 // loadTranslationsForCard returns the translation texts for wordID/lang to
 // show on a quiz card, applying the user's translation-ranking settings when
@@ -29,7 +23,7 @@ type translationCandidateStore interface {
 //
 // A translation that is only the word's pinyin (e.g. "Nan (Eig, Fam)" for
 // 南 nán) is dropped unless it is the only translation in lang (#464/#481).
-func loadTranslationsForCard(ctx context.Context, store translationCandidateStore, wordID int64, pinyin string, lang string, settings *models.UserSettings, extraSlots int) (shown []string, extra []string, err error) {
+func loadTranslationsForCard(ctx context.Context, store *db.Store, wordID int64, pinyin string, lang string, settings *models.UserSettings, extraSlots int) (shown []string, extra []string, err error) {
 	if settings == nil || !settings.TranslationRankingEnabled {
 		words, err := store.GetTranslationsForWord(ctx, wordID, lang)
 		if err != nil {
@@ -64,7 +58,7 @@ func loadTranslationsForCard(ctx context.Context, store translationCandidateStor
 // on the answer result screen, covering every language the word has a
 // translation in (mirrors zhWord.Translations' language coverage, unlike
 // loadTranslationsForCard which is called per-lang for a specific card).
-func loadTranslationsForResult(ctx context.Context, store translationCandidateStore, wordID int64, pinyin string, allTranslations map[string][]string, settings *models.UserSettings) (shown map[string][]string, extra map[string][]string, err error) {
+func loadTranslationsForResult(ctx context.Context, store *db.Store, wordID int64, pinyin string, allTranslations map[string][]string, settings *models.UserSettings) (shown map[string][]string, extra map[string][]string, err error) {
 	shown = map[string][]string{}
 	extra = map[string][]string{}
 	for lang := range allTranslations {

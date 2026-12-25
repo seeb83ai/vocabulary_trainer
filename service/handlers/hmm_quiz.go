@@ -7,12 +7,13 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"vocabulary_trainer/db"
 	"vocabulary_trainer/models"
 	"vocabulary_trainer/sm2"
 )
 
 type HMMQuizHandler struct {
-	Store hmmQuizStore
+	Store *db.Store
 }
 
 // hmmTier returns the accuracy bucket label for an HMM progress record.

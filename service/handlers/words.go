@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 	"unicode/utf8"
 	"vocabulary_trainer/db"
 	"vocabulary_trainer/models"
@@ -18,7 +19,7 @@ import (
 )
 
 type WordsHandler struct {
-	Store wordsStore
+	Store *db.Store
 	Audio *AudioHandler // optional; nil = TTS disabled
 }
 
@@ -511,6 +512,15 @@ func internalError(w http.ResponseWriter, err error) {
 
 func parseID(r *http.Request) (int64, error) {
 	return strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
+}
+
+// componentIniter is the minimal surface the initComponents helper needs. It is
+// an interface because a test replaces it with a fake that blocks.
+type componentIniter interface {
+	GetSM2Progress(ctx context.Context, wordID int64) (*models.SM2Progress, error)
+	InitComponentsForWord(ctx context.Context, userID int64, zhText string, dueDate time.Time) error
+	CreateSubwordsForWord(ctx context.Context, userID, zhWordID int64, zhText string) error
+	GetUserSettings(ctx context.Context, userID int64) (*models.UserSettings, error)
 }
 
 // initComponents adds component_progress rows for a zh word after it enters
