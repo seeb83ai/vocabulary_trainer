@@ -169,17 +169,13 @@ LIMIT 1`
 		return &card, &prog, nil
 	}
 
-	todayBound := "AND p.due_date < date('now', '+1 day')"
-
-	card, prog, err := tryQuery("AND p.due_date <= CURRENT_TIMESTAMP")
-	if err != nil || card != nil {
-		return card, prog, err
+	for _, due := range dueLadder("p") {
+		card, prog, err := tryQuery(due)
+		if err != nil || card != nil {
+			return card, prog, err
+		}
 	}
-	card, prog, err = tryQuery(fmt.Sprintf("AND p.due_date > datetime('now', '+%d seconds') %s", 180, todayBound))
-	if err != nil || card != nil {
-		return card, prog, err
-	}
-	return tryQuery(todayBound)
+	return nil, nil, nil
 }
 
 // GetHMMProgress loads the progress record for a specific entity and user.

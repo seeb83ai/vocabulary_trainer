@@ -161,17 +161,13 @@ func (s *Store) GetNextPinyinCard(ctx context.Context, userID int64, tags []stri
 		return &ps, &prog, nil
 	}
 
-	todayBound := "AND p.due_date < date('now', '+1 day')"
-
-	ps, prog, err := tryQuery("AND p.due_date <= CURRENT_TIMESTAMP")
-	if err != nil || ps != nil {
-		return ps, prog, err
+	for _, due := range dueLadder("p") {
+		ps, prog, err := tryQuery(due)
+		if err != nil || ps != nil {
+			return ps, prog, err
+		}
 	}
-	ps, prog, err = tryQuery(fmt.Sprintf("AND p.due_date > datetime('now', '+%d seconds') %s", 180, todayBound))
-	if err != nil || ps != nil {
-		return ps, prog, err
-	}
-	return tryQuery(todayBound)
+	return nil, nil, nil
 }
 
 // GetPinyinDistractors returns up to count wrong options for a given sound.

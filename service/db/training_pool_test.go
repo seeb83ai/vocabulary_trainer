@@ -274,3 +274,95 @@ func TestAdvanceDueDates_ResultIgnoresKnownWords(t *testing.T) {
 		t.Errorf("due after the advance = %d, want 1 (the known word does not count)", n)
 	}
 }
+
+// TestNextCard_SearchOrder checks that words, components, mnemonics and pinyin
+// search their next card in the same order: overdue, then due today outside the
+// wrong-retry window, then the cards that just failed.
+func TestNextCard_SearchOrder(t *testing.T) {
+	if now := time.Now().UTC(); now.Add(10*time.Minute).Day() != now.Day() {
+		t.Skip("the test needs 10 minutes before midnight UTC")
+	}
+	s := openTestDB(t)
+	ctx := context.Background()
+
+	for _, zh := range []string{"甲", "乙"} {
+		markReviewed(t, s, seedWord(t, s, zh, "", []string{zh + "-en"}), 1, 3, time.Now())
+	}
+	for _, c := range []string{"口", "木"} {
+		seedHanziDef(t, s, c, c+"-en")
+		if _, err := s.db.Exec(`INSERT INTO component_progress (user_id, character) VALUES (2, ?)`, c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	seedHMMLibrary(t, s.db)
+	if err := s.EnsureHMMProgress(ctx, 2); err != nil {
+		t.Fatal(err)
+	}
+	seedPinyinSounds(t, s)
+
+	quizzes := []struct {
+		name string
+		// setDue sets the due date of one of the two cards.
+		setDue string
+		a, b   any
+		next   func() (any, error)
+	}{
+		{"words", `UPDATE sm2_progress SET due_date = datetime('now', ?) WHERE word_id = (SELECT id FROM words WHERE user_id = 2 AND text = ?)`, "甲", "乙",
+			func() (any, error) {
+				w, _, _, err := s.GetNextCard(ctx, 2, nil, "", false, nil, false)
+				if w == nil {
+					return nil, err
+				}
+				return w.Text, err
+			}},
+		{"components", `UPDATE component_progress SET due_date = datetime('now', ?) WHERE user_id = 2 AND character = ?`, "口", "木",
+			func() (any, error) {
+				c, err := s.GetNextComponentCard(ctx, 2, []string{"en"}, nil)
+				if c == nil {
+					return nil, err
+				}
+				return c.Character, err
+			}},
+		{"mnemonics", `UPDATE hmm_progress SET due_date = datetime('now', ?) WHERE user_id = 2 AND entity_type = ?`, "actor", "prop",
+			func() (any, error) {
+				c, _, err := s.GetNextDueHMMCard(ctx, 2, []string{"actor", "prop"})
+				if c == nil {
+					return nil, err
+				}
+				return c.EntityType, err
+			}},
+		{"pinyin", `UPDATE pinyin_progress SET due_date = datetime('now', ?) WHERE user_id = 2 AND sound_id = (SELECT id FROM pinyin_sounds WHERE filename = ?)`, "zhi1.mp3", "a1.mp3",
+			func() (any, error) {
+				p, _, err := s.GetNextPinyinCard(ctx, pinyinTestUserID, []string{"zh_ch_sh_r", "vowels"}, false)
+				if p == nil {
+					return nil, err
+				}
+				return p.Filename, err
+			}},
+	}
+	steps := []struct {
+		name, aDue, bDue string
+		want             func(a, b any) any
+	}{
+		{"overdue first", "-1 minutes", "+5 minutes", func(a, b any) any { return a }},
+		{"outside the retry window before inside", "+1 minutes", "+5 minutes", func(a, b any) any { return b }},
+		{"both inside the retry window", "+1 minutes", "+2 minutes", func(a, b any) any { return a }},
+		{"nothing due today", "+2 days", "+3 days", func(a, b any) any { return nil }},
+	}
+	for _, q := range quizzes {
+		for _, st := range steps {
+			for card, due := range map[any]string{q.a: st.aDue, q.b: st.bDue} {
+				if _, err := s.db.Exec(q.setDue, due, card); err != nil {
+					t.Fatal(err)
+				}
+			}
+			got, err := q.next()
+			if err != nil {
+				t.Fatalf("%s: %s: %v", q.name, st.name, err)
+			}
+			if want := st.want(q.a, q.b); got != want {
+				t.Errorf("%s: %s: got %v, want %v", q.name, st.name, got, want)
+			}
+		}
+	}
+}
