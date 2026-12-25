@@ -77,8 +77,9 @@ the changed behaviour.
 - When you change a function, update or add tests in the same package (`_test.go` alongside the source file).
 - When you add or change an HTTP endpoint, update the corresponding `service/handlers/<domain>_test.go`
   file (e.g. `quiz_test.go`, `words_test.go`).
-  - Shared test setup (`newRouter()`, `openTestDB`, auth fixtures) lives in `service/handlers/router_test.go` —
-    register any new route there.
+  - Shared test setup (`newRouter()`, `newTestAPI()`, `newAPIRouter()`, `openTestDB`, auth fixtures) lives in
+    `service/handlers/router_test.go`. `newRouter()` serves the real routes of `routes.go`. To test with another handler
+    or limit, change the result of `newTestAPI()` and pass it to `newAPIRouter()`. Only a test of a middleware builds its own router.
 - Run `cd service && go test ./... -count=1` before considering a task done.
 
 ### JS tests (Vitest)
@@ -105,7 +106,7 @@ Before marking any task done:
 1. `cd service && go test ./... -count=1` — no failures.
 2. `npm test` — no failures (if JS was changed).
 3. `make test-e2e` — no failures (if a user-visible flow was added or changed).
-4. New route registered in **both** `service/main.go` and `newRouter()` in `router_test.go`.
+4. New API route registered in `API.Register` (`service/handlers/routes.go`) and nowhere else, with a row in `docs/api.md`.
 5. The matching `docs/*.md` file updated if user-visible behaviour changed (see the README section below).
 6. No SQL outside `service/db/` package.
 7. New env var? Read in `main.go`, default documented in `docs/configuration.md`, logged with `log.Printf`.
@@ -117,7 +118,7 @@ Before marking any task done:
 |---|---|
 | New DB query / Store method | Unit test in the corresponding `service/db/<domain>_test.go` file |
 | Changed DB query | Update existing test or add regression test |
-| New HTTP endpoint | Integration test in the corresponding `service/handlers/<domain>_test.go` file + register route in `newRouter()` (`router_test.go`) |
+| New HTTP endpoint | Integration test in the corresponding `service/handlers/<domain>_test.go` file + register the route in `service/handlers/routes.go` |
 | Changed HTTP endpoint behaviour | Update or extend existing handler test |
 | New pure JS utility function | Unit test in the relevant `*.test.js` file |
 | Changed pure JS utility function | Update or extend existing JS test |
@@ -134,7 +135,7 @@ Keep `README.md` short: pitch, quick start, one-line feature list, links. Put de
 | New env var, auth or security behaviour, optional integration | `docs/configuration.md` (add the variable to the table) |
 | Deployment, backups, upgrades, admin tools | `docs/self-hosting.md` |
 | New CLI tool or flag | `docs/data-import.md` |
-| New or changed API endpoint | `docs/api.md` (`scripts/check-route-drift.sh` checks it in CI) |
+| New or changed API endpoint | `docs/api.md` (`TestRoutes_MatchAPIDocs` compares it with the registered routes) |
 | New Makefile target, test or dev tooling | `docs/development.md` |
 
 ## Code style
@@ -202,14 +203,14 @@ individual rows in `schema_migrations` on first run after the upgrade.
 - The import tools (`service/cmd/import`, `service/cmd/import-hsk`) call `db.Migrate()` for schema setup and can run
   independently of the main server.
 - To add a new frontend page: create `service/frontend/<name>.html` (copy structure from `layout.html`), create `service/frontend/<name>.js`, add `r.Get("/<name>", ...)` in `main.go`. The `//go:embed frontend` directive picks up new files automatically — no build step. Add both files to the File map below.
-- All configuration is env vars read in `service/main.go`. Always provide a documented default and log the effective value on startup. Optional external features (API keys, etc.) gate route registration on a nil/empty check — see the LLM/DeepL/Auth handlers for the pattern. Do not use the `flag` package in `main.go`; it is only for standalone CLI tools in `service/cmd/`.
+- All configuration is env vars read in `service/main.go`. Always provide a documented default and log the effective value on startup. The routes of optional external features (API keys, etc.) are always registered. The handler answers `503` when the feature is not configured — see the LLM/DeepL/GitHub handlers for the pattern. Do not use the `flag` package in `main.go`; it is only for standalone CLI tools in `service/cmd/`.
 
 ## File map
 
 ### Core
 | Path | Purpose |
 |---|---|
-| `service/main.go` | Router setup, embed directive, env var configuration |
+| `service/main.go` | Env var configuration, handlers, global middleware, HTML page routes, embed directive |
 | `service/models/models.go` | All shared structs and mode constants |
 | `service/sm2/sm2.go` | SM-2 algorithm, `CheckAnswer`, `expandVariants`, `normalize` |
 | `service/sm2/pinyin.go` | Pinyin tone mark conversion, answer parsing (`NumberedToToneMark`, `CheckPinyinAnswer`) |
@@ -258,6 +259,7 @@ individual rows in `schema_migrations` on first run after the upgrade.
 ### Handlers (`service/handlers/`)
 | Path | Purpose |
 |---|---|
+| `service/handlers/routes.go` | `API` — all handlers and limits; `Register` adds every `/api` route with its rate limit and body limit (used by `main.go` and the handler tests) |
 | `service/handlers/words.go` | CRUD + `AddTranslation` handler, shared `writeJSON`/`writeError`/`parseID` |
 | `service/handlers/quiz.go` | `QuizHandler`, `Next`, `Answer`, `Skip`, `Acknowledge`, `Advance`, `FlagDifficult` |
 | `service/handlers/quiz_translation_filter.go` | `loadTranslationsForCard`, `filterTranslationsForDisplay` — hides low-rank translations on quiz cards per user settings |

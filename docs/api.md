@@ -1,16 +1,19 @@
 # HTTP API
 
-All endpoints are under `/api` and use JSON. Except for the demo endpoints, they need a session cookie (see [Configuration](configuration.md#accounts-and-authentication)). Errors use the shape `{"error": "..."}`.
+All endpoints are under `/api` and use JSON. They need a session cookie, except the demo endpoints, `/api/auth/status`, `/api/login`, `/api/register` and `/api/verify-email` (see [Configuration](configuration.md#accounts-and-authentication)). Errors use the shape `{"error": "..."}`.
 
-`scripts/check-route-drift.sh` checks in CI that every route in `service/main.go` is listed here.
+All routes are registered in `service/handlers/routes.go`. `go test` checks that this table has exactly one row for each route, with the same method, path and parameter names, and no other rows. Endpoints of optional features are always registered. They answer `503` when the feature is not configured.
 
 | Method | Path | Description |
 |---|---|---|
 | `GET` | `/api/demo/cards` | Public demo card list for the landing page (no auth, translations omitted) |
 | `POST` | `/api/demo/answer` | Check a demo answer statelessly (no auth; returns `correct`, `your_answer` + accepted translations) |
+| `GET` | `/api/auth/status` | Whether the server uses accounts (`{"auth": true}`, no auth) |
 | `POST` | `/api/login` | Sign in with email and password; sets the session cookie. Five wrong passwords lock the account for 15 minutes |
+| `POST` | `/api/logout` | Sign out: delete the session and its cookies |
 | `POST` | `/api/register` | Create an account; sends a verification email when SMTP is configured. Returns `400` for a [leaked password](configuration.md#leaked-passwords-have-i-been-pwned) |
 | `GET` | `/api/verify-email` | Verify an email address with the token from the email |
+| `GET` | `/api/me` | Get the `email` and `email_verified` of the signed-in user |
 | `POST` | `/api/change-password` | Change the password of the signed-in user. Returns `400` for a [leaked password](configuration.md#leaked-passwords-have-i-been-pwned) |
 | `GET` | `/api/quiz/next` | Get the next card to study (`mode`, `tags` query params; `difficult=true` serves only flagged difficult-drill words). With `show_traditional` on, a card with a Chinese prompt (`new_word`, `zh_to_transl`, `zh_to_transl_no_sound`, `zh_pinyin_to_transl`) has `traditional` when the form differs |
 | `POST` | `/api/quiz/answer` | Submit an answer (a correct answer clears the word's difficult-drill flag). Send `drill: true` in the difficult-words drill, so the answer does not count as a review. The server saves the answer completely or not at all: after a `500` nothing is saved, and you can send the same answer again. This is also true for `accept-correct` and for a word in `match-answer`. Send `pinyin_seen`, `audio_played` and `play_pressed` to tell what help the user had before the answer. The server counts the answer in its [answer buckets](development.md#answer-buckets). The response has `your_answer`: the answer that the server checked, without leading and trailing spaces. The result screen shows this text, not the text in the answer field. `/api/component/answer` also returns `your_answer`. The response has `leech_lapses` when the answer is a lapse that reaches the leech threshold (or a multiple of it), `homophone: true` on a wrong `voice_to_zh` answer with the same pinyin and tones as the word or with one other character of the same pinyin (or a wrong `voice_to_transl` answer that is a meaning of such a word or that has one other word whose translation pinyin is the same and is part of the card pinyin). On `voice_to_transl`, `confused_with` is a word with the same pinyin as the card if there is one, else a word with other pinyin, `ambiguous: true` and `ambiguous_meaning` (the shared translation) on a wrong `transl_to_zh` answer that is another word with the same meaning, and `needs_review: true` when the word is flagged for review. When the word is also a component of the user, a translation answer that matches a component definition is correct. The response then has `component_definitions` (language → definition) when a definition has a meaning that the word does not have. With `show_traditional` on, the result has `traditional` (and `confused_with.confused_with_traditional`) when the form differs, and a `transl_to_zh` or `voice_to_zh` answer is also correct when it is one of the stored traditional forms (no conversion). A wrong traditional answer is converted to simplified only to find the mixed-up word (`your_answer` stays as typed) |
@@ -30,7 +33,14 @@ All endpoints are under `/api` and use JSON. Except for the demo endpoints, they
 | `GET` | `/api/quiz/daily-stats` | Get daily training stats history (attempts, mistakes, words known, new words, streak) |
 | `GET` | `/api/quiz/word-stats` | Get per-word aggregate statistics: milestones, accuracy buckets, avg/median/P95, hardest & most-practiced words. The `tags` query param (comma-separated) restricts the accuracy-bucket breakdown to words matching the tags (OR in a tag group, AND between groups — see [Tag groups](features.md#vocabulary)) — hardest/most-practiced and other sections still cover all words. With `show_traditional` on, a word has `traditional` when the form differs |
 | `GET` | `/api/quiz/due-date-distribution` | Get word counts grouped by due date for the next 30 days (`tags` query param) |
+| `POST` | `/api/quiz/record-time` | Add focused training time to today's statistics (`{"seconds": 1-3600}`) |
 | `GET` | `/api/component/due-date-distribution` | Get seen hanzi component counts grouped by due date for the next 30 days |
+| `GET` | `/api/component/stats` | Get the daily training stats history of components (`{"days": [...]}`) |
+| `POST` | `/api/component/answer` | Submit an answer for a component card: `{"character", "answer", "langs"}`. Returns `correct`, `your_answer`, `correct_answers`, the new progress and, for a mix-up, `confused_with` |
+| `POST` | `/api/component/accept-correct` | Accept the last wrong answer for a component (`character`) as correct. Returns `404` when there is no wrong answer to accept |
+| `POST` | `/api/component/seen` | Mark a new component (`character`) as seen, so it enters the training |
+| `POST` | `/api/component/skip` | Skip a component (`character`): defer the due date by `days` (default 7). `reveal` works as for `/api/quiz/skip` |
+| `GET` | `/api/components` | List the components in training (`q`, `page`, `per_page`, `review=1` query params) |
 | `GET` | `/api/components/coverage` | List every hanzi component appearing in the user's current zh vocabulary with the zh word IDs it covers, plus which of them already have a component_progress row (`trained_characters`) — used by the Settings page to preview how many components a candidate coverage-target percentage would select for training, how many are already in training, and how many of those would be out of scope at that target |
 | `GET` | `/api/words` | List words (`q`, `page`, `per_page`, `sort`, `order`, `tags` query params; `due=today\|tomorrow\|known\|lapsed`) |
 | `POST` | `/api/words` | Create a vocabulary entry. Optional `traditional` (the traditional form; without it, the app looks it up in the dictionaries) |
@@ -41,9 +51,12 @@ All endpoints are under `/api` and use JSON. Except for the demo endpoints, they
 | `GET` | `/api/import/preview` | Preview the words behind one or more lists (`tag` query param, repeatable). `match=all` counts only words that have every tag |
 | `POST` | `/api/import` | Import (or update) a shared-library list as library references. Body: `tag`, `apply_tags`; optional `and_tags` (only words that also carry all of these tags), `import_mode` (`include` default, `review`, `known`) and `include_removed` (also add words you deleted) |
 | `GET` | `/api/import/lists` | Lists you imported, each with `new` and `removed` counts |
+| `GET` | `/api/import/jobs` | List your import jobs that are queued or running |
+| `GET` | `/api/import/jobs/{id}` | Get the `status` and the progress (`total`, `done`, `imported`, `tagged`, `skipped`) of an import job |
 | `GET` | `/api/words/{id}` | Get a single word with translations and `traditional` (the traditional form, `""` when there is none or it is the same; more than one form is separated by `/`) |
 | `PUT` | `/api/words/{id}` | Update a word. Optional `traditional`: the traditional form (on a library word, the library form removes your own value). Without `traditional`, the form stays, or the app looks it up again when `zh_text` changes |
 | `DELETE` | `/api/words/{id}` | Delete a word |
+| `GET` | `/api/words/export` | Export all matching words as a JSON array (`q`, `sort`, `order`, `tags`, `review=1`, `hide_unseen=1`, `bucket`, `due` query params) |
 | `POST` | `/api/words/{id}/translations` | Add a single English translation to an existing word |
 | `POST` | `/api/words/{id}/review` | Flag a word for review |
 | `DELETE` | `/api/words/{id}/review` | Remove the review flag from a word |
@@ -53,11 +66,14 @@ All endpoints are under `/api` and use JSON. Except for the demo endpoints, they
 | `POST` | `/api/words/{id}/known` | Mark a word as known (`{"known": true}`) so it is never a quiz prompt, or return it to training (`{"known": false}`) |
 | `GET` | `/api/audio/{id}` | Serve cached MP3 for a Chinese word (generated on demand) |
 | `GET` | `/api/audio/component/{char}` | Serve cached MP3 for a single component character (generated on demand); files stored as `c_{hex}.mp3` |
-| `GET` | `/api/audio/text?zh=…` | Serve cached MP3 for Chinese text that is not a word, for example a wrong typed answer (generated on demand). The text must have only Chinese characters and sentence punctuation, and a maximum of 40 characters, else `400`. Files stored as `t_{sha256}.mp3` |
+| `GET` | `/api/audio/text` | Serve cached MP3 for Chinese text (`zh` query param) that is not a word, for example a wrong typed answer (generated on demand). The text must have only Chinese characters and sentence punctuation, and a maximum of 40 characters, else `400`. Files stored as `t_{sha256}.mp3` |
 | `GET` | `/api/hmm/breakdown` | Hanzi Movie Method breakdown (actor/location/room/props) for a word |
 | `GET` | `/api/tags` | List all tag names (alphabetically) |
+| `GET` | `/api/tags/details` | List your tags with their description and importable flag |
+| `PUT` | `/api/tags/{name}` | Set the `description` and the `importable` flag of a tag |
 | `GET` | `/api/config` | Frontend feature flags (`deepl_enabled`, etc.) |
 | `POST` | `/api/translate` | Translate text: free local CC-CEDICT/HanDeDict lookup first (zh→translation direction only), then DeepL fallback + generate pinyin (DeepL only available when `DEEPL_API_KEY` is set) |
+| `POST` | `/api/pinyin` | Generate the pinyin of a Chinese text: `{zh_text}` → `{pinyin}` |
 | `POST` | `/api/chinese-forms` | `{zh_text}` → `{simplified, traditional}`: the simplified and the traditional form of a text typed in either script, from CC-CEDICT/HanDeDict (char by char when the word is not in the dictionaries; no LLM) |
 | `GET` | `/api/github/config` | Whether in-app issue reporting is enabled (`{"enabled":bool}`) |
 | `POST` | `/api/github/issues` | Create a GitHub issue from an in-app report (only available when `GITHUB_TOKEN` + `GITHUB_ISSUE_REPO` are set; rate-limited per user and per IP). Optional `client_error` text is added as a folded *Last error* block |
@@ -75,16 +91,25 @@ All endpoints are under `/api` and use JSON. Except for the demo endpoints, they
 | `GET` | `/api/words/{id}/hmm/context` | Get HMM scene context for a word (parsed pinyin, radicals, library lookups) |
 | `PUT` | `/api/words/{id}/hmm` | Save mnemonic scene and auto-update library |
 | `DELETE` | `/api/words/{id}/hmm` | Delete mnemonic scene |
+| `POST` | `/api/words/{id}/hmm/generate-scene` | Generate a mnemonic scene for a word with the LLM: `{"actor", "location", "room", "props"}` → `{"text"}` |
 | `POST` | `/api/components/{char}/review` | Flag a component for review |
 | `DELETE` | `/api/components/{char}/review` | Remove the review flag from a component |
+| `GET` | `/api/components/{char}/translations` | Get the stored definitions of a component by language |
+| `PUT` | `/api/components/{char}/translation` | Store the `definition` of a component in one language (`lang`) |
+| `GET` | `/api/components/{char}/hmm/context` | Get HMM scene context for a component (same shape as for a word) |
+| `PUT` | `/api/components/{char}/hmm` | Save the mnemonic scene of a component and update the library |
+| `POST` | `/api/components/{char}/hmm/generate-scene` | Generate a mnemonic scene for a component with the LLM (same request and response as for a word) |
 | `GET` | `/api/components/{char}/hmm-scene` | Get the saved mnemonic scene text for a component character |
 | `PUT` | `/api/components/{char}/hmm-scene` | Save (or replace) a mnemonic scene text for a component character |
 | `DELETE` | `/api/components/{char}/hmm-scene` | Delete the mnemonic scene for a component character |
 | `GET` | `/api/pinyin-quiz/next` | Get the next pinyin sound to study (`tags` query param) |
 | `POST` | `/api/pinyin-quiz/answer` | Submit a pinyin listening answer |
 | `GET` | `/api/pinyin-quiz/stats` | Get pinyin due-today and total counts (`tags` query param) |
+| `GET` | `/api/pinyin-quiz/daily-stats` | Get the daily pinyin training stats history, with right and wrong answers per tone |
 | `GET` | `/api/pinyin-quiz/audio/{filename}` | Serve a pinyin pronunciation MP3 file |
 | `GET` | `/api/pinyin-quiz/tags` | List pinyin consonant group tags |
+| `POST` | `/api/hmm-quiz/answer` | Submit an answer for a mnemonic card: `{"entity_type": "actor\|location\|tone_room\|prop", "entity_key", "answer"}` |
+| `POST` | `/api/hmm-quiz/skip` | Skip a mnemonic card (`entity_type`, `entity_key`): defer the due date by `days` (default 7). `reveal` works as for `/api/quiz/skip` |
 | `GET` | `/api/settings` | Get user settings (language prefs, quiz modes, masked API key status). `traditional_available` is `true` when the dictionaries have traditional forms, so `show_traditional` can show a hint |
 | `PATCH` | `/api/settings` | Update language preferences, quiz modes and the other training settings. Fields that the request omits keep their value |
 | `PATCH` | `/api/training-filters` | Persist training page filter state (mode, tier, langs, tags, mnemonics, components) server-side for cross-device sync |

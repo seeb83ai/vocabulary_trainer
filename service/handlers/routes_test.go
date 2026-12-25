@@ -4,6 +4,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"regexp"
 	"slices"
 	"strconv"
@@ -37,6 +38,32 @@ func apiRoutes(t *testing.T, api handlers.API) []apiRoute {
 		t.Fatal("no API routes registered")
 	}
 	return routes
+}
+
+// Every API route has exactly one row in docs/api.md, and every row has a
+// route. Method, path and parameter names must be the same.
+func TestRoutes_MatchAPIDocs(t *testing.T) {
+	doc, err := os.ReadFile("../../docs/api.md")
+	if err != nil {
+		t.Fatalf("read docs/api.md: %v", err)
+	}
+	documented := map[string]int{}
+	for _, m := range regexp.MustCompile("(?m)^\\| `([A-Z]+)` \\| `([^`]+)` \\| \\S").FindAllStringSubmatch(string(doc), -1) {
+		documented[m[1]+" "+m[2]]++
+	}
+	for _, route := range apiRoutes(t, newTestAPI(openTestDB(t))) {
+		switch n := documented[route.String()]; n {
+		case 0:
+			t.Errorf("route %s has no row in docs/api.md", route)
+		case 1:
+		default:
+			t.Errorf("route %s has %d rows in docs/api.md", route, n)
+		}
+		delete(documented, route.String())
+	}
+	for row := range documented {
+		t.Errorf("docs/api.md has a row for %s, but no such route exists", row)
+	}
 }
 
 // routeRequest builds a request for a route, with "1" for each path parameter.
