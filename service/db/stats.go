@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"vocabulary_trainer/models"
+	"vocabulary_trainer/sm2"
 )
 
 // RecordDailyStat upserts today's daily_stats row after an answer submission.
@@ -36,27 +37,12 @@ func (s *Store) recordDailyStat(ctx context.Context, userID int64, correct bool,
 		return 0, fmt.Errorf("count words seen: %w", err)
 	}
 
+	inTier := func(bucket string) string {
+		return `COALESCE(SUM(CASE WHEN 1 = 1` + tierFilter(bucket) + ` THEN 1 ELSE 0 END), 0)`
+	}
 	var bNew, bStruggling, bLearning, bPracticing, bMastered int
 	if err := s.db.QueryRowContext(ctx, `
-		SELECT
-		  COALESCE(SUM(CASE WHEN p.learning_new_word = 1 THEN 1 ELSE 0 END), 0),
-		  COALESCE(SUM(CASE WHEN p.learning_new_word = 0
-		    AND (p.total_attempts < 3 OR CAST(p.total_correct + p.streak_bonus AS REAL) / p.total_attempts < 0.50)
-		    THEN 1 ELSE 0 END), 0),
-		  COALESCE(SUM(CASE WHEN p.learning_new_word = 0
-		    AND p.total_attempts >= 3
-		    AND CAST(p.total_correct + p.streak_bonus AS REAL) / p.total_attempts >= 0.50
-		    AND NOT (p.total_attempts >= 10 AND CAST(p.total_correct + p.streak_bonus AS REAL) / p.total_attempts >= 0.70)
-		    THEN 1 ELSE 0 END), 0),
-		  COALESCE(SUM(CASE WHEN p.learning_new_word = 0
-		    AND p.total_attempts >= 10
-		    AND CAST(p.total_correct + p.streak_bonus AS REAL) / p.total_attempts >= 0.70
-		    AND CAST(p.total_correct + p.streak_bonus AS REAL) / p.total_attempts < 0.85
-		    THEN 1 ELSE 0 END), 0),
-		  COALESCE(SUM(CASE WHEN p.learning_new_word = 0
-		    AND p.total_attempts >= 10
-		    AND CAST(p.total_correct + p.streak_bonus AS REAL) / p.total_attempts >= 0.85
-		    THEN 1 ELSE 0 END), 0)
+		SELECT `+inTier("new")+`, `+inTier("0-49")+`, `+inTier("50-69")+`, `+inTier("70-84")+`, `+inTier("85-100")+`
 		FROM sm2_progress p
 		JOIN words w ON w.id = p.word_id
 		WHERE w.user_id = ? AND w.language = 'zh' AND p.first_seen_at IS NOT NULL AND p.is_known = 0`, userID).Scan(
@@ -234,26 +220,15 @@ func (s *Store) GetWordsImprovedToday(ctx context.Context, userID int64) (int, e
 	return improved, nil
 }
 
-// classifyAccBucket returns the AccBuckets key for a word's SM-2 progress, or
-// "" if the word hasn't been attempted yet and should be excluded from the
-// breakdown. Mirrors wordTier (frontend/app.js) and tierFilter (db/words.go).
-func classifyAccBucket(learningNewWord bool, attempts int, accuracy float64) string {
-	if learningNewWord {
-		return "new"
+// accBucketKey returns the AccBuckets key for a seen word, or "" if the word is
+// in no bucket (graduated, but without attempts). A word in the learning phase
+// is New also before its first answer, like in tierFilter("new"), but
+// sm2.ClassifyTier gives TierNone for it.
+func accBucketKey(p models.SM2Progress) string {
+	if p.LearningNewWord {
+		return sm2.TierNew.BucketKey()
 	}
-	if attempts == 0 {
-		return ""
-	}
-	switch {
-	case attempts >= 10 && accuracy >= 85:
-		return "85-100"
-	case attempts >= 10 && accuracy >= 70:
-		return "70-84"
-	case attempts >= 3 && accuracy >= 50:
-		return "50-69"
-	default:
-		return "0-49"
-	}
+	return sm2.ClassifyTier(p).BucketKey()
 }
 
 // wordAccBucketsForTags computes the accuracy-bucket breakdown restricted to
@@ -275,15 +250,13 @@ func (s *Store) wordAccBucketsForTags(ctx context.Context, userID int64, tags []
 
 	buckets := map[string]int{"unseen": 0, "new": 0, "0-49": 0, "50-69": 0, "70-84": 0, "85-100": 0}
 	for rows.Next() {
-		var correct, attempts, streakBonus, learningInt int
-		if err := rows.Scan(&correct, &attempts, &streakBonus, &learningInt); err != nil {
+		var p models.SM2Progress
+		var learningInt int
+		if err := rows.Scan(&p.TotalCorrect, &p.TotalAttempts, &p.StreakBonus, &learningInt); err != nil {
 			return nil, fmt.Errorf("scan word acc bucket: %w", err)
 		}
-		var accuracy float64
-		if attempts > 0 {
-			accuracy = float64(correct+streakBonus) / float64(attempts) * 100
-		}
-		if key := classifyAccBucket(learningInt == 1, attempts, accuracy); key != "" {
+		p.LearningNewWord = learningInt == 1
+		if key := accBucketKey(p); key != "" {
 			buckets[key]++
 		}
 	}
@@ -374,7 +347,13 @@ func (s *Store) GetWordStats(ctx context.Context, userID int64, tags []string) (
 		resp.AccBuckets = buckets
 	} else {
 		for _, r := range all {
-			if key := classifyAccBucket(r.learning, r.attempts, r.accuracy); key != "" {
+			key := accBucketKey(models.SM2Progress{
+				TotalCorrect:    r.correct,
+				TotalAttempts:   r.attempts,
+				StreakBonus:     r.streakBonus,
+				LearningNewWord: r.learning,
+			})
+			if key != "" {
 				resp.AccBuckets[key]++
 			}
 		}

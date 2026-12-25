@@ -1224,16 +1224,9 @@ func tagFilterSQL(tags []string) (string, []any) {
 // rows to the given accuracy/attempt bucket. The alias "p" must refer to
 // sm2_progress in the enclosing query. Returns "" for an empty/unknown key.
 //
-// Bucket rules (must be kept in sync with wordTier in app.js
-// in GetWordStats):
-//
-//	0-49   : < 3 attempts OR accuracy < 50 %   (includes new/unseen words)
-//	50-69  : ≥ 3 attempts AND acc ≥ 50 % (but not qualifying for 70-84 or 85-100)
-//	70-84  : ≥ 10 attempts AND 70 % ≤ acc < 85 %
-//	85-100 : ≥ 10 attempts AND acc ≥ 85 %
-//
-// tierFilter derives its SQL thresholds from the sm2 Tier constants so the
+// The SQL gets its thresholds from the sm2 Tier constants, so the
 // accuracy/attempt boundaries are defined in exactly one place (sm2.ClassifyTier).
+// "0-49" includes graduated words without attempts.
 func tierFilter(bucket string) string {
 	const acc = `CAST(p.total_correct + p.streak_bonus AS REAL) / p.total_attempts`
 	switch bucket {
@@ -1339,9 +1332,7 @@ func (s *Store) GetNextCard(ctx context.Context, userID int64, tags []string, ma
 				 JOIN words w ON w.id = p.word_id
 				 WHERE w.language = 'zh' AND w.user_id = ?
 				   AND p.first_seen_at IS NOT NULL
-				   AND p.is_known = 0
-				   AND p.learning_new_word = 0
-				   AND (p.total_attempts < 3 OR CAST(p.total_correct + p.streak_bonus AS REAL) / p.total_attempts < 0.50)`,
+				   AND p.is_known = 0`+tierFilter("0-49"),
 				userID).Scan(&struggling); err != nil {
 				return nil, nil, false, fmt.Errorf("count struggling: %w", err)
 			}
@@ -1382,11 +1373,7 @@ func (s *Store) GetNextCard(ctx context.Context, userID int64, tags []string, ma
 				 JOIN words w ON w.id = p.word_id
 				 WHERE w.language = 'zh' AND w.user_id = ?
 				   AND p.first_seen_at IS NOT NULL
-				   AND p.is_known = 0
-				   AND p.learning_new_word = 0
-				   AND p.total_attempts >= 3
-				   AND CAST(p.total_correct + p.streak_bonus AS REAL) / p.total_attempts >= 0.50
-				   AND NOT (p.total_attempts >= 10 AND CAST(p.total_correct + p.streak_bonus AS REAL) / p.total_attempts >= 0.70)`,
+				   AND p.is_known = 0`+tierFilter("50-69"),
 				userID).Scan(&learning); err != nil {
 				return nil, nil, false, fmt.Errorf("count learning: %w", err)
 			}
