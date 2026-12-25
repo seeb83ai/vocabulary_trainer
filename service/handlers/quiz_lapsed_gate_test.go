@@ -70,8 +70,9 @@ func TestLapsedBaseline_PausesNewWords(t *testing.T) {
 	rec := do(t, r, "GET", "/api/quiz/stats", nil)
 	var stats map[string]any
 	decodeJSON(t, rec, &stats)
-	if stats["lapsed_pause_count"] != float64(2) || stats["lapsed_pause_max"] != float64(1) {
-		t.Errorf("stats pause fields: want 2/1, got %v/%v", stats["lapsed_pause_count"], stats["lapsed_pause_max"])
+	pause, _ := stats["new_pause"].(map[string]any)
+	if pause["reason"] != "lapsed" || pause["value"] != float64(2) || pause["limit"] != float64(1) {
+		t.Errorf("new_pause: want lapsed 2/1, got %v", stats["new_pause"])
 	}
 	if stats["new_available"] != float64(0) {
 		t.Errorf("new_available: want 0, got %v", stats["new_available"])
@@ -100,8 +101,8 @@ func TestLapsedBaseline_AtLimitNoPause(t *testing.T) {
 	rec := do(t, r, "GET", "/api/quiz/stats", nil)
 	var stats map[string]any
 	decodeJSON(t, rec, &stats)
-	if _, ok := stats["lapsed_pause_count"]; ok {
-		t.Errorf("2 lapsed words, limit 2: want no lapsed_pause_count, got %v", stats["lapsed_pause_count"])
+	if _, ok := stats["new_pause"]; ok {
+		t.Errorf("2 lapsed words, limit 2: want no new_pause, got %v", stats["new_pause"])
 	}
 }
 
@@ -114,7 +115,7 @@ func TestLapsedBaseline_BelowLimitNoPause(t *testing.T) {
 	rec := do(t, r, "GET", "/api/quiz/stats", nil)
 	var stats map[string]any
 	decodeJSON(t, rec, &stats)
-	if _, ok := stats["lapsed_pause_count"]; ok {
-		t.Errorf("1 lapsed word, default limit 10: want no lapsed_pause_count, got %v", stats["lapsed_pause_count"])
+	if _, ok := stats["new_pause"]; ok {
+		t.Errorf("1 lapsed word, default limit 10: want no new_pause, got %v", stats["new_pause"])
 	}
 }

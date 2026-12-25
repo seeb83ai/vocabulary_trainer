@@ -56,37 +56,52 @@ describe('dueDisplayCount', () => {
 function successAdvanceState(stats) {
   const allAdvanceDisabled = (stats?.available_to_advance || 0) === 0;
   const hasUnseen = (stats?.has_unseen || 0) > 0 || (stats?.new_available || 0) > 0;
-  return { allAdvanceDisabled, showIntroduceNew: allAdvanceDisabled && hasUnseen };
+  return {
+    allAdvanceDisabled,
+    showIntroduceNew: allAdvanceDisabled && hasUnseen && !stats?.new_pause,
+    pause: hasUnseen ? newPauseMessage(stats) : null,
+  };
 }
 
 describe('successAdvanceState', () => {
   it('enables advance buttons when seen words exist (even fewer than 10)', () => {
     const stats = { available_to_advance: 5, new_available: 0 };
-    expect(successAdvanceState(stats)).toEqual({ allAdvanceDisabled: false, showIntroduceNew: false });
+    expect(successAdvanceState(stats)).toEqual({ allAdvanceDisabled: false, showIntroduceNew: false, pause: null });
   });
 
   it('enables advance buttons with many seen words available', () => {
     const stats = { available_to_advance: 12, new_available: 5 };
-    expect(successAdvanceState(stats)).toEqual({ allAdvanceDisabled: false, showIntroduceNew: false });
+    expect(successAdvanceState(stats)).toEqual({ allAdvanceDisabled: false, showIntroduceNew: false, pause: null });
   });
 
   it('shows introduce-new when no seen words to advance but unseen words exist', () => {
     const stats = { available_to_advance: 0, new_available: 3 };
-    expect(successAdvanceState(stats)).toEqual({ allAdvanceDisabled: true, showIntroduceNew: true });
+    expect(successAdvanceState(stats)).toEqual({ allAdvanceDisabled: true, showIntroduceNew: true, pause: null });
   });
 
   it('hides introduce-new when nothing at all is available', () => {
     const stats = { available_to_advance: 0, new_available: 0 };
-    expect(successAdvanceState(stats)).toEqual({ allAdvanceDisabled: true, showIntroduceNew: false });
+    expect(successAdvanceState(stats)).toEqual({ allAdvanceDisabled: true, showIntroduceNew: false, pause: null });
   });
 
   it('treats missing fields as zero (small brand-new account)', () => {
-    expect(successAdvanceState({})).toEqual({ allAdvanceDisabled: true, showIntroduceNew: false });
+    expect(successAdvanceState({})).toEqual({ allAdvanceDisabled: true, showIntroduceNew: false, pause: null });
   });
 
   it('shows introduce-new via has_unseen when cap is exhausted and no seen words remain', () => {
     const stats = { available_to_advance: 0, new_available: 0, has_unseen: 1 };
-    expect(successAdvanceState(stats)).toEqual({ allAdvanceDisabled: true, showIntroduceNew: true });
+    expect(successAdvanceState(stats)).toEqual({ allAdvanceDisabled: true, showIntroduceNew: true, pause: null });
+  });
+
+  it('hides introduce-new and gives the reason while a baseline pauses new words (#703)', () => {
+    const new_pause = { reason: 'struggling', value: 12, limit: 10 };
+    expect(successAdvanceState({ available_to_advance: 0, has_unseen: 1, new_pause })).toEqual({
+      allAdvanceDisabled: true,
+      showIntroduceNew: false,
+      pause: { key: 'statsBar.newPausedStruggling', params: { value: 12, limit: 10 } },
+    });
+    // Without unseen words there is nothing to pause.
+    expect(successAdvanceState({ available_to_advance: 0, has_unseen: 0, new_pause }).pause).toBeNull();
   });
 });
 
@@ -174,37 +189,46 @@ describe('dueTomorrowCount', () => {
   });
 });
 
-// ── new-words pause notice: accuracy (#484) and lapsed-words baselines ─────
-// Mirrors newPauseMessage in train-stats.js.
+// ── new-words pause notice (#484, #703) ─────────────────────────────────────
+// Mirrors NEW_PAUSE_KEYS and newPauseMessage in train-stats.js.
+
+const NEW_PAUSE_KEYS = {
+  accuracy: 'statsBar.newPaused',
+  lapsed: 'statsBar.newPausedLapsed',
+  due_today: 'statsBar.newPausedDueToday',
+  struggling: 'statsBar.newPausedStruggling',
+  learning: 'statsBar.newPausedLearning',
+  new_bucket: 'statsBar.newPausedNewBucket',
+};
 
 function newPauseMessage(stats) {
-  if (stats.accuracy_pause_pct !== undefined && stats.accuracy_pause_min !== undefined) {
-    return { key: 'statsBar.newPaused', params: { pct: stats.accuracy_pause_pct, min: stats.accuracy_pause_min } };
-  }
-  if (stats.lapsed_pause_count !== undefined && stats.lapsed_pause_max !== undefined) {
-    return { key: 'statsBar.newPausedLapsed', params: { n: stats.lapsed_pause_count, max: stats.lapsed_pause_max } };
-  }
-  return null;
+  const pause = stats?.new_pause;
+  if (!pause || !NEW_PAUSE_KEYS[pause.reason]) return null;
+  return { key: NEW_PAUSE_KEYS[pause.reason], params: { value: pause.value, limit: pause.limit } };
 }
 
 describe('newPauseMessage', () => {
   it('returns null when new words are not paused', () => {
     expect(newPauseMessage({ new_today: 1 })).toBeNull();
+    expect(newPauseMessage(null)).toBeNull();
   });
 
-  it('returns the accuracy message with pct and min, also for 0%', () => {
-    expect(newPauseMessage({ accuracy_pause_pct: 0, accuracy_pause_min: 70 }))
-      .toEqual({ key: 'statsBar.newPaused', params: { pct: 0, min: 70 } });
+  it('returns the message of each reason with value and limit, also for 0', () => {
+    for (const [reason, key] of [
+      ['accuracy', 'statsBar.newPaused'],
+      ['lapsed', 'statsBar.newPausedLapsed'],
+      ['due_today', 'statsBar.newPausedDueToday'],
+      ['struggling', 'statsBar.newPausedStruggling'],
+      ['learning', 'statsBar.newPausedLearning'],
+      ['new_bucket', 'statsBar.newPausedNewBucket'],
+    ]) {
+      expect(newPauseMessage({ new_pause: { reason, value: 12, limit: 0 } }))
+        .toEqual({ key, params: { value: 12, limit: 0 } });
+    }
   });
 
-  it('returns the lapsed-words message with count and limit', () => {
-    expect(newPauseMessage({ lapsed_pause_count: 12, lapsed_pause_max: 10 }))
-      .toEqual({ key: 'statsBar.newPausedLapsed', params: { n: 12, max: 10 } });
-  });
-
-  it('shows the accuracy message first when both baselines pause', () => {
-    expect(newPauseMessage({ accuracy_pause_pct: 62, accuracy_pause_min: 70, lapsed_pause_count: 12, lapsed_pause_max: 10 }).key)
-      .toBe('statsBar.newPaused');
+  it('returns null for a reason that this page does not know', () => {
+    expect(newPauseMessage({ new_pause: { reason: 'other', value: 1, limit: 0 } })).toBeNull();
   });
 });
 

@@ -45,10 +45,25 @@ function updateAdvanceButtonsForDifficult() {
 // introduce-new-word-button state shown on the success screen, from the
 // latest /api/quiz/stats response. Shared by both success-screen render
 // paths in train-card.js so they can't drift out of sync with each other.
+// While a baseline pauses new words, the introduce button could not help (it
+// resets only the daily cap), so `pause` gives the reason to show instead.
 function successAdvanceState(stats) {
   const allAdvanceDisabled = (stats?.available_to_advance || 0) === 0;
   const hasUnseen = (stats?.has_unseen || 0) > 0 || (stats?.new_available || 0) > 0;
-  return { allAdvanceDisabled, showIntroduceNew: allAdvanceDisabled && hasUnseen };
+  return {
+    allAdvanceDisabled,
+    showIntroduceNew: allAdvanceDisabled && hasUnseen && !stats?.new_pause,
+    pause: hasUnseen ? newPauseMessage(stats) : null,
+  };
+}
+
+// renderIntroduceNew shows the introduce-new-words button, or why new words
+// are paused, on the success screen.
+function renderIntroduceNew(stats) {
+  const { showIntroduceNew, pause } = successAdvanceState(stats);
+  $('introduce-new-btn').classList.toggle('hidden', !showIntroduceNew);
+  setText('success-new-paused', pause ? t(pause.key, pause.params) : '');
+  $('success-new-paused').classList.toggle('hidden', !pause);
 }
 
 // computeDayStreak returns the number of consecutive training days
@@ -182,16 +197,21 @@ function dueDisplayCount(stats, sessionExtension, newWordIntro = false) {
     + (sessionExtension ? 1 : 0) + (newWordIntro ? 1 : 0);
 }
 
+// Message key per new_pause.reason of /api/quiz/stats (db.NewWordPacing).
+const NEW_PAUSE_KEYS = {
+  accuracy: 'statsBar.newPaused',
+  lapsed: 'statsBar.newPausedLapsed',
+  due_today: 'statsBar.newPausedDueToday',
+  struggling: 'statsBar.newPausedStruggling',
+  learning: 'statsBar.newPausedLearning',
+  new_bucket: 'statsBar.newPausedNewBucket',
+};
+
 // Returns the {key, params} of the "new words paused" message, else null.
-// The accuracy baseline (issue #484) comes first when both baselines pause.
 function newPauseMessage(stats) {
-  if (stats.accuracy_pause_pct !== undefined && stats.accuracy_pause_min !== undefined) {
-    return { key: 'statsBar.newPaused', params: { pct: stats.accuracy_pause_pct, min: stats.accuracy_pause_min } };
-  }
-  if (stats.lapsed_pause_count !== undefined && stats.lapsed_pause_max !== undefined) {
-    return { key: 'statsBar.newPausedLapsed', params: { n: stats.lapsed_pause_count, max: stats.lapsed_pause_max } };
-  }
-  return null;
+  const pause = stats?.new_pause;
+  if (!pause || !NEW_PAUSE_KEYS[pause.reason]) return null;
+  return { key: NEW_PAUSE_KEYS[pause.reason], params: { value: pause.value, limit: pause.limit } };
 }
 
 // renderSessionProgress fills the session bar's "X of Y today" label and bar.

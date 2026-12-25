@@ -1,7 +1,6 @@
 package handlers
 
 import (
-	"math"
 	"net/http"
 	"strings"
 	"vocabulary_trainer/db"
@@ -107,32 +106,9 @@ func (h *QuizHandler) Stats(w http.ResponseWriter, r *http.Request) {
 		if n > 0 {
 			hasUnseen = 1
 		}
-		newAvailable = min(n, pacing.Remaining)
-	}
-	// Accuracy baseline (issue #484): mirrors the gate in db.GetNextCard.
-	pausePct := -1
-	if userSettings != nil && userSettings.BaselineAccuracyEnabled {
-		pct, ok, err := h.Store.GetRecentAccuracy(r.Context(), userID, db.AccuracyBaselineDays)
-		if err != nil {
-			internalError(w, err)
-			return
-		}
-		if ok && pct < float64(userSettings.BaselineAccuracyValue) {
-			pausePct = int(math.Floor(pct))
-			newAvailable = 0
-		}
-	}
-	// Lapsed-words baseline: mirrors the gate in db.GetNextCard.
-	lapsedPause := -1
-	if userSettings != nil && userSettings.BaselineLapsedEnabled {
-		n, err := h.Store.CountLapsedWords(r.Context(), userID)
-		if err != nil {
-			internalError(w, err)
-			return
-		}
-		if n > userSettings.BaselineLapsedValue {
-			lapsedPause = n
-			newAvailable = 0
+		// The cooldown ends soon, so it does not count as "no new words".
+		if pacing.Block == "" || pacing.Block == db.BlockCooldown {
+			newAvailable = min(n, pacing.Remaining)
 		}
 	}
 	mnemonics := r.URL.Query().Get("mnemonics") != "false"
@@ -167,7 +143,7 @@ func (h *QuizHandler) Stats(w http.ResponseWriter, r *http.Request) {
 		internalError(w, err)
 		return
 	}
-	resp := map[string]int{
+	resp := map[string]any{
 		"due_today":            due,
 		"total":                total,
 		"new_today":            newToday,
@@ -184,13 +160,10 @@ func (h *QuizHandler) Stats(w http.ResponseWriter, r *http.Request) {
 		"difficult_remaining":  difficultRemaining,
 		"words_improved_today": wordsImproved,
 	}
-	if pausePct >= 0 {
-		resp["accuracy_pause_pct"] = pausePct
-		resp["accuracy_pause_min"] = userSettings.BaselineAccuracyValue
-	}
-	if lapsedPause >= 0 {
-		resp["lapsed_pause_count"] = lapsedPause
-		resp["lapsed_pause_max"] = userSettings.BaselineLapsedValue
+	// Only the baselines need an explanation: the page shows the cap itself, and
+	// the cooldown ends soon.
+	if b := pacing.Block; b != "" && b != db.BlockCap && b != db.BlockCooldown {
+		resp["new_pause"] = map[string]any{"reason": b, "value": pacing.Value, "limit": pacing.Limit}
 	}
 	writeJSON(w, http.StatusOK, resp)
 }

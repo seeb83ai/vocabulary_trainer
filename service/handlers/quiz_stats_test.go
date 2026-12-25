@@ -737,13 +737,14 @@ func TestStatsHandler_AccuracyPause(t *testing.T) {
 	r := newRouter(s)
 
 	rec := do(t, r, "GET", "/api/quiz/stats", nil)
-	var resp map[string]int
+	var resp map[string]any
 	decodeJSON(t, rec, &resp)
-	if resp["accuracy_pause_pct"] != 62 || resp["accuracy_pause_min"] != 70 {
-		t.Errorf("want pause 62/70, got %d/%d", resp["accuracy_pause_pct"], resp["accuracy_pause_min"])
+	pause, _ := resp["new_pause"].(map[string]any)
+	if pause["reason"] != "accuracy" || pause["value"] != float64(62) || pause["limit"] != float64(70) {
+		t.Errorf("want pause accuracy 62/70, got %v", resp["new_pause"])
 	}
-	if resp["new_available"] != 0 {
-		t.Errorf("new_available: want 0 while paused, got %d", resp["new_available"])
+	if resp["new_available"] != float64(0) {
+		t.Errorf("new_available: want 0 while paused, got %v", resp["new_available"])
 	}
 
 	st.BaselineAccuracyValue = 60
@@ -751,9 +752,9 @@ func TestStatsHandler_AccuracyPause(t *testing.T) {
 		t.Fatal(err)
 	}
 	rec = do(t, r, "GET", "/api/quiz/stats", nil)
-	resp = map[string]int{}
+	resp = map[string]any{}
 	decodeJSON(t, rec, &resp)
-	if _, ok := resp["accuracy_pause_pct"]; ok {
+	if _, ok := resp["new_pause"]; ok {
 		t.Errorf("want no pause at 62%% >= 60%%, got %v", resp)
 	}
 }

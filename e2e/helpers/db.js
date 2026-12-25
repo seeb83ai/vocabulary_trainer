@@ -48,6 +48,47 @@ export function seedYesterdayBucketSnapshot(email, buckets = {}) {
   }
 }
 
+/**
+ * Record yesterday's number of answers and wrong answers, for the accuracy
+ * baseline (min. accuracy of the last 3 days).
+ * @param {string} email
+ * @param {number} attempts
+ * @param {number} mistakes
+ */
+export function seedYesterdayAnswers(email, attempts, mistakes) {
+  const db = new DatabaseSync(getDbPath());
+  try {
+    db.exec('PRAGMA busy_timeout = 5000');
+    const res = db.prepare(`
+      INSERT INTO daily_stats (user_id, date, attempts, mistakes)
+      SELECT id, date('now', '-1 day'), ?, ? FROM users WHERE email = ?
+    `).run(attempts, mistakes, email);
+    if (res.changes !== 1) throw new Error(`seedYesterdayAnswers: no user found for email ${email}`);
+  } finally {
+    db.close();
+  }
+}
+
+/**
+ * Move the due date of the user's zh word.
+ * @param {string} email
+ * @param {string} zhText
+ * @param {string} offset SQLite datetime modifier, for example '+2 days'
+ */
+export function setWordDue(email, zhText, offset) {
+  const db = new DatabaseSync(getDbPath());
+  try {
+    db.exec('PRAGMA busy_timeout = 5000');
+    const res = db.prepare(`
+      UPDATE sm2_progress SET due_date = datetime('now', ?)
+      WHERE word_id = ${WORD_ID_BY_EMAIL_AND_TEXT}
+    `).run(offset, email, zhText);
+    if (res.changes !== 1) throw new Error(`setWordDue: no word ${zhText} for ${email}`);
+  } finally {
+    db.close();
+  }
+}
+
 const WORD_ID_BY_EMAIL_AND_TEXT = `(SELECT w.id FROM words w JOIN users u ON u.id = w.user_id
   WHERE u.email = ? AND w.text = ? AND w.language = 'zh')`;
 

@@ -2924,7 +2924,7 @@ test.describe('Quiz – example sentence is never the prompt (issue #475)', () =
 
 // Issue #484: when the accuracy baseline pauses new words, the stats bar says
 // so. Past-day accuracy can't be seeded through the API, so the stats
-// response is patched with the pause fields the server sends in that case.
+// response is patched with the new_pause object the server sends in that case.
 test.describe('Quiz – accuracy baseline notice', () => {
   test.use({ storageState: 'e2e/.auth/user.json' });
 
@@ -2935,7 +2935,7 @@ test.describe('Quiz – accuracy baseline notice', () => {
       await route.fulfill({
         status: 200,
         contentType: 'application/json',
-        body: JSON.stringify({ ...json, accuracy_pause_pct: 62, accuracy_pause_min: 70 }),
+        body: JSON.stringify({ ...json, new_pause: { reason: 'accuracy', value: 62, limit: 70 } }),
       });
     });
     await page.goto('/train');
@@ -2960,7 +2960,7 @@ test.describe('Quiz – accuracy baseline notice', () => {
     await page.unrouteAll({ behavior: 'ignoreErrors' });
   });
 
-  test('stats bar has no pause notice without the pause fields', async ({ page }) => {
+  test('stats bar has no pause notice without new_pause', async ({ page }) => {
     await page.goto('/train');
     await expect(page.locator('#stats-new')).not.toHaveText('—');
     await expect(page.locator('#stats-new-paused')).toBeHidden();
