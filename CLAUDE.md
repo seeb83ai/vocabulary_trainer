@@ -260,7 +260,7 @@ individual rows in `schema_migrations` on first run after the upgrade.
 |---|---|
 | `service/handlers/words.go` | CRUD + `AddTranslation` handler, shared `writeJSON`/`writeError`/`parseID` |
 | `service/handlers/quiz.go` | `QuizHandler`, `Next`, `Answer`, `Skip`, `Acknowledge`, `Advance`, `FlagDifficult` |
-| `service/handlers/quiz_judge.go` | `loadQuestion` — the word, settings, languages and correct texts of an answer, for `Answer` and `AcceptCorrect` |
+| `service/handlers/quiz_judge.go` | `loadQuestion` — the word, settings, languages and correct texts of an answer, for `Answer` and `AcceptCorrect`. `judgeAnswer` — correct or not, mix-up, homophone, shared meaning, pinyin of the typed word (reads only, before the save). `saveMixUp` (after the save) |
 | `service/handlers/quiz_translation_filter.go` | `loadTranslationsForCard`, `filterTranslationsForDisplay` — hides low-rank translations on quiz cards per user settings |
 | `service/handlers/quiz_stats.go` | `DailyStats`, `WordStats`, `Stats`, `DueDateDistribution` |
 | `service/handlers/quiz_matchgame.go` | `MatchGame`, `MatchAnswer` handlers |

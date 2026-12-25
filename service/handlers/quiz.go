@@ -9,7 +9,6 @@ import (
 	"math/rand"
 	"net/http"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"vocabulary_trainer/db"
@@ -370,36 +369,6 @@ func (h *QuizHandler) Next(w http.ResponseWriter, r *http.Request) {
 }
 
 // Answer processes a submitted answer and updates SM-2 progress.
-// componentDefinitionsForWord returns the component definitions (lang →
-// definition) of a word's text when the user also has it as a component, or
-// nil.
-func (h *QuizHandler) componentDefinitionsForWord(ctx context.Context, zhText string, langs []string) (map[string]string, error) {
-	userID := UserIDFromContext(ctx)
-	isComponent, err := h.Store.IsComponentForUser(ctx, userID, zhText)
-	if err != nil || !isComponent {
-		return nil, err
-	}
-	return h.Store.GetComponentDefinitions(ctx, userID, zhText, langs)
-}
-
-// componentDefinitionsThatDiffer keeps the component definitions that have at
-// least one meaning not in the word's translations of the same language.
-func componentDefinitionsThatDiffer(defs map[string]string, translations map[string][]string) map[string]string {
-	var out map[string]string
-	for lang, def := range defs {
-		for _, part := range strings.FieldsFunc(def, func(r rune) bool { return r == ';' || r == ',' }) {
-			if strings.TrimSpace(part) != "" && !sm2.CheckAnswer(part, translations[lang]) {
-				if out == nil {
-					out = map[string]string{}
-				}
-				out[lang] = def
-				break
-			}
-		}
-	}
-	return out
-}
-
 func (h *QuizHandler) Answer(w http.ResponseWriter, r *http.Request) {
 	var req models.AnswerRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -426,49 +395,16 @@ func (h *QuizHandler) Answer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// With show_traditional on, the stored traditional forms of the word
-	// count too ("為什麼 / 為甚麼" splits into its forms). The typed answer is
-	// not converted for the check (issue #674).
-	zhAnswerMode := models.IsZhAnswerMode(req.Mode)
-	acceptedTexts := q.correctTexts
-	if zhAnswerMode && q.traditional != "" {
-		acceptedTexts = append(slices.Clone(q.correctTexts), q.traditional)
-	}
-	correct := sm2.CheckAnswer(req.Answer, acceptedTexts)
-
-	// A wrong traditional answer is converted to simplified, so that the
-	// mix-up detection below finds the word it belongs to. The result still
-	// shows what the user typed.
-	typedAnswer := req.Answer
-	if !correct && zhAnswerMode && q.settings != nil && q.settings.ShowTraditional {
-		simplified, err := h.Store.ToSimplified(r.Context(), req.Answer, q.word.ZhText)
-		if err != nil {
-			internalError(w, err)
-			return
-		}
-		req.Answer = simplified
-	}
-
-	// A word that is also a component is trained as the word only, so it
-	// accepts the component definitions too (issue #651).
-	componentDefs, err := h.componentDefinitionsForWord(r.Context(), q.word.ZhText, q.langs)
+	v, err := h.judgeAnswer(r.Context(), q, req.Answer)
 	if err != nil {
 		internalError(w, err)
 		return
-	}
-	if !correct && !zhAnswerMode {
-		for _, def := range componentDefs {
-			if sm2.CheckComponentAnswer(req.Answer, def) {
-				correct = true
-				break
-			}
-		}
 	}
 
 	// Everything that can fail comes before the save: after a 500 the learner
 	// can send the same answer again (issue #705).
 	rec := answerRecord(UserIDFromContext(r.Context()), req.WordID, req.Mode, req.Drill, q.settings)
-	rec.Correct = correct
+	rec.Correct = v.correct
 	rec.Buckets = answerBuckets(req.Mode, req.PinyinSeen, req.AudioPlayed, req.PlayPressed, q.word, q.settings)
 	saved, err := h.Store.RecordAnswer(r.Context(), rec)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -480,54 +416,15 @@ func (h *QuizHandler) Answer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	resp := h.wordResult(r.Context(), q, correct, saved)
-	resp.YourAnswer = typedAnswer
-	resp.ComponentDefinitions = componentDefinitionsThatDiffer(componentDefs, q.word.Translations)
-
-	if !correct {
-		userID := UserIDFromContext(r.Context())
-		confusedWithID, found, err := h.Store.DetectConfusion(r.Context(), userID, req.WordID, req.Answer, req.Mode, q.langs)
-		if err == nil && found {
-			_ = h.Store.UpsertConfusion(r.Context(), userID, req.WordID, confusedWithID, req.Mode)
-			confusions, err := h.Store.GetConfusionDetail(r.Context(), userID, req.WordID, confusedWithID, req.Mode, q.langs)
-			if err == nil && confusions != nil {
-				// Cap the "belongs to" mismatch box's translations the same
-				// way as the main result box (issue #431/#432/#433).
-				if shown, extra, capErr := loadTranslationsForResult(r.Context(), h.Store, confusions.ConfusedWithID, derefPinyin(confusions.ConfusedWithPinyin), confusions.ConfusedWithTranslations, q.settings); capErr == nil {
-					confusions.ConfusedWithTranslations = shown
-					confusions.ConfusedWithTranslationsExtra = extra
-				}
-				resp.ConfusedWith = confusions
-				// A meaning of a word with the same sound (issue #624).
-				if req.Mode == models.ModeVoiceToTransl {
-					resp.Homophone = sm2.SamePinyin(derefPinyin(confusions.ConfusedWithPinyin), derefPinyin(q.word.Pinyin))
-				}
-			}
-			if req.Mode == models.ModeTranslToZh {
-				if shared, shareErr := h.Store.SharedTranslation(r.Context(), req.WordID, confusedWithID, q.langs); shareErr == nil && shared != "" {
-					resp.Ambiguous = true
-					resp.AmbiguousMeaning = shared
-				}
-			}
-		}
-
-		if req.Mode == models.ModeTranslToZh {
-			pinyin, _ := h.Store.GetPinyinByZhText(r.Context(), UserIDFromContext(r.Context()), req.Answer)
-			resp.UserAnswerPinyin = pinyin
-		}
-		if req.Mode == models.ModeVoiceToZh {
-			resp.Homophone = h.isHomophone(r.Context(), req.Answer, derefPinyin(q.word.Pinyin))
-			// One other character with the same sound, e.g. 他 for 她 (issue #628).
-			if typed, want, ok := sm2.OneCharDiff(req.Answer, q.word.ZhText); ok && !resp.Homophone {
-				resp.Homophone = h.isHomophone(r.Context(), typed, h.zhPinyin(r.Context(), want))
-			}
-		}
-		if req.Mode == models.ModeVoiceToTransl && !resp.Homophone {
-			resp.Homophone = h.isOneWordHomophone(r.Context(), req.Answer, q.correctTexts, derefPinyin(q.word.Pinyin))
-		}
-	}
-	if resp.ConfusedWith != nil {
-		addConfusionTraditional(r.Context(), h.Store, q.settings, []*models.ConfusionDetail{resp.ConfusedWith})
+	resp := h.wordResult(r.Context(), q, v.correct, saved)
+	resp.YourAnswer = req.Answer
+	resp.ComponentDefinitions = componentDefinitionsThatDiffer(v.componentDefs, q.word.Translations)
+	resp.Homophone = v.homophone
+	resp.Ambiguous = v.sharedMeaning != ""
+	resp.AmbiguousMeaning = v.sharedMeaning
+	resp.UserAnswerPinyin = v.typedPinyin
+	if v.mixedUpWith != 0 {
+		resp.ConfusedWith = h.saveMixUp(r.Context(), q, v.mixedUpWith)
 	}
 
 	writeJSON(w, http.StatusOK, resp)
@@ -587,63 +484,6 @@ func (h *QuizHandler) selectWordMode(ctx context.Context, progress models.SM2Pro
 		}
 	}
 	return mode
-}
-
-// isHomophone reports whether the typed hanzi has the same pinyin and tones
-// as wordPinyin. The typed word's pinyin comes from the user's own words, else
-// from the dictionary (issue #571).
-func (h *QuizHandler) isHomophone(ctx context.Context, answer, wordPinyin string) bool {
-	if answer == "" || wordPinyin == "" {
-		return false
-	}
-	return sm2.SamePinyin(h.zhPinyin(ctx, answer), wordPinyin)
-}
-
-// zhPinyin returns the pinyin of the hanzi text from the user's own words, else
-// from the dictionary, or "" when neither has it.
-func (h *QuizHandler) zhPinyin(ctx context.Context, text string) string {
-	if p, err := h.Store.GetPinyinByZhText(ctx, UserIDFromContext(ctx), text); err != nil {
-		log.Printf("answer: GetPinyinByZhText %q: %v", text, err)
-	} else if p != nil {
-		return *p
-	}
-	p, err := h.Store.LookupPinyin(ctx, text)
-	if err != nil {
-		log.Printf("answer: LookupPinyin %q: %v", text, err)
-	}
-	return p
-}
-
-// isOneWordHomophone reports whether the typed meaning differs from one of the
-// correct translations in exactly one word, and the typed and the correct word
-// are translations of the user's words with the same pinyin and tones, e.g.
-// "he has a child" for "she has a child" (他/她 tā, issue #628). That pinyin
-// must be part of the card's pinyin, so a word that only shares a meaning with
-// the card does not count (issue #655).
-func (h *QuizHandler) isOneWordHomophone(ctx context.Context, answer string, translations []string, cardPinyin string) bool {
-	pairs := sm2.OneWordDiffs(answer, translations)
-	if len(pairs) == 0 {
-		return false
-	}
-	var texts []string
-	for _, p := range pairs {
-		texts = append(texts, p[0], p[1])
-	}
-	pinyins, err := h.Store.TranslationPinyins(ctx, UserIDFromContext(ctx), texts)
-	if err != nil {
-		log.Printf("answer: TranslationPinyins: %v", err)
-		return false
-	}
-	for _, p := range pairs {
-		for _, typed := range pinyins[p[0]] {
-			for _, want := range pinyins[p[1]] {
-				if sm2.SamePinyin(typed, want) && sm2.PinyinInCard(want, cardPinyin) {
-					return true
-				}
-			}
-		}
-	}
-	return false
 }
 
 // AcceptCorrect handles POST /api/quiz/accept-correct. It restores the pre-answer
