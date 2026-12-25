@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"slices"
 	"strings"
 	"vocabulary_trainer/models"
 	"vocabulary_trainer/sm2"
@@ -110,13 +111,9 @@ func (s *Store) EnsureDueTodaySnapshot(ctx context.Context, userID int64) (int, 
 
 	// Count seen words currently due today.
 	var dueCount int
+	from, args := wordPool{UserID: userID}.from()
 	if err := s.db.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM sm2_progress p
-		 JOIN words w ON w.id = p.word_id
-		 WHERE w.language = 'zh' AND w.user_id = ? AND p.first_seen_at IS NOT NULL
-		   AND p.is_known = 0
-		   AND p.due_date <= date('now', '+1 day')`,
-		userID).Scan(&dueCount); err != nil {
+		`SELECT COUNT(*) `+from+poolSeen+dueToday, args...).Scan(&dueCount); err != nil {
 		return 0, fmt.Errorf("count due today: %w", err)
 	}
 
@@ -486,13 +483,9 @@ func (s *Store) GetTodaySessionInfo(ctx context.Context, userID int64) (attempts
 		err = fmt.Errorf("get today session info: %w", err)
 		return
 	}
-	err = s.db.QueryRowContext(ctx, `
-		SELECT COUNT(*) FROM sm2_progress p
-		JOIN words w ON w.id = p.word_id
-		WHERE w.language = 'zh' AND w.user_id = ?
-		  AND p.first_seen_at IS NOT NULL
-		  AND p.is_known = 0
-		  AND p.due_date > CURRENT_TIMESTAMP`, userID).Scan(&availableToAdvance)
+	from, args := wordPool{UserID: userID}.from()
+	err = s.db.QueryRowContext(ctx,
+		`SELECT COUNT(*) `+from+poolSeen+` AND p.due_date > CURRENT_TIMESTAMP`, args...).Scan(&availableToAdvance)
 	if err != nil {
 		err = fmt.Errorf("count available to advance: %w", err)
 	}
@@ -502,20 +495,16 @@ func (s *Store) GetTodaySessionInfo(ctx context.Context, userID int64) (attempts
 // AdvanceDueDates pulls forward the due dates of exactly n seen zh words so
 // they become due now. It selects the n earliest future-due words by ID and
 // sets only those to due-now, leaving all other words' due dates untouched.
-// Returns the total number of zh words due after the operation.
+// Returns the total number of training words due after the operation.
 func (s *Store) AdvanceDueDates(ctx context.Context, userID int64, n int) (int, error) {
 	// Collect the IDs of the n earliest future-due zh words before updating,
 	// per the single-connection SQLite rule (rows must be closed before the
 	// next write on the same connection).
+	from, poolArgs := wordPool{UserID: userID}.from()
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT p.word_id FROM sm2_progress p
-		JOIN words w ON w.id = p.word_id
-		WHERE w.language = 'zh' AND w.user_id = ?
-		  AND p.first_seen_at IS NOT NULL
-		  AND p.is_known = 0
-		  AND p.due_date > CURRENT_TIMESTAMP
+		SELECT p.word_id `+from+poolSeen+` AND p.due_date > CURRENT_TIMESTAMP
 		ORDER BY p.due_date ASC
-		LIMIT ?`, userID, n)
+		LIMIT ?`, append(slices.Clone(poolArgs), n)...)
 	if err != nil {
 		return 0, fmt.Errorf("find next n words: %w", err)
 	}
@@ -550,12 +539,8 @@ func (s *Store) AdvanceDueDates(ctx context.Context, userID int64, n int) (int, 
 	}
 
 	var nowDue int
-	if err := s.db.QueryRowContext(ctx, `
-		SELECT COUNT(*) FROM sm2_progress p
-		JOIN words w ON w.id = p.word_id
-		WHERE w.language = 'zh' AND w.user_id = ?
-		  AND p.first_seen_at IS NOT NULL
-		  AND p.due_date <= CURRENT_TIMESTAMP`, userID).Scan(&nowDue); err != nil {
+	if err := s.db.QueryRowContext(ctx,
+		`SELECT COUNT(*) `+from+poolSeen+dueNow, poolArgs...).Scan(&nowDue); err != nil {
 		return 0, fmt.Errorf("count now due: %w", err)
 	}
 	return nowDue, nil

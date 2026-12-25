@@ -148,17 +148,13 @@ func (s *Store) getKnownWordSet(ctx context.Context, userID int64) (map[string]i
 }
 
 // dueZhWordSet returns a map of word_id → due_date for due non-sentence zh
-// words belonging to the user, restricted to the given tags (same filter as
-// GetNextCard). No LIMIT — the full tag-filtered due set is needed so that
+// words of the user's training pool, restricted to the given tags and tier
+// (same filter as GetNextCard). No LIMIT — the full filtered due set is needed so that
 // sentence-compatible words are not silently excluded by an arbitrary cutoff.
-func (s *Store) dueZhWordSet(ctx context.Context, userID int64, tags []string) (map[int64]time.Time, error) {
-	tagFilter, tagArgs := tagFilterSQL(tags)
-	args := append([]any{userID}, tagArgs...)
+func (s *Store) dueZhWordSet(ctx context.Context, userID int64, tags []string, bucket string) (map[int64]time.Time, error) {
+	from, args := wordPool{UserID: userID, Tags: tags, Bucket: bucket}.from()
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT w.id, p.due_date FROM words w
-		JOIN sm2_progress p ON p.word_id = w.id
-		WHERE w.language = 'zh' AND w.user_id = ?
-		  AND p.due_date <= CURRENT_TIMESTAMP`+tagFilter+`
+		SELECT w.id, p.due_date `+from+dueNow+`
 		  AND NOT EXISTS (
 		    SELECT 1 FROM word_tags wt JOIN tags tg ON tg.id = wt.tag_id
 		    WHERE wt.word_id = w.id AND tg.name LIKE '`+sentenceTagLike+`
@@ -182,8 +178,8 @@ func (s *Store) dueZhWordSet(ctx context.Context, userID int64, tags []string) (
 
 // findSentenceBlank walks eligible sentences and returns the match whose due
 // word has the earliest due_date. Returns (nil, nil) when nothing matches.
-func (s *Store) findSentenceBlank(ctx context.Context, userID int64, tags []string) (*sentenceBlankMatch, error) {
-	due, err := s.dueZhWordSet(ctx, userID, tags)
+func (s *Store) findSentenceBlank(ctx context.Context, userID int64, tags []string, bucket string) (*sentenceBlankMatch, error) {
+	due, err := s.dueZhWordSet(ctx, userID, tags, bucket)
 	if err != nil || len(due) == 0 {
 		return nil, err
 	}
@@ -322,8 +318,8 @@ func locateContextHighlight(context string, translations []string) string {
 // mode blanks the translation. Returns (nil, nil) when no eligible
 // sentence/due-word pair exists, or when the translation has no blank for
 // the word.
-func (s *Store) NextSentenceBlankCard(ctx context.Context, userID int64, langs []string, tags []string, selectMode func(models.SM2Progress) string) (*models.QuizCard, error) {
-	match, err := s.findSentenceBlank(ctx, userID, tags)
+func (s *Store) NextSentenceBlankCard(ctx context.Context, userID int64, langs []string, tags []string, bucket string, selectMode func(models.SM2Progress) string) (*models.QuizCard, error) {
+	match, err := s.findSentenceBlank(ctx, userID, tags, bucket)
 	if err != nil || match == nil {
 		return nil, err
 	}
