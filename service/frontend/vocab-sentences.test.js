@@ -1,29 +1,12 @@
 import { describe, it, expect } from 'vitest';
+import { loadFrontend } from '../../test-helpers/load-frontend.js';
+
+const { normalizeSentenceTag, sentenceWordPayload } = loadFrontend(['i18n.js', 'app.js', 'vocab-list.js', 'vocab-sentences.js'], [
+  'normalizeSentenceTag', 'sentenceWordPayload',
+]);
 
 // ── normalizeSentenceTag / sentenceWordPayload ───────────────────────────────
-// Inlined from vocab-sentences.js. A sentence tag must end in "_s" so
-// fill-in-the-blank finds the sentence.
-
-function normalizeSentenceTag(name) {
-  const tag = String(name || '').trim().replace(/\s+/g, '-');
-  if (!tag) return '';
-  return tag.endsWith('_s') ? tag : tag + '_s';
-}
-
-function sentenceWordPayload(sentence, tag, startTraining) {
-  const translations = {};
-  for (const [lang, list] of Object.entries(sentence.translations || {})) {
-    const clean = list.map(s => s.trim()).filter(Boolean);
-    if (clean.length) translations[lang] = clean;
-  }
-  return {
-    zh_text: sentence.zh_text.trim(),
-    pinyin: (sentence.pinyin || '').trim(),
-    translations,
-    tags: [tag],
-    start_training: !!startTraining,
-  };
-}
+// A sentence tag must end in "_s" so fill-in-the-blank finds the sentence.
 
 describe('normalizeSentenceTag', () => {
   it('adds _s to a tag without it', () => {

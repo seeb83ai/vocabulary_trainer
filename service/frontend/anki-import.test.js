@@ -1,78 +1,13 @@
 import { describe, it, expect } from 'vitest';
+import { loadFrontend } from '../../test-helpers/load-frontend.js';
+
+const {
+  splitAnkiTranslations, ankiLangs, ankiRowsFromNotes, ankiImportPayload,
+} = loadFrontend(['i18n.js', 'app.js', 'anki-import.js'], [
+  'splitAnkiTranslations', 'ankiLangs', 'ankiRowsFromNotes', 'ankiImportPayload',
+]);
 
 // ── Anki import helpers ──────────────────────────────────────────────────────
-// Inlined from anki-import.js.
-
-function splitAnkiTranslations(text) {
-  const out = [];
-  for (const part of String(text || '').split(/[;\n]/)) {
-    const s = part.trim();
-    if (s && !out.includes(s)) out.push(s);
-  }
-  return out;
-}
-
-const ANKI_COLUMNS = ['chinese', 'traditional', 'pinyin', 'ignore'];
-
-function ankiLangs(noteTypes) {
-  const langs = new Set();
-  for (const nt of noteTypes) {
-    for (const col of nt.mapping || []) {
-      if (!ANKI_COLUMNS.includes(col)) langs.add(col);
-    }
-  }
-  const order = l => (l === 'en' ? 0 : l === 'de' ? 1 : 2);
-  return [...langs].sort((a, b) => order(a) - order(b) || a.localeCompare(b));
-}
-
-function ankiRowsFromNotes(noteTypes, notes) {
-  const byId = new Map(noteTypes.map(nt => [nt.id, nt]));
-  return notes.map(note => {
-    const mapping = (byId.get(note.note_type) || {}).mapping || [];
-    const row = {
-      chinese: '', traditional: '', pinyin: '', translations: {},
-      tags: note.tags || [], existing: false, suspended: !!note.suspended, checked: false,
-    };
-    (note.fields || []).forEach((value, i) => {
-      const col = mapping[i] || 'ignore';
-      const firstLine = String(value || '').split('\n')[0].trim();
-      if (col === 'ignore' || !value) return;
-      if (col === 'chinese' || col === 'traditional') {
-        if (!row[col]) row[col] = firstLine;
-        if (col === 'chinese' && (note.existing_fields || []).includes(i)) row.existing = true;
-      } else if (col === 'pinyin') {
-        if (!row.pinyin) row.pinyin = String(value).split('\n').map(s => s.trim()).filter(Boolean).join(' ');
-      } else {
-        const list = row.translations[col] || (row.translations[col] = []);
-        for (const tr of splitAnkiTranslations(value)) if (!list.includes(tr)) list.push(tr);
-      }
-    });
-    const hasTranslation = Object.values(row.translations).some(list => list.length > 0);
-    row.checked = !row.suspended && row.chinese !== '' && hasTranslation;
-    return row;
-  });
-}
-
-function ankiImportPayload(rows, opts) {
-  const words = [];
-  for (const row of rows) {
-    const chinese = row.chinese.trim();
-    const translations = {};
-    for (const [lang, list] of Object.entries(row.translations)) {
-      const clean = list.map(s => s.trim()).filter(Boolean);
-      if (clean.length) translations[lang] = clean;
-    }
-    if (!row.checked || !chinese || Object.keys(translations).length === 0) continue;
-    words.push({
-      chinese,
-      pinyin: row.pinyin.trim(),
-      traditional: row.traditional.trim(),
-      translations,
-      tags: opts.keepTags ? row.tags : [],
-    });
-  }
-  return { tags: [opts.tag.trim()], existing: opts.existing, words };
-}
 
 const noteTypes = [
   { id: 1, name: 'Chinese', fields: ['Hanzi', 'Pinyin', 'Meaning', 'Example'], mapping: ['chinese', 'pinyin', 'en', 'ignore'] },
