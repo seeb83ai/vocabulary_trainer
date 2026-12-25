@@ -358,8 +358,7 @@ func TestResetWordProgress_RemovesFromNewBucketCount(t *testing.T) {
 
 	// A reset word must not be selected as a "New bucket" or "due" card —
 	// it should behave exactly like a freshly created unseen word.
-	baselines := &NewWordBaselines{NewBucketEnabled: true, NewBucketValue: 0}
-	w, _, _, err := s.GetNextCard(ctx, int64(2), nil, 0, "", false, baselines, nil, true)
+	w, _, _, err := s.GetNextCard(ctx, int64(2), nil, "", false, nil, true)
 	if err != nil {
 		t.Fatal(err)
 	}

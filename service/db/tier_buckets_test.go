@@ -140,16 +140,16 @@ func TestTierBoundaries_NewWordGates(t *testing.T) {
 
 	gates := []struct {
 		name, bucket string
-		baselines    NewWordBaselines
+		gate         func(*models.UserSettings)
 	}{
-		{"struggling", "0-49", NewWordBaselines{StrugglingEnabled: true}},
-		{"learning", "50-69", NewWordBaselines{LearningEnabled: true}},
+		{"struggling", "0-49", func(st *models.UserSettings) { st.BaselineStrugglingEnabled, st.BaselineStrugglingValue = true, 0 }},
+		{"learning", "50-69", func(st *models.UserSettings) { st.BaselineLearningEnabled, st.BaselineLearningValue = true, 0 }},
 	}
 	for _, c := range tierBoundaryCases {
 		t.Run(c.name, func(t *testing.T) {
 			setTierProgress(t, s, id, c.correct, c.attempts, c.bonus, c.learning)
 			for _, g := range gates {
-				w, _, _, err := s.GetNextCard(ctx, 2, nil, 100, "", false, &g.baselines, nil, true)
+				w, err := nextPacedCard(ctx, s, 2, nil, nil, g.gate)
 				if err != nil {
 					t.Fatal(err)
 				}
