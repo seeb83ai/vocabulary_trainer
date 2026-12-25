@@ -1,22 +1,13 @@
 import { describe, it, expect } from 'vitest';
+import { loadFrontend } from '../../test-helpers/load-frontend.js';
+
+const { computeToastText } = loadFrontend(['i18n.js', 'app.js', 'toast.js'], ['computeToastText']);
 
 // ── computeToastText ──────────────────────────────────────────────────────────
-// computeToastText is defined as a regular function in toast.js, which we
-// inline here to keep tests self-contained and independent of module
-// bundling (per project convention — see app.test.js).
-//
-// It decides what the single hovering toast should display next: a repeat of
+// computeToastText decides what the single hovering toast should display next: a repeat of
 // the message currently showing gets a "(×N)" counter appended so back-to-back
 // identical saves are still felt individually, while a genuinely different
 // message simply replaces it and the counter restarts at 1.
-
-function computeToastText(current, incomingMessage) {
-  if (current && current.baseText === incomingMessage) {
-    const count = current.count + 1;
-    return { baseText: incomingMessage, count, text: `${incomingMessage} (×${count})` };
-  }
-  return { baseText: incomingMessage, count: 1, text: incomingMessage };
-}
 
 describe('computeToastText', () => {
   it('shows the plain message when nothing was previously showing', () => {
