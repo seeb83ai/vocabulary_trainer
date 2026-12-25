@@ -175,17 +175,48 @@ func TestScene_InvalidRequests(t *testing.T) {
 	}
 }
 
+// setPrimaryLang stores the primary language of a user.
+func setPrimaryLang(t *testing.T, s *db.Store, userID int64, lang string) {
+	t.Helper()
+	ctx := context.Background()
+	st, err := s.GetUserSettings(ctx, userID)
+	if err != nil {
+		t.Fatalf("GetUserSettings: %v", err)
+	}
+	updated := *st
+	updated.PrimaryLang = lang
+	updated.SecondaryLang = map[string]string{"en": "de", "de": "en"}[lang]
+	if err := s.UpdateUserSettings(ctx, userID, updated); err != nil {
+		t.Fatalf("UpdateUserSettings: %v", err)
+	}
+}
+
+// The answer language is the primary language of the user (issue #715), and
+// the meanings in this language come first.
 func TestLLMGenerateScene_Prompt(t *testing.T) {
 	s := openTestDB(t)
-	wordPath, componentPath := seedSceneChar(t, s)
+	_, componentPath := seedSceneChar(t, s)
+	if err := s.SeedHanziTranslationForTest(context.Background(), "班", "de", "Klasse"); err != nil {
+		t.Fatalf("seed translation: %v", err)
+	}
+	wordID, err := s.CreateWord(context.Background(), 2, models.CreateWordRequest{
+		ZhText: "班", Pinyin: "bān", Translations: map[string][]string{"en": {"class", "team"}, "de": {"Klasse", "Gruppe"}},
+	})
+	if err != nil {
+		t.Fatalf("CreateWord: %v", err)
+	}
+	wordPath := fmt.Sprintf("/api/words/%d", wordID)
 	var sent llm.Request
 	r := sceneRouter(s, 2, &captureLLMClient{out: &sent, text: "scene"})
 
-	for _, tc := range []struct{ path, kind, meaning string }{
-		{wordPath, "word", "class, team"},
-		{componentPath, "character", "class"},
+	for _, tc := range []struct{ lang, language, path, kind, meaning string }{
+		{"en", "English", wordPath, "word", "class, team, Gruppe, Klasse"},
+		{"en", "English", componentPath, "character", "class, Klasse"},
+		{"de", "German", wordPath, "word", "Gruppe, Klasse, class, team"},
+		{"de", "German", componentPath, "character", "Klasse, class"},
 	} {
-		t.Run(tc.kind, func(t *testing.T) {
+		t.Run(tc.lang+" "+tc.kind, func(t *testing.T) {
+			setPrimaryLang(t, s, 2, tc.lang)
 			rec := do(t, r, http.MethodPost, tc.path+"/hmm/generate-scene", map[string]any{
 				"actor": "Bruce Lee", "location": "Grand Canyon", "room": "Entrance", "props": []string{"crown", " ", "knife"},
 			})
@@ -198,7 +229,7 @@ func TestLLMGenerateScene_Prompt(t *testing.T) {
 				"Location: <location>Grand Canyon</location> (final sound: <final>an</final>)\n" +
 				"Room: <room>Entrance</room> (tone: <tone>1</tone>)\n" +
 				"Props: <props>crown, knife</props>\n\n" +
-				"Answer in German\n" +
+				"Answer in " + tc.language + "\n" +
 				"Write one vivid, memorable movie scene where the actor is in the location, " +
 				"in the room, interacting with the props in a way that encodes the " + tc.kind + "'s meaning. " +
 				"Be concrete, visual, and strange enough to be memorable."

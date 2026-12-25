@@ -161,7 +161,7 @@ The token must be a fine-grained PAT, scoped to the single target repository, wi
 
 ## LLM scene and sentence generation
 
-The Hanzi Movie Method scene builder can call an LLM to generate mnemonic scenes automatically. The same configuration enables **Generate sentences** in Vocabulary and new texts on the **Reading** page. Set one of the following provider configurations to enable the **Generate scene** button:
+The Hanzi Movie Method scene builder can call an LLM to generate mnemonic scenes automatically. The same configuration enables **Generate sentences** in Vocabulary and new texts on the **Reading** page. The LLM writes the scene in the primary language of the user (**Settings → Languages**). Set one of the following provider configurations to enable the **Generate scene** button:
 
 **Cloud providers** (one key is enough):
 

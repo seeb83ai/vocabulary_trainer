@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 	"vocabulary_trainer/db"
@@ -37,7 +39,7 @@ func (h *LLMHandler) GenerateScene(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if subj, ok := wordSubject(w, r, h.Store); ok {
-		generateScene(w, r, client, subj)
+		h.generateScene(w, r, client, subj)
 	}
 }
 
@@ -55,16 +57,16 @@ func (h *LLMHandler) GenerateCompScene(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "component not found")
 		return
 	}
-	generateScene(w, r, client, subj)
+	h.generateScene(w, r, client, subj)
 }
 
-func generateScene(w http.ResponseWriter, r *http.Request, client llm.Client, subj sceneSubject) {
+func (h *LLMHandler) generateScene(w http.ResponseWriter, r *http.Request, client llm.Client, subj sceneSubject) {
 	var req llmGenerateRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid JSON")
 		return
 	}
-	prompt := scenePrompt(subj, req)
+	prompt := scenePrompt(subj, req, primaryLang(r.Context(), h.Store, UserIDFromContext(r.Context())))
 	writeLLMJSON(w, func() (any, error) {
 		text, err := client.Generate(r.Context(), llm.Request{
 			System: llmSystemPrompt,
@@ -80,9 +82,9 @@ func generateScene(w http.ResponseWriter, r *http.Request, client llm.Client, su
 
 // scenePrompt builds the user message for generateScene. The text, meanings
 // and pinyin come from the DB, not from the request. All values are sanitized
-// and sit inside XML tags so the LLM treats them as data.
-func scenePrompt(subj sceneSubject, req llmGenerateRequest) string {
-	// TODO: response should be written in language as defined by user
+// and sit inside XML tags so the LLM treats them as data. The LLM answers in
+// lang, and the meanings in lang come first.
+func scenePrompt(subj sceneSubject, req llmGenerateRequest, lang string) string {
 	initial, final, tone := subj.syllable()
 	if initial == "null" || initial == "" {
 		initial = "Ø"
@@ -102,9 +104,15 @@ func scenePrompt(subj sceneSubject, req llmGenerateRequest) string {
 		}
 		return strings.Join(out, ", ")
 	}
-	var meanings []string
-	for _, texts := range subj.meanings {
-		meanings = append(meanings, texts...)
+	meanings := slices.Clone(subj.meanings[lang])
+	for _, l := range slices.Sorted(maps.Keys(subj.meanings)) {
+		if l != lang {
+			meanings = append(meanings, subj.meanings[l]...)
+		}
+	}
+	langName := sentenceLangNames[lang]
+	if langName == "" {
+		langName = lang
 	}
 	return fmt.Sprintf(
 		"Chinese %[1]s: <word>%[2]s</word>\n"+
@@ -113,7 +121,7 @@ func scenePrompt(subj sceneSubject, req llmGenerateRequest) string {
 			"Location: <location>%[6]s</location> (final sound: <final>%[7]s</final>)\n"+
 			"Room: <room>%[8]s</room> (tone: <tone>%[9]d</tone>)\n"+
 			"Props: <props>%[10]s</props>\n\n"+
-			"Answer in German\n"+
+			"Answer in %[11]s\n"+
 			"Write one vivid, memorable movie scene where the actor is in the location, "+
 			"in the room, interacting with the props in a way that encodes the %[1]s's meaning. "+
 			"Be concrete, visual, and strange enough to be memorable.",
@@ -122,6 +130,7 @@ func scenePrompt(subj sceneSubject, req llmGenerateRequest) string {
 		sanitizeLLMField(req.Location), final,
 		sanitizeLLMField(req.Room), tone,
 		list(req.Props, "(none)"),
+		langName,
 	)
 }
 

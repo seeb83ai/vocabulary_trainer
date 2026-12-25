@@ -98,6 +98,15 @@ func componentSubject(w http.ResponseWriter, r *http.Request, store *db.Store) (
 	}, true
 }
 
+// primaryLang returns the primary language of the user, or English when the
+// settings cannot be read.
+func primaryLang(ctx context.Context, store *db.Store, userID int64) string {
+	if st, _ := store.GetUserSettings(ctx, userID); st != nil && st.PrimaryLang != "" {
+		return st.PrimaryLang
+	}
+	return "en"
+}
+
 // writeSceneContext answers with the data of the scene builder: the parsed
 // pinyin, the radicals, the library entries and the saved scene.
 func writeSceneContext(w http.ResponseWriter, r *http.Request, store *db.Store, subj sceneSubject, deepLAPIKey string) {
