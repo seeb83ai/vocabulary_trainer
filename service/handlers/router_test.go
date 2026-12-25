@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -118,119 +119,62 @@ func newRouter(s *db.Store) http.Handler {
 }
 
 func newRouterWithUserID(s *db.Store, userID int64) http.Handler {
-	wordsH := &handlers.WordsHandler{Store: s}
-	quizH := &handlers.QuizHandler{Store: s}
-	mismatchH := &handlers.MismatchesHandler{Store: s}
-	importH := &handlers.ImportHandler{Store: s, Worker: handlers.NewImportWorker(s)}
-	tagsH := &handlers.TagsHandler{Store: s}
+	return newAPIRouter(newTestAPI(s), handlers.WithUserID(userID))
+}
+
+// newAPIRouter serves the API routes of the server behind the given
+// middleware. Tests that need another handler or limit change the result of
+// newTestAPI first.
+func newAPIRouter(api handlers.API, middleware ...func(http.Handler) http.Handler) http.Handler {
+	r := chi.NewRouter()
+	r.Use(middleware...)
+	api.Register(r)
+	return r
+}
+
+// newTestAPI returns the API handlers for tests: no email, no speech
+// synthesis, an LLM client that always fails, the default body limits of the
+// server, and rate limits that no test reaches.
+func newTestAPI(s *db.Store) handlers.API {
 	authH, _ := handlers.NewAuthHandlerWithEnv(s, nil, "http://localhost:8080", "", "dev")
 	authH.PwnedPasswordsURL = testPwnedPasswordsURL
 	settingsH := handlers.NewSettingsHandler(s, authH.Secret())
-	translateH := &handlers.TranslateHandler{Store: s, APIKey: "test-key", TargetLang: "EN", SettingsHandler: settingsH}
-	componentH := &handlers.ComponentHandler{Store: s}
-	hmmH := &handlers.HMMHandler{Store: s}
-	llmH := &handlers.LLMHandler{Store: s}
-	hmmQuizH := &handlers.HMMQuizHandler{Store: s}
-	hanziH := &handlers.HanziHandler{Store: s}
+	llmH := &handlers.LLMHandler{Client: &mockLLMClient{err: errors.New("no LLM in tests")}, Store: s, SettingsHandler: settingsH}
+	return handlers.API{
+		Auth:      authH,
+		Demo:      &handlers.DemoHandler{Store: s},
+		Quiz:      &handlers.QuizHandler{Store: s},
+		Words:     &handlers.WordsHandler{Store: s},
+		UploadCSV: &handlers.UploadCSVHandler{Store: s},
+		Anki:      &handlers.AnkiHandler{Store: s},
+		Import:    &handlers.ImportHandler{Store: s, Worker: handlers.NewImportWorker(s)},
+		Tags:      &handlers.TagsHandler{Store: s},
+		LLM:       llmH,
+		Texts:     &handlers.TextsHandler{Store: s, LLM: llmH, Worker: handlers.NewTextWorker(s, nil, os.TempDir()), DailyLimit: 20},
+		Audio: &handlers.AudioHandler{
+			Store:    s,
+			AudioDir: filepath.Join(os.TempDir(), "vocab-test-no-audio"),
+			Synth:    func(string) ([]byte, error) { return nil, errors.New("no speech synthesis in tests") },
+		},
+		Mismatches: &handlers.MismatchesHandler{Store: s},
+		Hanzi:      &handlers.HanziHandler{Store: s},
+		Translate:  &handlers.TranslateHandler{Store: s, APIKey: "test-key", TargetLang: "EN", SettingsHandler: settingsH},
+		HMM:        &handlers.HMMHandler{Store: s},
+		HMMQuiz:    &handlers.HMMQuizHandler{Store: s},
+		PinyinQuiz: &handlers.PinyinQuizHandler{Store: s},
+		Components: &handlers.ComponentHandler{Store: s},
+		Settings:   settingsH,
+		GitHub:     &handlers.GitHubHandler{Store: s, Token: testGitHubToken, Repo: testGitHubRepo, APIBaseURL: testGitHubAPIBaseURL, Labels: []string{"from-app"}},
+		Admin:      &handlers.AdminHandler{Store: s},
 
-	r := chi.NewRouter()
-	r.Use(handlers.WithUserID(userID))
-	r.Post("/api/login", authH.Login)
-	r.Post("/api/register", authH.Register)
-	r.Get("/api/verify-email", authH.VerifyEmail)
-	r.Get("/api/me", authH.Me)
-	r.Post("/api/change-password", authH.ChangePassword)
-	r.Get("/api/quiz/next", quizH.Next)
-	r.Post("/api/quiz/answer", quizH.Answer)
-	r.Post("/api/quiz/accept-correct", quizH.AcceptCorrect)
-	r.Post("/api/quiz/skip", quizH.Skip)
-	r.Post("/api/quiz/acknowledge", quizH.Acknowledge)
-	r.Post("/api/quiz/acknowledge-random", quizH.AcknowledgeRandom)
-	r.Post("/api/quiz/advance", quizH.Advance)
-	r.Get("/api/quiz/match-game", quizH.MatchGame)
-	r.Post("/api/quiz/match-answer", quizH.MatchAnswer)
-	r.Post("/api/quiz/difficult", quizH.FlagDifficult)
-	r.Post("/api/quiz/difficult/clear", quizH.ClearDifficult)
-	r.Get("/api/quiz/wrong-today", quizH.WrongToday)
-	r.Post("/api/quiz/wrong-today/retrain", quizH.RetrainWrongToday)
-	r.Get("/api/quiz/stats", quizH.Stats)
-	r.Get("/api/quiz/langs", quizH.Langs)
-	r.Get("/api/quiz/daily-stats", quizH.DailyStats)
-	r.Get("/api/quiz/word-stats", quizH.WordStats)
-	r.Get("/api/quiz/due-date-distribution", quizH.DueDateDistribution)
-	demoH := &handlers.DemoHandler{Store: s}
-	r.Get("/api/demo/cards", demoH.Cards)
-	r.Post("/api/demo/answer", demoH.Answer)
-	r.Post("/api/quiz/record-time", quizH.RecordTime)
-	r.Get("/api/mismatches", mismatchH.List)
-	r.Route("/api/words", func(r chi.Router) {
-		r.Get("/", wordsH.List)
-		r.Post("/", wordsH.Create)
-		r.Get("/export", wordsH.Export)
-		r.Route("/{id}", func(r chi.Router) {
-			r.Get("/", wordsH.GetByID)
-			r.Put("/", wordsH.Update)
-			r.Delete("/", wordsH.Delete)
-			r.Post("/translations", wordsH.AddTranslation)
-			r.Post("/review", wordsH.MarkReview)
-			r.Delete("/review", wordsH.ClearReview)
-			r.Post("/known", wordsH.SetKnown)
-			r.Post("/reset", wordsH.ResetProgress)
-			r.Get("/library-diff", wordsH.LibraryDiff)
-			r.Post("/reset-library", wordsH.ResetToLibrary)
-		})
-	})
-	uploadCSVH := &handlers.UploadCSVHandler{Store: s}
-	r.Post("/api/words/upload-csv", uploadCSVH.UploadCSV)
-	ankiH := &handlers.AnkiHandler{Store: s}
-	r.Post("/api/words/anki/parse", ankiH.Parse)
-	r.Post("/api/words/anki/import", ankiH.Import)
-	r.Get("/api/import/source-tags", importH.SourceTags)
-	r.Get("/api/import/preview", importH.Preview)
-	r.Post("/api/import", importH.Import)
-	r.Get("/api/import/jobs", importH.ActiveJobs)
-	r.Get("/api/import/lists", importH.Lists)
-	r.Get("/api/import/jobs/{id}", importH.Job)
-	r.Get("/api/tags/details", tagsH.Details)
-	r.Put("/api/tags/{name}", tagsH.Update)
-	r.Get("/api/config", translateH.Config(true, true))
-	r.Post("/api/translate", translateH.Translate)
-	r.Post("/api/chinese-forms", translateH.ChineseForms)
-	ghH := &handlers.GitHubHandler{Store: s, Token: testGitHubToken, Repo: testGitHubRepo, APIBaseURL: testGitHubAPIBaseURL, Labels: []string{"from-app"}}
-	r.Post("/api/github/issues", ghH.Create)
-	r.Get("/api/github/config", ghH.ConfigFlag)
-	r.Get("/api/components", componentH.List)
-	r.Get("/api/components/coverage", componentH.Coverage)
-	r.Post("/api/component/answer", componentH.Answer)
-	r.Post("/api/component/accept-correct", componentH.AcceptCorrect)
-	r.Post("/api/component/seen", componentH.Seen)
-	r.Post("/api/component/skip", componentH.Skip)
-	r.Get("/api/component/stats", componentH.Stats)
-	r.Get("/api/component/due-date-distribution", componentH.DueDateDistribution)
-	r.Post("/api/components/{char}/review", componentH.Review)
-	r.Delete("/api/components/{char}/review", componentH.ClearReview)
-	r.Put("/api/components/{char}/translation", componentH.UpdateTranslation)
-	r.Get("/api/components/{char}/translations", componentH.GetTranslations)
-	r.Get("/api/components/{char}/hmm-scene", componentH.GetHMMScene)
-	r.Put("/api/components/{char}/hmm-scene", componentH.PutHMMScene)
-	r.Delete("/api/components/{char}/hmm-scene", componentH.DeleteHMMScene)
-	r.Get("/api/components/{char}/hmm/context", componentH.GetComponentHMMContext)
-	r.Put("/api/components/{char}/hmm", componentH.SaveCompScene)
-	r.Post("/api/components/{char}/hmm/generate-scene", llmH.GenerateCompScene)
-	r.Post("/api/sentences/generate", llmH.GenerateSentences)
-	textsH := &handlers.TextsHandler{Store: s, LLM: llmH, Worker: handlers.NewTextWorker(s, nil, os.TempDir()), DailyLimit: 20}
-	registerTextRoutes(r, textsH)
-	r.Get("/api/hanzi/decompose", hanziH.Decompose)
-	r.Post("/api/hmm-quiz/skip", hmmQuizH.Skip)
-	r.Get("/api/hmm/breakdown", hmmH.GetBreakdown)
-	r.Get("/api/settings", settingsH.Get)
-	r.Patch("/api/settings", settingsH.Patch)
-	r.Put("/api/settings/api-keys", settingsH.PutAPIKeys)
-	r.Put("/api/settings/ui-lang", settingsH.PutUILang)
-	r.Patch("/api/training-filters", settingsH.PatchTrainingFilters)
-	adminH := &handlers.AdminHandler{Store: s}
-	r.With(handlers.RequireAdmin(s)).Get("/api/admin/overview", adminH.Overview)
-	return r
+		AuthPerMin:      1 << 20,
+		ExpensivePerMin: 1 << 20,
+		IssuesPerMin:    1 << 20,
+
+		MaxBodyBytes:  1 << 20,
+		IssueMaxBytes: 6 << 20,
+		AnkiMaxBytes:  50 << 20,
+	}
 }
 
 func do(t *testing.T, r http.Handler, method, path string, body any) *httptest.ResponseRecorder {

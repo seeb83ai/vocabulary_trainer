@@ -9,8 +9,6 @@ import (
 	"vocabulary_trainer/db"
 	"vocabulary_trainer/handlers"
 	"vocabulary_trainer/models"
-
-	"github.com/go-chi/chi/v5"
 )
 
 // enableSentenceBlank fetches the user's current settings, flips the
@@ -323,11 +321,7 @@ func TestAdvanceHandler_AdvancesWords(t *testing.T) {
 
 func TestAdvanceHandler_ResetCapReflectedInNext(t *testing.T) {
 	s := openTestDB(t)
-	quizH := &handlers.QuizHandler{Store: s}
-	r := chi.NewRouter()
-	r.Use(handlers.WithUserID(2))
-	r.Get("/api/quiz/next", quizH.Next)
-	r.Post("/api/quiz/advance", quizH.Advance)
+	r := newRouter(s)
 	ctx := context.Background()
 
 	useDailyCapOfOne(t, s)

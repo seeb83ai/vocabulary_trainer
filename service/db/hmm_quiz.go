@@ -48,17 +48,18 @@ func hmmPrompt(entityType, entityKey string) string {
 }
 
 // ensureHMMProgressRow inserts a single missing hmm_progress row for one
-// named library entry. Called directly from the library-write path
-// (UpdateHMMActor/UpdateHMMLocation/UpdateHMMToneRoom/UpsertHMMProp) so a new
-// entry gets its progress row the moment it's named, instead of relying on
-// EnsureHMMProgress's full sweep — which used to run on every
-// /api/quiz/next call and re-scan+re-insert every named entry on every card
-// fetch. A no-op (matching EnsureHMMProgress) when name is blank.
-func (s *Store) ensureHMMProgressRow(ctx context.Context, userID int64, entityType, entityKey, name string) error {
+// named library entry. Every path that names an entry calls it (the library
+// functions UpdateHMMActor/UpdateHMMLocation/UpdateHMMToneRoom/UpsertHMMProp
+// and saveScene), so a new entry gets its progress row the moment it's named,
+// instead of relying on EnsureHMMProgress's full sweep — which used to run on
+// every /api/quiz/next call and re-scan+re-insert every named entry on every
+// card fetch. It takes a querier because saveScene runs in a transaction.
+// A no-op (matching EnsureHMMProgress) when name is blank.
+func ensureHMMProgressRow(ctx context.Context, q querier, userID int64, entityType, entityKey, name string) error {
 	if strings.TrimSpace(name) == "" {
 		return nil
 	}
-	if _, err := s.db.ExecContext(ctx,
+	if _, err := q.ExecContext(ctx,
 		`INSERT OR IGNORE INTO hmm_progress (user_id, entity_type, entity_key, first_seen_date) VALUES (?, ?, ?, date('now'))`,
 		userID, entityType, entityKey); err != nil {
 		return fmt.Errorf("seed hmm_progress %s/%s: %w", entityType, entityKey, err)

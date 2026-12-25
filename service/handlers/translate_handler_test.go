@@ -8,8 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/go-chi/chi/v5"
-
 	"vocabulary_trainer/handlers"
 )
 
@@ -142,18 +140,9 @@ func TestTranslate_TargetLangNotSwapped(t *testing.T) {
 	defer mock.Close()
 
 	s := openTestDB(t)
-	authH, _ := handlers.NewAuthHandlerWithEnv(s, nil, "http://localhost:8080", "", "dev")
-	settingsH := handlers.NewSettingsHandler(s, authH.Secret())
-	translateH := &handlers.TranslateHandler{
-		Store:           s,
-		APIKey:          "test-key",
-		TargetLang:      "EN",
-		SettingsHandler: settingsH,
-		BaseURL:         mock.URL,
-	}
-	r := chi.NewRouter()
-	r.Use(handlers.WithUserID(2)) // user 2 is plus (see router_test.go)
-	r.Post("/api/translate", translateH.Translate)
+	api := newTestAPI(s)
+	api.Translate.BaseURL = mock.URL
+	r := newAPIRouter(api, handlers.WithUserID(2)) // user 2 is plus (see router_test.go)
 
 	enRec := do(t, r, http.MethodPost, "/api/translate", map[string]string{"zh_text": "工具", "target_lang": "EN"})
 	if enRec.Code != http.StatusOK {
