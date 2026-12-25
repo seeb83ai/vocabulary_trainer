@@ -354,6 +354,7 @@ individual rows in `schema_migrations` on first run after the upgrade.
 | `e2e/shell.spec.js` | Browser tests: app shell (desktop sidebar, phone tab bar + More sheet, 4-tab variant), app language in Settings |
 | `e2e/anki-import.spec.js` | Browser tests: Anki deck import from the Import tab and the ⋯ menu (real `.apkg` from `service/db/testdata/`), guessed field mapping, unchecked suspended notes, edit and uncheck rows, mapping change, existing words (badge, replace), phone layout |
 | `e2e/csv-upload.spec.js` | Browser tests: CSV upload dialog — default translation source, per-row `source` column, invalid rows skipped, file larger than 1 MB |
+| `e2e/difficult-words.spec.js` | Browser tests: difficult-words drill from the success overlay, an accepted answer on the mix-up screen in the drill keeps the errors of normal answers |
 | `e2e/skip-after-wrong.spec.js` | Browser tests: *Skip for today* on the wrong-answer screen after 3 wrong answers in a row on a card; a correct or accepted answer resets the count |
 | `e2e/flag-review.spec.js` | Browser tests: *Flag for review* on the result screen shows a flag set before and removes it on a second click |
 | `e2e/leech.spec.js` | Browser tests: leech warning on the wrong-answer screen (keep training, back to unseen), leech threshold setting |

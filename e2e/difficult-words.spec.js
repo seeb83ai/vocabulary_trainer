@@ -1,5 +1,6 @@
 // @ts-check
 import { test, expect } from '@playwright/test';
+import { getTodayAnswerBuckets } from './helpers/db.js';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Difficult-words drill (E2E)
@@ -109,5 +110,58 @@ test.describe('Difficult-words drill', () => {
     await expect(page.locator('#card-area')).toBeVisible({ timeout: 8_000 });
     const prompt2 = await page.locator('#prompt-word').textContent();
     expect(['山', '河']).toContain((prompt2 || '').trim());
+  });
+
+  // Issue #705: an answer in the drill is not counted in the answer buckets.
+  // The "which word did you mean" screen must tell the server that it accepts
+  // a drill answer. Else the server removes an error of a normal answer.
+  test('typing the right word on the mix-up screen keeps the errors of normal answers', async ({ page }) => {
+    const email = `e2e-drill-mixup-${Date.now()}@test.local`;
+    const req = page.request;
+    expect((await req.post('/api/register', { data: { email, password: 'E2eDifficultPassword123!' } })).ok()).toBeTruthy();
+
+    /** @param {string} zh @param {string} pinyin @param {string[]} answers */
+    async function seedAndAnswer(zh, pinyin, answers) {
+      const res = await req.post('/api/words', {
+        data: { zh_text: zh, pinyin, translations: { en: ['know'] }, tags: [], start_training: true },
+      });
+      expect(res.ok()).toBeTruthy();
+      const { id } = await res.json();
+      for (const answer of answers) {
+        const ans = await req.post('/api/quiz/answer', {
+          data: { word_id: id, mode: 'transl_to_zh', answer, langs: ['en'] },
+        });
+        expect(ans.ok()).toBeTruthy();
+      }
+    }
+    await seedAndAnswer('认识', 'rènshi', ['认识']);
+    // Three correct answers end the learning phase, five wrong ones make the word difficult.
+    await seedAndAnswer('知道', 'zhīdào', ['知道', '知道', '知道', '水', '水', '水', '水', '水']);
+    const normalAnswers = { to_zh: { attempts: 8, errors: 5 } };
+    expect(getTodayAnswerBuckets(email, '知道')).toEqual(normalAnswers);
+
+    const flagged = await (await req.post('/api/quiz/difficult', { data: { count: 1 } })).json();
+    expect(flagged.flagged).toBe(1);
+    await req.patch('/api/training-filters', {
+      data: { mode: 'transl_to_zh', langs: ['en'], bucket: '', mnemonics: true, components: true, tags: [] },
+    });
+    await page.addInitScript(() => {
+      localStorage.setItem('quizMode', 'transl_to_zh');
+      localStorage.setItem('quizLangs', JSON.stringify(['en']));
+      localStorage.setItem('quizDifficultDrill', 'true');
+    });
+    await page.goto('/train');
+    await expect(page.locator('#card-area')).toBeVisible({ timeout: 12_000 });
+    await expect(page.locator('#difficult-drill-pill')).toBeVisible();
+
+    await page.locator('#answer-input').fill('认识');
+    await page.locator('#answer-form button[type="submit"]').click();
+    await page.locator('#disambig-input').fill('知道');
+    const acceptRes = page.waitForResponse(r => r.url().includes('/api/quiz/accept-correct'));
+    await page.locator('#disambig-form button[type="submit"]').click();
+    expect((await acceptRes).status()).toBe(200);
+    await expect(page.locator('#result-icon')).toHaveText('Correct');
+
+    expect(getTodayAnswerBuckets(email, '知道')).toEqual(normalAnswers);
   });
 });

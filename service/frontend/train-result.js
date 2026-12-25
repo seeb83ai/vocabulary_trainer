@@ -559,7 +559,7 @@ function renderWordAnswerResult(result, answer) {
           try {
             await apiFetch('/api/quiz/accept-correct', {
               method: 'POST',
-              body: JSON.stringify({ word_id: currentCard.word_id, mode: currentCard.mode, langs: selectedLangs }),
+              body: JSON.stringify({ word_id: currentCard.word_id, mode: currentCard.mode, langs: selectedLangs, ...answerHelp }),
             });
             ambiguousUnresolved = null;
             wrongStreaks.delete(cardStreakKey(currentCard));
