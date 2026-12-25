@@ -540,8 +540,7 @@ func TestQuizNext_DailyNewWordLimitBlocked(t *testing.T) {
 		t.Fatalf("AcknowledgeWord id1: %v", err)
 	}
 
-	// Build a router with maxNew=1 (cap is now reached).
-	quizH := &handlers.QuizHandler{Store: s, MaxNewPerDay: 1}
+	quizH := &handlers.QuizHandler{Store: s}
 	authH, _ := handlers.NewAuthHandlerWithEnv(s, nil, "http://localhost:8080", "", "dev")
 	settingsH := handlers.NewSettingsHandler(s, authH.Secret())
 	r := chi.NewRouter()
@@ -551,7 +550,7 @@ func TestQuizNext_DailyNewWordLimitBlocked(t *testing.T) {
 	r.Get("/api/settings", settingsH.Get)
 	r.Patch("/api/settings", settingsH.Patch)
 
-	// Align the per-user setting with the server cap so stats reflects 1.
+	// A cap of 1 is now reached.
 	type settingsPatch struct {
 		PrimaryLang        string `json:"primary_lang"`
 		ProgNew            string `json:"prog_new"`

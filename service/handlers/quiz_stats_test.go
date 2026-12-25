@@ -287,7 +287,7 @@ func TestStatsHasUnseen_CapExhausted(t *testing.T) {
 	}
 	seedWord(t, s, "六", "", []string{"six"}) // unseen — beyond cap
 
-	quizH := &handlers.QuizHandler{Store: s, MaxNewPerDay: 5}
+	quizH := &handlers.QuizHandler{Store: s}
 	r := chi.NewRouter()
 	r.Use(handlers.WithUserID(2))
 	r.Post("/api/quiz/acknowledge", quizH.Acknowledge)
@@ -413,20 +413,21 @@ func TestQuizStats_MnemonicsTrue_HmmDueTodayNonZero(t *testing.T) {
 
 func TestStatsHandlerNewAvailable(t *testing.T) {
 	s := openTestDB(t)
-	// Use MaxNewPerDay=0 so new words are blocked by default.
-	quizH := &handlers.QuizHandler{Store: s, MaxNewPerDay: 0}
+	quizH := &handlers.QuizHandler{Store: s}
 	r := chi.NewRouter()
 	r.Use(handlers.WithUserID(2))
 	r.Get("/api/quiz/stats", quizH.Stats)
 	r.Post("/api/quiz/advance", quizH.Advance)
 	ctx := context.Background()
 
+	useDailyCapOfOne(t, s)
+
 	// Seed an unseen word.
 	if _, err := s.CreateWord(ctx, int64(2), models.CreateWordRequest{ZhText: "未见", Translations: map[string][]string{"en": {"unseen"}}}); err != nil {
 		t.Fatal(err)
 	}
 
-	// Before cap reset: new_available should be 0 (cap=0 blocks new words).
+	// Before cap reset: new_available should be 0 (the cap is used).
 	rec := do(t, r, "GET", "/api/quiz/stats", nil)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d", rec.Code)
@@ -454,7 +455,7 @@ func TestStatsHandlerNewAvailable(t *testing.T) {
 func TestStatsNewAvailable_WithLearningWords(t *testing.T) {
 	s := openTestDB(t)
 	// Cap of 5; seed 3 unseen words, acknowledge 1 (puts it in learning phase).
-	quizH := &handlers.QuizHandler{Store: s, MaxNewPerDay: 5}
+	quizH := &handlers.QuizHandler{Store: s}
 	r := chi.NewRouter()
 	r.Use(handlers.WithUserID(2))
 	r.Get("/api/quiz/stats", quizH.Stats)
@@ -669,11 +670,10 @@ func TestQuizStats_ComponentCounts_MatchesNonEnglishLang(t *testing.T) {
 }
 
 // TestQuizStats_MaxNewPerDay_ReflectsUserSetting verifies that the stats
-// endpoint returns the per-user max_new_words_per_day, not the server default.
+// endpoint returns the per-user max_new_words_per_day, not the default.
 func TestQuizStats_MaxNewPerDay_ReflectsUserSetting(t *testing.T) {
 	s := openTestDB(t)
-	// Server default is 100 (set in newRouter via MaxNewPerDay: 100).
-	// Patch the user setting to 3; stats must report 3, not 100.
+	// Patch the user setting to 3; stats must report 3, not the default 5.
 	r := newRouter(s)
 
 	type patchPayload struct {

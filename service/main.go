@@ -256,7 +256,7 @@ func main() {
 	importH := &handlers.ImportHandler{Store: store, Worker: importWorker}
 	tagsH := &handlers.TagsHandler{Store: store}
 	demoH := &handlers.DemoHandler{Store: store}
-	quizH := &handlers.QuizHandler{Store: store, MaxNewPerDay: maxNewWords}
+	quizH := &handlers.QuizHandler{Store: store}
 	mismatchH := &handlers.MismatchesHandler{Store: store}
 	hanziH := &handlers.HanziHandler{Store: store}
 	hmmH := &handlers.HMMHandler{Store: store, DeepLAPIKey: translateH.APIKey}

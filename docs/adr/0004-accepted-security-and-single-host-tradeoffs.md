@@ -44,13 +44,13 @@ The accepted downsides:
 
 We accept this because account-keyed lockout is the right primitive for protecting a specific account's password, and the generic IP rate limiter already caps overall request volume from one source. Adding IP-scoped login backoff is a possible future enhancement, not a current requirement.
 
-### 4. Single-instance assumption: in-memory daily new-word cap
+### 4. Single-instance assumption: in-memory reset of the daily new-word cap
 
-The daily new-word cap is maintained in handler process memory, guarded by a mutex on `QuizHandler` (`service/handlers/quiz.go`): the struct holds `mu sync.Mutex`, `capResetDate`, and `newCapBase`, and the cap is computed from these fields under the lock. This state is per-process and is not shared across instances or persisted as the source of truth for the running cap.
+The daily new-word cap comes from the user settings. A user can reset it for the rest of the UTC day. This reset is kept in process memory: `Store.capResets` (`service/db/pacing.go`) holds one entry per user, guarded by the mutex `capResetsMu`. The state is per-process. It is not shared across instances and not stored in the database, so a restart removes it.
 
-The accepted assumption: the server runs as a **single instance**. Running two or more instances behind a load balancer would give each its own in-memory cap state, so a user could exceed the intended daily new-word limit by having requests land on different instances. This matches the single-host deployment model (one systemd unit, one SQLite file with `SetMaxOpenConns(1)` and WAL — see `deploy/vocab-trainer.service`).
+The accepted assumption: the server runs as a **single instance**. Running two or more instances behind a load balancer would give each its own cap resets, so the cap of a user would depend on the instance that gets the request. This matches the single-host deployment model (one systemd unit, one SQLite file with `SetMaxOpenConns(1)` and WAL — see `deploy/vocab-trainer.service`).
 
-We accept this rather than introducing a distributed/persistent cap counter, because horizontal scaling is out of scope for the current deployment.
+We accept this rather than introducing a distributed or persistent cap reset, because horizontal scaling is out of scope for the current deployment.
 
 ## Consequences
 

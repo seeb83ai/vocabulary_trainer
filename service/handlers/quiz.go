@@ -12,7 +12,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 	"vocabulary_trainer/db"
 	"vocabulary_trainer/models"
@@ -20,11 +19,7 @@ import (
 )
 
 type QuizHandler struct {
-	Store        quizStore
-	MaxNewPerDay int
-	mu           sync.Mutex
-	capResetDate string // date string (YYYY-MM-DD) on which the new-word cap was reset
-	newCapBase   int    // newToday count at cap-reset time; cap = newCapBase + MaxNewPerDay
+	Store quizStore
 }
 
 // Langs returns the distinct translation languages available in the database.
@@ -66,18 +61,12 @@ func (h *QuizHandler) Next(w http.ResponseWriter, r *http.Request) {
 	nwCfg := sm2.DefaultNewWordModeConfig()
 	var randCfg sm2.RandomModeConfig
 	primaryLang := "en"
-	// h.MaxNewPerDay=0 is a test sentinel meaning "block all new words".
-	// Otherwise the per-user setting takes precedence over the server default.
-	maxNew := h.MaxNewPerDay
 	var baselines *db.NewWordBaselines
 	if userSettings != nil {
 		progCfg = userSettings.QuizConfig()
 		nwCfg = userSettings.NewWordConfig()
 		randCfg = userSettings.RandomModeConfig()
 		primaryLang = userSettings.PrimaryLang
-		if h.MaxNewPerDay > 0 && userSettings.MaxNewWordsPerDay >= 1 {
-			maxNew = userSettings.MaxNewWordsPerDay
-		}
 		baselines = &db.NewWordBaselines{
 			DueTodayEnabled:   userSettings.BaselineDueTodayEnabled,
 			DueTodayValue:     userSettings.BaselineDueTodayValue,
@@ -95,16 +84,6 @@ func (h *QuizHandler) Next(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	h.mu.Lock()
-	cap := maxNew
-	if h.capResetDate == time.Now().Format("2006-01-02") {
-		extra := maxNew
-		if extra < 1 {
-			extra = 1
-		}
-		cap = h.newCapBase + extra
-	}
-	h.mu.Unlock()
 	skipNew := r.URL.Query().Get("skip_new") == "true"
 
 	var excludeIDs []int64
@@ -167,7 +146,13 @@ func (h *QuizHandler) Next(w http.ResponseWriter, r *http.Request) {
 	if difficult {
 		word, progress, err = h.Store.GetNextDrillCard(r.Context(), userID)
 	} else {
-		word, progress, sessionExtension, err = h.Store.GetNextCard(r.Context(), userID, tags, cap, bucket, skipNew, baselines, excludeIDs, allowSessionExtension)
+		var pacing db.NewWordPacing
+		pacing, err = h.Store.NewWordPacing(r.Context(), userID, tags)
+		if err != nil {
+			internalError(w, err)
+			return
+		}
+		word, progress, sessionExtension, err = h.Store.GetNextCard(r.Context(), userID, tags, pacing.Cap, bucket, skipNew, baselines, excludeIDs, allowSessionExtension)
 	}
 	if err != nil {
 		internalError(w, err)
@@ -1116,34 +1101,14 @@ func (h *QuizHandler) AcknowledgeRandom(w http.ResponseWriter, r *http.Request) 
 	}
 
 	userID := UserIDFromContext(r.Context())
-	maxNew := h.MaxNewPerDay
-	userSettings, _ := h.Store.GetUserSettings(r.Context(), userID)
-	if userSettings != nil && h.MaxNewPerDay > 0 && userSettings.MaxNewWordsPerDay >= 1 {
-		maxNew = userSettings.MaxNewWordsPerDay
-	}
-	h.mu.Lock()
-	cap := maxNew
-	if h.capResetDate == time.Now().Format("2006-01-02") {
-		extra := maxNew
-		if extra < 1 {
-			extra = 1
-		}
-		cap = h.newCapBase + extra
-	}
-	h.mu.Unlock()
-
-	_, _, newToday, err := h.Store.GetStats(r.Context(), userID, nil, "")
+	pacing, err := h.Store.NewWordPacing(r.Context(), userID, nil)
 	if err != nil {
 		internalError(w, err)
 		return
 	}
-	remaining := cap - newToday
-	if remaining < 0 {
-		remaining = 0
-	}
 	count := req.Count
-	if count > remaining {
-		count = remaining
+	if count > pacing.Remaining {
+		count = pacing.Remaining
 	}
 	if count <= 0 {
 		writeJSON(w, http.StatusOK, map[string]int{"acknowledged": 0})
@@ -1179,12 +1144,9 @@ func (h *QuizHandler) Advance(w http.ResponseWriter, r *http.Request) {
 		advanced = n
 	}
 	if req.ResetNewCap {
-		_, _, newToday, err := h.Store.GetStats(r.Context(), UserIDFromContext(r.Context()), nil, "")
-		if err == nil {
-			h.mu.Lock()
-			h.capResetDate = time.Now().Format("2006-01-02")
-			h.newCapBase = newToday
-			h.mu.Unlock()
+		if err := h.Store.ResetNewWordCap(r.Context(), UserIDFromContext(r.Context())); err != nil {
+			internalError(w, err)
+			return
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
