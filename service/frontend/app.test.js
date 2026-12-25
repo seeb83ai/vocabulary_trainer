@@ -1,22 +1,18 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { loadFrontend } from '../../test-helpers/load-frontend.js';
 
-// ── escHtml ───────────────────────────────────────────────────────────────────
-// escHtml is defined as a regular function in app.js, which we inline here
-// to keep tests self-contained and independent of module bundling.
-
-function escHtml(s) {
-  return String(s)
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-}
-
-function shouldAutofocus(st) {
-  const touch = window.matchMedia('(pointer: coarse)').matches;
-  return touch ? !!st?.autofocus_mobile : st?.autofocus_desktop !== false;
-}
+const {
+  escHtml, shouldAutofocus, TIERS, wordTier, tierIconHTML, API_TIMEOUT_MS, API_SLOW_TIMEOUT_MS,
+  apiFetch, isAbortError, isTimeoutError, latestRequest, withBusyButton, resolveUILang,
+  tagGroupKey, groupTags, timeoutSignal, clientErrorEntry, formatClientError,
+  recentClientError, isClipLoading, traditionalHint, traditionalHintHTML, t,
+} = loadFrontend(['i18n.js', 'app.js'], [
+  'escHtml', 'shouldAutofocus', 'TIERS', 'wordTier', 'tierIconHTML', 'API_TIMEOUT_MS',
+  'API_SLOW_TIMEOUT_MS', 'apiFetch', 'isAbortError', 'isTimeoutError', 'latestRequest',
+  'withBusyButton', 'resolveUILang', 'tagGroupKey', 'groupTags', 'timeoutSignal',
+  'clientErrorEntry', 'formatClientError', 'recentClientError', 'isClipLoading',
+  'traditionalHint', 'traditionalHintHTML', 't',
+]);
 
 describe('shouldAutofocus', () => {
   const mockPointer = coarse => {
@@ -89,25 +85,6 @@ describe('escHtml', () => {
 });
 
 // ── wordTier ─────────────────────────────────────────────────────────────────
-// Inline from app.js
-
-const TIERS = [
-  { key: 'new',    label: 'New',        desc: 'Learning phase',   color: '#8b5cf6', pill: 'bg-violet-100 text-violet-700', icon: '🌰' },
-  { key: '0-49',   label: 'Struggling', desc: 'EN → ZH',          color: '#ef4444', pill: 'bg-red-100 text-red-700',    icon: '🌱' },
-  { key: '50-69',  label: 'Learning',   desc: 'ZH + Pinyin → EN', color: '#f59e0b', pill: 'bg-amber-100 text-amber-700', icon: '🌿' },
-  { key: '70-84',  label: 'Practicing', desc: 'ZH → EN',          color: '#3b82f6', pill: 'bg-blue-100 text-blue-700',   icon: '🌳' },
-  { key: '85-100', label: 'Mastered',   desc: 'All modes',        color: '#22c55e', pill: 'bg-green-100 text-green-700', icon: '🌸' },
-];
-
-function wordTier(totalCorrect, totalAttempts, learningNewWord, streakBonus) {
-  if (totalAttempts === 0) return null;
-  if (learningNewWord) return TIERS[0];
-  const acc = (totalCorrect + (streakBonus || 0)) / totalAttempts;
-  if (totalAttempts >= 10 && acc >= 0.85) return TIERS[4];
-  if (totalAttempts >= 10 && acc >= 0.70) return TIERS[3];
-  if (totalAttempts >= 3  && acc >= 0.50 && acc < 0.70) return TIERS[2];
-  return TIERS[1];
-}
 
 describe('wordTier', () => {
   it('returns null for unseen words', () => {
@@ -139,9 +116,13 @@ describe('wordTier', () => {
     expect(tier.label).toBe('Mastered');
   });
 
-  it('returns Struggling for high accuracy but few attempts', () => {
-    const tier = wordTier(3, 3, false);
-    expect(tier.label).toBe('Struggling');
+  it('returns Learning for high accuracy with 3 to 9 attempts', () => {
+    expect(wordTier(3, 3, false).label).toBe('Learning');
+    expect(wordTier(9, 9, false).label).toBe('Learning');
+  });
+
+  it('returns Struggling below 3 attempts, also for high accuracy', () => {
+    expect(wordTier(2, 2, false).label).toBe('Struggling');
   });
 
   it('streak bonus boosts tier', () => {
@@ -158,17 +139,8 @@ describe('wordTier', () => {
 });
 
 // ── tierIconHTML ──────────────────────────────────────────────────────────────
-// Inline from app.js. Renders just the ONE icon for the word's current tier,
+// Renders just the ONE icon for the word's current tier,
 // for the compact inline result-screen indicator.
-
-function tierIconHTML(tier, prevTier) {
-  if (!tier) return '';
-  const entry = TIERS.find(e => e.label === tier);
-  if (!entry) return '';
-  const changed = !!prevTier && prevTier !== tier;
-  const cls = 'tier-icon' + (changed ? ' tier-icon-changed' : '');
-  return `<span class="${cls}" title="${escHtml(tier)}">${entry.icon}</span>`;
-}
 
 describe('tierIconHTML', () => {
   it('returns empty string when there is no tier', () => {
@@ -211,75 +183,6 @@ describe('tierIconHTML', () => {
 });
 
 // ── apiFetch ──────────────────────────────────────────────────────────────────
-// Re-implement apiFetch the same way app.js does, using the global fetch.
-
-const t = key => key;
-const API_TIMEOUT_MS = 15000;
-const API_SLOW_TIMEOUT_MS = 60000;
-
-async function apiFetch(path, options = {}) {
-  const { timeoutMs = API_TIMEOUT_MS, signal, ...rest } = options;
-  const ctrl = new AbortController();
-  let timedOut = false;
-  const timer = setTimeout(() => { timedOut = true; ctrl.abort(); }, timeoutMs);
-  const cancel = () => ctrl.abort();
-  if (signal?.aborted) ctrl.abort();
-  else signal?.addEventListener('abort', cancel);
-  try {
-    const res = await fetch(path, {
-      headers: { 'Content-Type': 'application/json', ...(rest.headers || {}) },
-      ...rest,
-      signal: ctrl.signal,
-    });
-    if (!res.ok) {
-      let errMsg = res.statusText;
-      try {
-        const body = await res.json();
-        if (body.error) errMsg = body.error;
-      } catch (_) {}
-      throw new Error(errMsg);
-    }
-    if (res.status === 204) return null;
-    return await res.json();
-  } catch (err) {
-    if (timedOut) {
-      const timeoutErr = new Error(t('api.timeout'));
-      timeoutErr.name = 'TimeoutError';
-      throw timeoutErr;
-    }
-    throw err;
-  } finally {
-    clearTimeout(timer);
-    signal?.removeEventListener('abort', cancel);
-  }
-}
-
-function isAbortError(err) {
-  return err?.name === 'AbortError';
-}
-
-function isTimeoutError(err) {
-  return err?.name === 'TimeoutError';
-}
-
-function latestRequest() {
-  let ctrl = null;
-  return () => {
-    ctrl?.abort();
-    ctrl = new AbortController();
-    return ctrl.signal;
-  };
-}
-
-async function withBusyButton(btn, fn) {
-  if (btn.disabled) return;
-  btn.disabled = true;
-  try {
-    return await fn();
-  } finally {
-    btn.disabled = false;
-  }
-}
 
 describe('apiFetch', () => {
   beforeEach(() => {
@@ -389,7 +292,7 @@ describe('apiFetch timeout', () => {
 
   it('rejects with a TimeoutError after the default 15 s', async () => {
     const p = apiFetch('/api/quiz/next');
-    const check = expect(p).rejects.toMatchObject({ name: 'TimeoutError', message: 'api.timeout' });
+    const check = expect(p).rejects.toMatchObject({ name: 'TimeoutError', message: t('api.timeout') });
     await vi.advanceTimersByTimeAsync(API_TIMEOUT_MS - 1);
     await vi.advanceTimersByTimeAsync(1);
     await check;
@@ -499,14 +402,6 @@ describe('withBusyButton', () => {
 });
 
 // ── UI language resolution (redesign) ───────────────────────────────────────
-// Inlined from i18n.js (resolveUILang).
-
-const UI_LANGS = ['en', 'de', 'zh'];
-function resolveUILang(serverLang, localLang) {
-  if (UI_LANGS.includes(serverLang)) return { lang: serverLang, seed: false };
-  if (UI_LANGS.includes(localLang)) return { lang: localLang, seed: true };
-  return { lang: 'en', seed: false };
-}
 
 describe('resolveUILang', () => {
   it('uses the server value when it is set', () => {
@@ -529,27 +424,7 @@ describe('resolveUILang', () => {
 });
 
 // ── tagGroupKey / groupTags ─────────────────────────────────────────────────
-// Inlined from app.js. tagGroupKey mirrors tagGroupKey in service/db/words.go.
-
-function tagGroupKey(name) {
-  const s = String(name).toLowerCase();
-  const i = s.indexOf('-');
-  if (i < 0) return '';
-  const prefix = s.slice(0, i);
-  return prefix.startsWith('hsk') ? 'hsk' : prefix;
-}
-
-function groupTags(tags) {
-  const groups = new Map();
-  for (const tag of tags) {
-    const key = tagGroupKey(tag);
-    if (!groups.has(key)) groups.set(key, []);
-    groups.get(key).push(tag);
-  }
-  return [...groups.entries()]
-    .sort(([a], [b]) => (a === '') - (b === '') || a.localeCompare(b))
-    .map(([key, list]) => ({ key, tags: list }));
-}
+// tagGroupKey mirrors tagGroupKey in service/db/words.go.
 
 describe('tagGroupKey', () => {
   it('uses the lowercased text before the first "-"', () => {
@@ -587,17 +462,7 @@ describe('groupTags', () => {
 });
 
 // ── timeoutSignal ────────────────────────────────────────────────────────────
-// Inlined from app.js: the signal for direct fetch calls that skip apiFetch.
-
-function timeoutSignal(ms = API_TIMEOUT_MS) {
-  const ctrl = new AbortController();
-  setTimeout(() => {
-    const err = new Error(t('api.timeout'));
-    err.name = 'TimeoutError';
-    ctrl.abort(err);
-  }, ms);
-  return ctrl.signal;
-}
+// The signal for direct fetch calls that skip apiFetch.
 
 describe('timeoutSignal', () => {
   beforeEach(() => vi.useFakeTimers());
@@ -610,7 +475,7 @@ describe('timeoutSignal', () => {
     vi.advanceTimersByTime(1);
     expect(signal.aborted).toBe(true);
     expect(isTimeoutError(signal.reason)).toBe(true);
-    expect(signal.reason.message).toBe('api.timeout');
+    expect(signal.reason.message).toBe(t('api.timeout'));
   });
 
   it('uses the given time', () => {
@@ -621,33 +486,6 @@ describe('timeoutSignal', () => {
 });
 
 // ── Last client error for bug reports (issue #581) ────────────────────────────
-
-const CLIENT_ERROR_MAX_AGE_MS = 30 * 60 * 1000;
-
-function clientErrorEntry(message, err, page, now) {
-  const call = err?.call || null;
-  return {
-    message: String(message || err?.message || ''),
-    time: now.toISOString(),
-    page,
-    call,
-    stack: !call && err?.stack ? String(err.stack).split('\n').slice(0, 6).join('\n') : '',
-  };
-}
-
-function formatClientError(entry) {
-  const lines = [`Error: ${entry.message}`];
-  if (entry.call) lines.push(`Request: ${entry.call.method} ${entry.call.path} → ${entry.call.status}`);
-  lines.push(`Page: ${entry.page}`, `Time: ${entry.time}`);
-  if (entry.stack) lines.push('Stack:', entry.stack);
-  return lines.join('\n');
-}
-
-function recentClientError(entry, nowMs) {
-  if (!entry || !entry.time) return null;
-  const age = nowMs - Date.parse(entry.time);
-  return age >= 0 && age <= CLIENT_ERROR_MAX_AGE_MS ? entry : null;
-}
 
 describe('clientErrorEntry', () => {
   const now = new Date('2026-10-16T06:49:24.291Z');
@@ -717,10 +555,6 @@ describe('recentClientError', () => {
 
 // ── isClipLoading (issue #620) ────────────────────────────────────────────────
 
-function isClipLoading(clip, url) {
-  return !!clip && clip.loading && !clip.stopped && clip.url === url;
-}
-
 describe('isClipLoading', () => {
   const clip = (over = {}) => ({ url: '/api/audio/1', loading: true, stopped: false, ...over });
 
@@ -747,12 +581,6 @@ describe('isClipLoading', () => {
 
 // ── traditionalHint ─────────────────────────────────────────────────────────
 
-function traditionalHint(zhText, traditional) {
-  if (!traditional || traditional === zhText) return '';
-  const forms = traditional.split('/').map(s => s.trim()).filter(s => s && s !== zhText);
-  return forms.length ? `(${forms.join(' / ')})` : '';
-}
-
 describe('traditionalHint', () => {
   it('shows the traditional form when it differs', () => {
     expect(traditionalHint('说话', '說話')).toBe('(說話)');
@@ -773,11 +601,6 @@ describe('traditionalHint', () => {
 });
 
 // ── traditionalHintHTML ─────────────────────────────────────────────────────
-
-function traditionalHintHTML(zhText, traditional, cls = 'tr-trad') {
-  const hint = traditionalHint(zhText, traditional);
-  return hint ? `<span class="${cls} font-hanzi">${escHtml(hint)}</span>` : '';
-}
 
 describe('traditionalHintHTML', () => {
   it('wraps the hint in a span with the class', () => {

@@ -1,24 +1,9 @@
 import { describe, it, expect } from 'vitest';
+import { loadFrontend } from '../../test-helpers/load-frontend.js';
 
-// These pure helpers are defined in app.js; inlined here to keep tests
-// self-contained and independent of module bundling.
-
-function buildIssueMetadata(win) {
-  return {
-    user_agent: (win.navigator && win.navigator.userAgent) || '',
-    viewport: `${win.innerWidth}x${win.innerHeight}`,
-    locale: (win.navigator && win.navigator.language) || '',
-    timestamp: new Date().toISOString(),
-  };
-}
-
-function validateIssueForm(form) {
-  const valid = ['idea', 'bug', 'question', 'misc'];
-  if (!valid.includes(form.category)) return 'issue.errCategory';
-  if (!form.title || !form.title.trim()) return 'issue.errTitle';
-  if (!form.description || !form.description.trim()) return 'issue.errDescription';
-  return '';
-}
+const { buildIssueMetadata, validateIssueForm, screenshotOptions } = loadFrontend(['i18n.js', 'app.js'], [
+  'buildIssueMetadata', 'validateIssueForm', 'screenshotOptions',
+]);
 
 describe('buildIssueMetadata', () => {
   it('extracts non-sensitive client context', () => {
@@ -60,13 +45,6 @@ describe('validateIssueForm', () => {
     expect(validateIssueForm({ category: 'question', title: 'x' })).toBe('issue.errDescription');
   });
 });
-
-// screenshotOptions is defined in app.js; inlined here for unit testing.
-function screenshotOptions(fullPage, win) {
-  const base = { logging: false, useCORS: true, scale: 1 };
-  if (fullPage) return base;
-  return { ...base, height: win.innerHeight, y: win.scrollY };
-}
 
 describe('screenshotOptions', () => {
   it('returns base options only for full page', () => {
