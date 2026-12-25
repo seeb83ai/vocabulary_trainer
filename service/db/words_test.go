@@ -3007,22 +3007,13 @@ func TestGetWords_DueFilterLapsed(t *testing.T) {
 	}
 }
 
+// The cases are shared with the Vitest test of tagGroupKey in frontend/app.js.
 func TestTagGroupKey(t *testing.T) {
-	cases := map[string]string{
-		"hsk3-1":       "hsk",
-		"hsk2-6":       "hsk",
-		"HSK3-2":       "hsk",
-		"hsk2-1_s":     "hsk",
-		"topic-food":   "topic",
-		"Topic-travel": "topic",
-		"chapter-3-a":  "chapter",
-		"lesson1":      "",
-		"my words":     "",
-		"-odd":         "",
-	}
-	for name, want := range cases {
-		if got := tagGroupKey(name); got != want {
-			t.Errorf("tagGroupKey(%q) = %q, want %q", name, got, want)
+	var cases []struct{ In, Want string }
+	readSharedCases(t, "tag_group_cases.json", &cases)
+	for _, c := range cases {
+		if got := tagGroupKey(c.In); got != c.Want {
+			t.Errorf("tagGroupKey(%q) = %q, want %q", c.In, got, c.Want)
 		}
 	}
 }
