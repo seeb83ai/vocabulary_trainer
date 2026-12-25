@@ -416,51 +416,23 @@ func (h *QuizHandler) Answer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Look up the zh word (word_id is always the zh word)
-	zhWord, err := h.Store.GetWordByID(r.Context(), UserIDFromContext(r.Context()), req.WordID)
+	q, err := h.loadQuestion(r.Context(), req.WordID, req.Mode, req.Langs)
 	if err != nil {
 		internalError(w, err)
 		return
 	}
-	if zhWord == nil {
+	if q == nil {
 		writeError(w, http.StatusNotFound, "word not found")
 		return
-	}
-
-	userSettings, _ := h.Store.GetUserSettings(r.Context(), UserIDFromContext(r.Context()))
-
-	langs := req.Langs
-	if len(langs) == 0 {
-		if userSettings != nil {
-			langs = []string{userSettings.PrimaryLang}
-		} else {
-			langs = []string{"en"}
-		}
-	}
-	var correctTexts []string
-	if models.IsZhAnswerMode(req.Mode) {
-		correctTexts = []string{zhWord.ZhText}
-	} else {
-		for _, lang := range langs {
-			transWords, err := h.Store.GetTranslationsForWord(r.Context(), req.WordID, lang)
-			if err != nil {
-				internalError(w, err)
-				return
-			}
-			for _, tw := range transWords {
-				correctTexts = append(correctTexts, tw.Text)
-			}
-		}
 	}
 
 	// With show_traditional on, the stored traditional forms of the word
 	// count too ("為什麼 / 為甚麼" splits into its forms). The typed answer is
 	// not converted for the check (issue #674).
-	traditional := traditionalForms(r.Context(), h.Store, userSettings, req.WordID)[req.WordID]
 	zhAnswerMode := models.IsZhAnswerMode(req.Mode)
-	acceptedTexts := correctTexts
-	if zhAnswerMode && traditional != "" {
-		acceptedTexts = append(slices.Clone(correctTexts), traditional)
+	acceptedTexts := q.correctTexts
+	if zhAnswerMode && q.traditional != "" {
+		acceptedTexts = append(slices.Clone(q.correctTexts), q.traditional)
 	}
 	correct := sm2.CheckAnswer(req.Answer, acceptedTexts)
 
@@ -468,8 +440,8 @@ func (h *QuizHandler) Answer(w http.ResponseWriter, r *http.Request) {
 	// mix-up detection below finds the word it belongs to. The result still
 	// shows what the user typed.
 	typedAnswer := req.Answer
-	if !correct && zhAnswerMode && userSettings != nil && userSettings.ShowTraditional {
-		simplified, err := h.Store.ToSimplified(r.Context(), req.Answer, zhWord.ZhText)
+	if !correct && zhAnswerMode && q.settings != nil && q.settings.ShowTraditional {
+		simplified, err := h.Store.ToSimplified(r.Context(), req.Answer, q.word.ZhText)
 		if err != nil {
 			internalError(w, err)
 			return
@@ -479,7 +451,7 @@ func (h *QuizHandler) Answer(w http.ResponseWriter, r *http.Request) {
 
 	// A word that is also a component is trained as the word only, so it
 	// accepts the component definitions too (issue #651).
-	componentDefs, err := h.componentDefinitionsForWord(r.Context(), zhWord.ZhText, langs)
+	componentDefs, err := h.componentDefinitionsForWord(r.Context(), q.word.ZhText, q.langs)
 	if err != nil {
 		internalError(w, err)
 		return
@@ -493,17 +465,11 @@ func (h *QuizHandler) Answer(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	resultTranslations, resultTranslationsExtra, err := loadTranslationsForResult(r.Context(), h.Store, req.WordID, derefPinyin(zhWord.Pinyin), zhWord.Translations, userSettings)
-	if err != nil {
-		internalError(w, err)
-		return
-	}
-
 	// Everything that can fail comes before the save: after a 500 the learner
 	// can send the same answer again (issue #705).
-	rec := answerRecord(UserIDFromContext(r.Context()), req.WordID, req.Mode, req.Drill, userSettings)
+	rec := answerRecord(UserIDFromContext(r.Context()), req.WordID, req.Mode, req.Drill, q.settings)
 	rec.Correct = correct
-	rec.Buckets = answerBuckets(req.Mode, req.PinyinSeen, req.AudioPlayed, req.PlayPressed, zhWord, userSettings)
+	rec.Buckets = answerBuckets(req.Mode, req.PinyinSeen, req.AudioPlayed, req.PlayPressed, q.word, q.settings)
 	saved, err := h.Store.RecordAnswer(r.Context(), rec)
 	if errors.Is(err, sql.ErrNoRows) {
 		writeError(w, http.StatusNotFound, "progress not found")
@@ -514,31 +480,31 @@ func (h *QuizHandler) Answer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	resp := h.wordResult(r.Context(), zhWord, correctTexts, resultTranslations, resultTranslationsExtra, traditional, correct, saved)
+	resp := h.wordResult(r.Context(), q, correct, saved)
 	resp.YourAnswer = typedAnswer
-	resp.ComponentDefinitions = componentDefinitionsThatDiffer(componentDefs, zhWord.Translations)
+	resp.ComponentDefinitions = componentDefinitionsThatDiffer(componentDefs, q.word.Translations)
 
 	if !correct {
 		userID := UserIDFromContext(r.Context())
-		confusedWithID, found, err := h.Store.DetectConfusion(r.Context(), userID, req.WordID, req.Answer, req.Mode, langs)
+		confusedWithID, found, err := h.Store.DetectConfusion(r.Context(), userID, req.WordID, req.Answer, req.Mode, q.langs)
 		if err == nil && found {
 			_ = h.Store.UpsertConfusion(r.Context(), userID, req.WordID, confusedWithID, req.Mode)
-			confusions, err := h.Store.GetConfusionDetail(r.Context(), userID, req.WordID, confusedWithID, req.Mode, langs)
+			confusions, err := h.Store.GetConfusionDetail(r.Context(), userID, req.WordID, confusedWithID, req.Mode, q.langs)
 			if err == nil && confusions != nil {
 				// Cap the "belongs to" mismatch box's translations the same
 				// way as the main result box (issue #431/#432/#433).
-				if shown, extra, capErr := loadTranslationsForResult(r.Context(), h.Store, confusions.ConfusedWithID, derefPinyin(confusions.ConfusedWithPinyin), confusions.ConfusedWithTranslations, userSettings); capErr == nil {
+				if shown, extra, capErr := loadTranslationsForResult(r.Context(), h.Store, confusions.ConfusedWithID, derefPinyin(confusions.ConfusedWithPinyin), confusions.ConfusedWithTranslations, q.settings); capErr == nil {
 					confusions.ConfusedWithTranslations = shown
 					confusions.ConfusedWithTranslationsExtra = extra
 				}
 				resp.ConfusedWith = confusions
 				// A meaning of a word with the same sound (issue #624).
 				if req.Mode == models.ModeVoiceToTransl {
-					resp.Homophone = sm2.SamePinyin(derefPinyin(confusions.ConfusedWithPinyin), derefPinyin(zhWord.Pinyin))
+					resp.Homophone = sm2.SamePinyin(derefPinyin(confusions.ConfusedWithPinyin), derefPinyin(q.word.Pinyin))
 				}
 			}
 			if req.Mode == models.ModeTranslToZh {
-				if shared, shareErr := h.Store.SharedTranslation(r.Context(), req.WordID, confusedWithID, langs); shareErr == nil && shared != "" {
+				if shared, shareErr := h.Store.SharedTranslation(r.Context(), req.WordID, confusedWithID, q.langs); shareErr == nil && shared != "" {
 					resp.Ambiguous = true
 					resp.AmbiguousMeaning = shared
 				}
@@ -550,18 +516,18 @@ func (h *QuizHandler) Answer(w http.ResponseWriter, r *http.Request) {
 			resp.UserAnswerPinyin = pinyin
 		}
 		if req.Mode == models.ModeVoiceToZh {
-			resp.Homophone = h.isHomophone(r.Context(), req.Answer, derefPinyin(zhWord.Pinyin))
+			resp.Homophone = h.isHomophone(r.Context(), req.Answer, derefPinyin(q.word.Pinyin))
 			// One other character with the same sound, e.g. 他 for 她 (issue #628).
-			if typed, want, ok := sm2.OneCharDiff(req.Answer, zhWord.ZhText); ok && !resp.Homophone {
+			if typed, want, ok := sm2.OneCharDiff(req.Answer, q.word.ZhText); ok && !resp.Homophone {
 				resp.Homophone = h.isHomophone(r.Context(), typed, h.zhPinyin(r.Context(), want))
 			}
 		}
 		if req.Mode == models.ModeVoiceToTransl && !resp.Homophone {
-			resp.Homophone = h.isOneWordHomophone(r.Context(), req.Answer, correctTexts, derefPinyin(zhWord.Pinyin))
+			resp.Homophone = h.isOneWordHomophone(r.Context(), req.Answer, q.correctTexts, derefPinyin(q.word.Pinyin))
 		}
 	}
 	if resp.ConfusedWith != nil {
-		addConfusionTraditional(r.Context(), h.Store, userSettings, []*models.ConfusionDetail{resp.ConfusedWith})
+		addConfusionTraditional(r.Context(), h.Store, q.settings, []*models.ConfusionDetail{resp.ConfusedWith})
 	}
 
 	writeJSON(w, http.StatusOK, resp)
@@ -700,54 +666,18 @@ func (h *QuizHandler) AcceptCorrect(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ctx := r.Context()
-	userID := UserIDFromContext(ctx)
-
-	zhWord, err := h.Store.GetWordByID(ctx, userID, req.WordID)
+	q, err := h.loadQuestion(ctx, req.WordID, req.Mode, req.Langs)
 	if err != nil {
 		internalError(w, err)
 		return
 	}
-	if zhWord == nil {
+	if q == nil {
 		writeError(w, http.StatusNotFound, "word not found")
 		return
 	}
 
-	userSettings, _ := h.Store.GetUserSettings(ctx, userID)
-
-	langs := req.Langs
-	if len(langs) == 0 {
-		if userSettings != nil {
-			langs = []string{userSettings.PrimaryLang}
-		} else {
-			langs = []string{"en"}
-		}
-	}
-	var correctTexts []string
-	if models.IsZhAnswerMode(req.Mode) {
-		correctTexts = []string{zhWord.ZhText}
-	} else {
-		for _, lang := range langs {
-			transWords, err := h.Store.GetTranslationsForWord(ctx, req.WordID, lang)
-			if err != nil {
-				internalError(w, err)
-				return
-			}
-			for _, tw := range transWords {
-				correctTexts = append(correctTexts, tw.Text)
-			}
-		}
-	}
-
-	acceptResultTranslations, acceptResultTranslationsExtra, err := loadTranslationsForResult(ctx, h.Store, req.WordID, derefPinyin(zhWord.Pinyin), zhWord.Translations, userSettings)
-	if err != nil {
-		internalError(w, err)
-		return
-	}
-
-	traditional := traditionalForms(ctx, h.Store, userSettings, req.WordID)[req.WordID]
-
-	rec := answerRecord(userID, req.WordID, req.Mode, req.Drill, userSettings)
-	rec.Buckets = answerBuckets(req.Mode, req.PinyinSeen, req.AudioPlayed, req.PlayPressed, zhWord, userSettings)
+	rec := answerRecord(UserIDFromContext(ctx), req.WordID, req.Mode, req.Drill, q.settings)
+	rec.Buckets = answerBuckets(req.Mode, req.PinyinSeen, req.AudioPlayed, req.PlayPressed, q.word, q.settings)
 	saved, err := h.Store.AcceptAnswer(ctx, rec)
 	if errors.Is(err, sql.ErrNoRows) {
 		writeError(w, http.StatusNotFound, "no pending accept-correct for this word")
@@ -758,21 +688,20 @@ func (h *QuizHandler) AcceptCorrect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	writeJSON(w, http.StatusOK, h.wordResult(ctx, zhWord, correctTexts, acceptResultTranslations, acceptResultTranslationsExtra, traditional, true, saved))
+	writeJSON(w, http.StatusOK, h.wordResult(ctx, q, true, saved))
 }
 
-// wordResult builds the result of a saved word answer. The caller loads the
-// translations (shown and extra) before the save, because loading can fail.
-func (h *QuizHandler) wordResult(ctx context.Context, word *models.WordDetail, correctTexts []string, shown, extra map[string][]string, traditional string, correct bool, saved db.AnswerOutcome) models.AnswerResponse {
+// wordResult builds the result of a saved word answer.
+func (h *QuizHandler) wordResult(ctx context.Context, q *question, correct bool, saved db.AnswerOutcome) models.AnswerResponse {
 	updated := saved.Updated
 	resp := models.AnswerResponse{
 		Correct:           correct,
-		CorrectAnswers:    correctTexts,
-		ZhText:            word.ZhText,
-		Pinyin:            word.Pinyin,
-		Traditional:       traditional,
-		Translations:      shown,
-		TranslationsExtra: extra,
+		CorrectAnswers:    q.correctTexts,
+		ZhText:            q.word.ZhText,
+		Pinyin:            q.word.Pinyin,
+		Traditional:       q.traditional,
+		Translations:      q.shown,
+		TranslationsExtra: q.extra,
 		NextDue:           updated.DueDate,
 		IntervalDays:      updated.IntervalDays,
 		TotalCorrect:      updated.TotalCorrect,
@@ -783,7 +712,7 @@ func (h *QuizHandler) wordResult(ctx context.Context, word *models.WordDetail, c
 		LearningNewWord:   updated.LearningNewWord,
 		Graduated:         saved.Graduated,
 		LeechLapses:       saved.LeechLapses,
-		NeedsReview:       word.NeedsReview,
+		NeedsReview:       q.word.NeedsReview,
 		Tier:              sm2.ClassifyTier(updated).String(),
 	}
 	if prevTier := sm2.ClassifyTier(saved.Prev).String(); prevTier != "" && prevTier != resp.Tier {
@@ -792,9 +721,9 @@ func (h *QuizHandler) wordResult(ctx context.Context, word *models.WordDetail, c
 	if correct && saved.SessionStreak > 1 {
 		resp.SessionStreak = saved.SessionStreak
 	}
-	sceneText, err := h.Store.GetHMMSceneText(ctx, word.ID)
+	sceneText, err := h.Store.GetHMMSceneText(ctx, q.word.ID)
 	if err != nil {
-		log.Printf("word result: GetHMMSceneText word %d: %v", word.ID, err)
+		log.Printf("word result: GetHMMSceneText word %d: %v", q.word.ID, err)
 	}
 	resp.SceneText = sceneText
 	return resp
