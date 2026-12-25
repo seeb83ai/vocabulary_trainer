@@ -268,7 +268,8 @@ individual rows in `schema_migrations` on first run after the upgrade.
 | `service/handlers/auth.go` | Registration, login, email verification, password change |
 | `service/handlers/pwned.go` | `isPasswordPwned` — HIBP k-anonymity leaked-password check for registration and password change (fails open) |
 | `service/handlers/pinyin_quiz.go` | `PinyinQuizHandler`: `Next`, `Answer`, `Stats`, `ServeAudio` |
-| `service/handlers/hmm.go` | HMM library (actors, locations, rooms, props) handlers |
+| `service/handlers/hmm.go` | HMM library (actors, locations, rooms, props) handlers, `parsePinyin` (syllable → actor, location, room) |
+| `service/handlers/scene.go` | Mnemonic scene of a word or a component: `sceneSubject` (`wordSubject` checks the owner, `componentSubject`), scene context, `radicalGlosses` (primary language, English fallback, DeepL), save |
 | `service/handlers/hmm_quiz.go` | HMM quiz `Next`, `Answer`, `Stats` handlers |
 | `service/handlers/hanzi.go` | Hanzi decomposition API handler |
 | `service/handlers/llm.go` | LLM-assisted features (scene generation, fill-translation) |
@@ -318,7 +319,7 @@ individual rows in `schema_migrations` on first run after the upgrade.
 | `service/frontend/pinyin.js` | Pinyin listening training state machine |
 | `service/frontend/mnemonics.js` | HMM mnemonics page logic |
 | `service/frontend/mismatches.js` | Mismatch review page logic |
-| `service/frontend/hmm-builder.js` | HMM scene builder component |
+| `service/frontend/hmm-builder.js` | HMM scene builder component: `loadHMMBuilder(containerId, apiPath, opts)` for a word (`/api/words/{id}`) or a component (`/api/components/{char}`) |
 | `service/frontend/layout.html` | Shared nav/head template (copy into new pages) |
 
 ### CLI tools

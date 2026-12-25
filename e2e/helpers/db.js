@@ -222,6 +222,26 @@ export function seedDueComponent(email, character, definition, dueOffset = '-1 m
 }
 
 /**
+ * Add a character to the hanzi decomposition data, as import-hanzi and
+ * fill-hanzi-translations would.
+ * @param {string} character
+ * @param {{en: string, de?: string, pinyin?: string, decomposition?: string}} data
+ */
+export function seedHanzi(character, { en, de, pinyin, decomposition }) {
+  const db = new DatabaseSync(getDbPath());
+  try {
+    db.exec('PRAGMA busy_timeout = 5000');
+    db.prepare('INSERT INTO hanzi_decomposition (character, definition, pinyin, decomposition) VALUES (?, ?, ?, ?)')
+      .run(character, en, pinyin ? JSON.stringify([pinyin]) : null, decomposition || null);
+    const insert = db.prepare('INSERT INTO hanzi_decomposition_translation (character, lang, definition) VALUES (?, ?, ?)');
+    insert.run(character, 'EN', en);
+    if (de) insert.run(character, 'DE', de);
+  } finally {
+    db.close();
+  }
+}
+
+/**
  * Add a dictionary entry (cedict_entries), as import-cedict would.
  * @param {string} simplified
  * @param {string} lang 'en' or 'de'

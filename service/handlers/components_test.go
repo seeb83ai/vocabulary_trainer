@@ -1010,7 +1010,7 @@ func TestComponentGetHMMContext_ReturnsContext(t *testing.T) {
 	}
 	var resp map[string]any
 	decodeJSON(t, rec, &resp)
-	// Must have the shape expected by loadCompHMMBuilder.
+	// Must have the shape expected by loadHMMBuilder.
 	for _, key := range []string{"initial", "final", "tone", "radicals", "radical_defs", "props"} {
 		if _, ok := resp[key]; !ok {
 			t.Errorf("response missing key %q; got %v", key, resp)
