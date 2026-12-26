@@ -164,6 +164,9 @@ Keep `README.md` short: pitch, quick start, one-line feature list, links. Put de
   at the handler layer. A word with only DE translations and no EN is valid.
 - SM-2 progress rows are initialised for every word (zh and en) at creation time via `initSM2`.
   Quiz logic only reads/writes progress for zh words.
+- What a user edits belongs to that user. A request of a user must not change rows of other users or of shared tables
+  (`tags`, `hanzi_decomposition`, dictionaries, the library of user 1). `TestWrites_ChangeOnlyOwnData` checks every
+  route that writes: add new routes there.
 
 ## Schema changes
 
@@ -226,7 +229,7 @@ individual rows in `schema_migrations` on first run after the upgrade.
 | `service/db/users.go` | User CRUD, email verification, password update, user settings |
 | `service/db/sessions.go` | Server-side sessions (`CreateSession`, `GetSessionUserID`, `DeleteSession`); stores only the SHA-256 of the token; `UpdateUserPassword` deletes all sessions of the user |
 | `service/db/words.go` | Word CRUD, translation links, `GetNextCard`, `tierFilter`, `tagFilterSQL` (tag groups: OR in a group, AND between groups), `validSortExprs` |
-| `service/db/tags.go` | Tag management — `GetAllTags`, `GetTagDetails`, `UpsertTagMeta`, `GetImportableSourceTags` |
+| `service/db/tags.go` | Tag management — `GetAllTags`, `GetTagDetails`, `UpsertTagMeta` (a learner's description is in `user_tag_descriptions`, only the library user changes the shared tag row), `GetImportableSourceTags` |
 | `service/db/training_pool.go` | `wordPool` — the words that training may use (not known, tags, tier) for all queries that serve or count words, `dueNow`/`dueToday`, `dueLadder` (search order for due words, components, mnemonics and pinyin) |
 | `service/db/pacing.go` | `NewWordPacing` — decides if the user may get a new word now (daily cap, cap reset, baseline gates, cooldown), `ResetNewWordCap` (per user, in memory). `Next`, `Stats` and `AcknowledgeRandom` use it |
 | `service/db/quiz.go` | Core SM-2 progress — `GetSM2Progress`, `UpdateSM2Progress`, `GetStats`, prev-state, `SharesTranslation` |
