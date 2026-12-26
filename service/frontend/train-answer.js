@@ -219,6 +219,7 @@ function isSpeakableZh(text) {
 }
 
 // isZhAnswerMode returns true for the modes where the user types the hanzi.
+// Mirrors IsZhAnswerMode in models/models.go.
 function isZhAnswerMode(mode) {
   return mode === 'transl_to_zh' || mode === 'voice_to_zh';
 }

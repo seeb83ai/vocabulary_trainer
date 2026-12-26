@@ -136,7 +136,7 @@ func (s *Store) NewWordPacing(ctx context.Context, userID int64, tags []string) 
 		return p.blocked(BlockDueToday, dueAtDayStart, st.BaselineDueTodayValue), nil
 	}
 	if st.BaselineStrugglingEnabled {
-		n, err := s.countSeenWords(ctx, userID, " AND p.is_known = 0"+tierFilter("0-49"))
+		n, err := s.countSeenWords(ctx, wordPool{UserID: userID, Bucket: "0-49"}, "")
 		if err != nil {
 			return NewWordPacing{}, fmt.Errorf("count struggling: %w", err)
 		}
@@ -145,7 +145,7 @@ func (s *Store) NewWordPacing(ctx context.Context, userID int64, tags []string) 
 		}
 	}
 	if st.BaselineLearningEnabled {
-		n, err := s.countSeenWords(ctx, userID, " AND p.is_known = 0"+tierFilter("50-69"))
+		n, err := s.countSeenWords(ctx, wordPool{UserID: userID, Bucket: "50-69"}, "")
 		if err != nil {
 			return NewWordPacing{}, fmt.Errorf("count learning: %w", err)
 		}
@@ -154,9 +154,7 @@ func (s *Store) NewWordPacing(ctx context.Context, userID int64, tags []string) 
 		}
 	}
 	if st.BaselineNewBucketEnabled {
-		tagFilter, tagArgs := tagFilterSQL(tags)
-		n, err := s.countSeenWords(ctx, userID,
-			" AND p.is_known = 0 AND p.learning_new_word = 1 AND p.due_date <= CURRENT_TIMESTAMP"+tagFilter, tagArgs...)
+		n, err := s.countSeenWords(ctx, wordPool{UserID: userID, Tags: tags}, " AND p.learning_new_word = 1"+dueNow)
 		if err != nil {
 			return NewWordPacing{}, fmt.Errorf("count new bucket: %w", err)
 		}
@@ -188,14 +186,11 @@ func (p NewWordPacing) blocked(reason string, value, limit int) NewWordPacing {
 	return p
 }
 
-// countSeenWords counts the introduced zh words of the user that match filter,
+// countSeenWords counts the introduced words of the pool that match filter,
 // a list of " AND ..." conditions on p (sm2_progress) and w (words).
-func (s *Store) countSeenWords(ctx context.Context, userID int64, filter string, args ...any) (int, error) {
+func (s *Store) countSeenWords(ctx context.Context, pool wordPool, filter string) (int, error) {
+	from, args := pool.from()
 	var n int
-	err := s.db.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM sm2_progress p
-		 JOIN words w ON w.id = p.word_id
-		 WHERE w.language = 'zh' AND w.user_id = ? AND p.first_seen_at IS NOT NULL`+filter,
-		append([]any{userID}, args...)...).Scan(&n)
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) `+from+poolSeen+filter, args...).Scan(&n)
 	return n, err
 }

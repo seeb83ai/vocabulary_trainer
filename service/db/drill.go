@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"slices"
 	"strings"
 	"vocabulary_trainer/models"
 )
@@ -29,11 +30,8 @@ func (s *Store) FlagDifficultWords(ctx context.Context, userID int64, count int)
 	accCount := (count + 1) / 2 // ceil(count/2)
 	efCount := count - accCount // floor(count/2)
 
-	const candidate = `
-		FROM sm2_progress p
-		JOIN words w ON w.id = p.word_id
-		WHERE w.language = 'zh' AND w.user_id = ? AND p.is_known = 0
-		  AND p.first_seen_at IS NOT NULL
+	from, args := wordPool{UserID: userID}.from()
+	candidate := from + poolSeen + `
 		  AND p.learning_new_word = 0
 		  AND p.total_attempts >= 3`
 
@@ -41,7 +39,7 @@ func (s *Store) FlagDifficultWords(ctx context.Context, userID int64, count int)
 	picked := make(map[int64]bool)
 	var order []int64
 	collect := func(query string, limit int) error {
-		rows, err := s.db.QueryContext(ctx, query, userID, limit)
+		rows, err := s.db.QueryContext(ctx, query, append(slices.Clone(args), limit)...)
 		if err != nil {
 			return err
 		}
@@ -94,14 +92,14 @@ func (s *Store) FlagDifficultWords(ctx context.Context, userID int64, count int)
 	}
 
 	placeholders := make([]string, len(order))
-	args := make([]any, len(order))
+	flagArgs := make([]any, len(order))
 	for i, id := range order {
 		placeholders[i] = "?"
-		args[i] = id
+		flagArgs[i] = id
 	}
 	if _, err := s.db.ExecContext(ctx,
 		`UPDATE sm2_progress SET drill_flag = 1 WHERE word_id IN (`+strings.Join(placeholders, ",")+`)`,
-		args...); err != nil {
+		flagArgs...); err != nil {
 		return 0, fmt.Errorf("flag difficult (update): %w", err)
 	}
 	return len(order), nil
@@ -123,14 +121,12 @@ func (s *Store) ClearAllDrillFlags(ctx context.Context, userID int64) error {
 	return err
 }
 
-// CountDrillFlags returns how many of the user's words are currently flagged for
+// CountDrillFlags returns how many words GetNextDrillCard can still serve in
 // the difficult-words drill.
 func (s *Store) CountDrillFlags(ctx context.Context, userID int64) (int, error) {
 	var n int
-	err := s.db.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM sm2_progress p
-		 JOIN words w ON w.id = p.word_id
-		 WHERE w.user_id = ? AND p.drill_flag = 1`, userID).Scan(&n)
+	from, args := wordPool{UserID: userID}.from()
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) `+from+` AND p.drill_flag = 1`, args...).Scan(&n)
 	if err != nil {
 		return 0, fmt.Errorf("count drill flags: %w", err)
 	}
@@ -143,15 +139,14 @@ func (s *Store) CountDrillFlags(ctx context.Context, userID int64) (int, error) 
 // due-date horizon: every flagged word is eligible even if due far in the future.
 // Returns (nil, nil, nil) when no flagged words remain.
 func (s *Store) GetNextDrillCard(ctx context.Context, userID int64) (*models.Word, *models.SM2Progress, error) {
+	from, args := wordPool{UserID: userID}.from()
 	row := s.db.QueryRowContext(ctx, `
 		SELECT w.id, w.text, w.language, w.pinyin, w.created_at,
 		       p.repetitions, p.easiness, p.interval_days, p.due_date,
 		       p.total_correct, p.total_attempts, p.streak_bonus, p.learning_new_word, p.known_correct_count
-		FROM words w
-		JOIN sm2_progress p ON p.word_id = w.id
-		WHERE w.language = 'zh' AND w.user_id = ? AND p.is_known = 0 AND p.drill_flag = 1
+		`+from+` AND p.drill_flag = 1
 		ORDER BY p.due_date ASC
-		LIMIT 1`, userID)
+		LIMIT 1`, args...)
 	var w models.Word
 	var p models.SM2Progress
 	var createdAt, dueDate string

@@ -11,33 +11,19 @@ import (
 	"vocabulary_trainer/handlers"
 	"vocabulary_trainer/llm"
 	"vocabulary_trainer/models"
-
-	"github.com/go-chi/chi/v5"
 )
 
-// buildTextsRouter registers the reading text routes for userID with the
+// buildTextsRouter builds a router whose reading texts of userID use the
 // given server LLM client (nil: no LLM). User 2 is a plus user.
 func buildTextsRouter(t *testing.T, s *db.Store, userID int64, client llm.Client, worker *handlers.TextWorker, limit int) http.Handler {
 	t.Helper()
 	if _, err := s.ExecForTest(`UPDATE users SET role = 'plus' WHERE id = 2`); err != nil {
 		t.Fatal(err)
 	}
-	h := &handlers.TextsHandler{Store: s, LLM: &handlers.LLMHandler{Client: client, Store: s}, Worker: worker, DailyLimit: limit}
-	r := chi.NewRouter()
-	r.Use(handlers.WithUserID(userID))
-	registerTextRoutes(r, h)
-	return r
-}
-
-func registerTextRoutes(r chi.Router, h *handlers.TextsHandler) {
-	r.Get("/api/texts", h.List)
-	r.Post("/api/texts", h.Create)
-	r.Put("/api/texts/subtitles", h.PutSubtitles)
-	r.Get("/api/texts/{id}", h.Get)
-	r.Delete("/api/texts/{id}", h.Delete)
-	r.Post("/api/texts/{id}/retry", h.Retry)
-	r.Post("/api/texts/{id}/read", h.MarkRead)
-	r.Get("/api/texts/{id}/sentences/{pos}/audio", h.Audio)
+	api := newTestAPI(s)
+	api.LLM = &handlers.LLMHandler{Client: client, Store: s}
+	api.Texts = &handlers.TextsHandler{Store: s, LLM: api.LLM, Worker: worker, DailyLimit: limit}
+	return newAPIRouter(api, handlers.WithUserID(userID))
 }
 
 func newTextsSetup(t *testing.T, client llm.Client, limit int) (*db.Store, http.Handler, *handlers.TextWorker) {

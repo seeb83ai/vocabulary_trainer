@@ -1,0 +1,13 @@
+{
+  "zh_answer_mode": [
+    { "in": "transl_to_zh", "want": true },
+    { "in": "voice_to_zh", "want": true },
+    { "in": "zh_to_transl", "want": false },
+    { "in": "zh_pinyin_to_transl", "want": false },
+    { "in": "zh_to_transl_no_sound", "want": false },
+    { "in": "voice_to_transl", "want": false },
+    { "in": "new_word", "want": false },
+    { "in": "mask_pinyin", "want": false },
+    { "in": "", "want": false }
+  ]
+}

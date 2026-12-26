@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { loadFrontend } from '../../test-helpers/load-frontend.js';
 import answerCases from '../sm2/testdata/answer_cases.json';
 import hanziTextCases from '../handlers/testdata/hanzi_text_cases.json';
+import modeCases from '../models/testdata/zh_answer_mode_cases.json';
 
 const {
   buildAddTranslationLangOptions, isZhCorrect, isTransCorrect, mergeTranslationMaps,
@@ -831,16 +832,12 @@ describe('numberedMeaningRows', () => {
 });
 
 // ── isZhAnswerMode (issue #571) ─────────────────────────────────────────────
-// The modes where the user types the hanzi.
+// The modes where the user types the hanzi. The cases are shared with
+// service/models/models.go.
 
 describe('isZhAnswerMode', () => {
-  it('is true for transl_to_zh and voice_to_zh', () => {
-    expect(isZhAnswerMode('transl_to_zh')).toBe(true);
-    expect(isZhAnswerMode('voice_to_zh')).toBe(true);
-  });
-  it('is false for modes that ask for a translation', () => {
-    expect(isZhAnswerMode('zh_to_transl')).toBe(false);
-    expect(isZhAnswerMode('voice_to_transl')).toBe(false);
+  it.each(modeCases.zh_answer_mode)('isZhAnswerMode("$in") is $want', c => {
+    expect(isZhAnswerMode(c.in)).toBe(c.want);
   });
 });
 

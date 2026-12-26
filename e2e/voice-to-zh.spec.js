@@ -2,6 +2,7 @@
 import { test, expect } from '@playwright/test';
 import { captureForPR } from './helpers/screenshot.js';
 import { syncNewWordMode } from './helpers/mode.js';
+import { seedReviewWord } from './helpers/db.js';
 
 // Issue #571: "Voice → Chinese" plays the word and asks for the hanzi. A
 // wrong word with the same pinyin (homophone) shows the meaning and lets the
@@ -10,8 +11,11 @@ import { syncNewWordMode } from './helpers/mode.js';
 //
 // Each test registers a fresh user, because answers and skips change the
 // card order for the shared users.
-async function setupUser(page, mode, words) {
-  const email = `e2e-voicezh-${Date.now()}-${Math.random().toString(36).slice(2)}@test.local`;
+function newEmail() {
+  return `e2e-voicezh-${Date.now()}-${Math.random().toString(36).slice(2)}@test.local`;
+}
+
+async function setupUser(page, mode, words, email = newEmail()) {
   const regRes = await page.request.post('/api/register', { data: { email, password: 'VoiceZhTest123!' } });
   expect(regRes.ok()).toBeTruthy();
   const ids = {};
@@ -117,6 +121,33 @@ test.describe('Voice → Chinese (issue #571)', () => {
     await page.locator('#disambig-input').fill(word.zh);
     await page.locator('#disambig-form button[type="submit"]').click();
     await expect(page.locator('#result-icon')).toHaveText('Correct', { timeout: 5_000 });
+  });
+
+  // Issue #717: the row under the result showed the tier, the count and the
+  // due date of the wrong answer after the word was typed correctly.
+  test('the status row shows the accepted answer after the homophone screen', async ({ page }) => {
+    const email = newEmail();
+    await setupUser(page, 'voice_to_zh', [{ zh: '她', pinyin: 'tā', en: ['she'] }], email);
+    await addKnownWords(page, [{ zh: '他', pinyin: 'tā', en: ['he'] }]);
+    seedReviewWord(email, '她', 0, 8, 9);
+    await page.route('**/api/audio/**', route => route.fulfill({ status: 200, contentType: 'audio/mpeg', body: Buffer.alloc(0) }));
+
+    await page.goto('/train');
+    await expect(page.locator('#card-area')).toBeVisible({ timeout: 12_000 });
+    await submit(page, '他');
+    await expect(page.locator('#result-icon')).toHaveText('Same sound, other word');
+    await expect(page.locator('#attempt-stats')).toHaveText('Correct: 8 / 10');
+    await expect(page.locator('#next-due-info')).toHaveText('Comes back later today');
+
+    await page.locator('#disambig-input').fill('她');
+    await page.locator('#disambig-form button[type="submit"]').click();
+    await expect(page.locator('#result-icon')).toHaveText('Correct', { timeout: 5_000 });
+    await expect(page.locator('#attempt-stats')).toHaveText('Correct: 9 / 10');
+    await expect(page.locator('#next-due-info')).toHaveText(/^Next review in \d+ days$/);
+    // Learning (8 of 9) before the answer, Mastered (9 of 10) after it.
+    await expect(page.locator('#bucket-info')).toHaveClass(/tier-chip-mastered/);
+    await expect(page.locator('#bucket-info')).toHaveClass(/is-changed/);
+    await captureForPR(page, 'train-homophone-resolved-status-row');
   });
 
   // Issue #628: a typed word that differs from the word in one character with

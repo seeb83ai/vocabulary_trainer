@@ -21,6 +21,8 @@ import (
 // the default state right after CreateWord/initSM2) must not be reported as
 // a confusion just because its translation text happens to match (#403).
 // A word marked as known (is_known = 1) counts even when it was never trained.
+// So the mix-up queries do not use wordPool on purpose: a learner can mix up a
+// card with a word that training no longer asks.
 const zhToTranslConfusionQuery = `
 	SELECT t.zh_word_id, w.text, COALESCE(wz.pinyin, '') FROM words wz
 	JOIN sm2_progress p ON p.word_id = wz.id
@@ -54,8 +56,8 @@ func (s *Store) DetectConfusion(ctx context.Context, userID, zhWordID int64, ans
 		return 0, false, nil
 	}
 
-	switch mode {
-	case models.ModeZhToTransl, models.ModeZhPinyinToTransl, models.ModeZhToTranslNoSound, models.ModeVoiceToTransl:
+	switch {
+	case models.IsAnswerMode(mode) && !models.IsZhAnswerMode(mode):
 		// Fetch all translation words for the user across ALL languages (excluding
 		// translations of the word being quizzed), then match in Go using ExpandVariants.
 		// Language-agnostic: when transl_to_zh has no translations in the selected lang
@@ -102,7 +104,7 @@ func (s *Store) DetectConfusion(ctx context.Context, userID, zhWordID int64, ans
 		}
 		return otherSoundID, otherSoundID != 0, nil
 
-	case models.ModeTranslToZh, models.ModeVoiceToZh:
+	case models.IsZhAnswerMode(mode):
 		// First: find a ZH word whose text matches the answer (user typed Chinese).
 		var confusedWithID int64
 		err := s.db.QueryRowContext(ctx, `
@@ -419,6 +421,8 @@ func (s *Store) GetConfusions(ctx context.Context, userID int64) ([]models.Confu
 // not yet been shown in a game (or have been re-confused since last shown), up to limit rows.
 // A pair also stays out while one of its words was shown in any game mode
 // after the last confusion and got no wrong answer since (issue #558).
+// Words marked as known stay in the pairs on purpose: here they are distractors
+// for the match game, not cards.
 func (s *Store) GetRecentMismatches(ctx context.Context, userID int64, since time.Time, limit int) ([]models.ConfusionDetail, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT zh_word_id, zh_component, confused_with_id, confused_with_component, mode, count, last_seen

@@ -4,14 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
+	"net/url"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
-	"vocabulary_trainer/handlers"
+	"vocabulary_trainer/db"
 	"vocabulary_trainer/models"
-
-	"github.com/go-chi/chi/v5"
 )
 
 func TestQuizNext_EmptyDB(t *testing.T) {
@@ -540,15 +541,7 @@ func TestQuizNext_DailyNewWordLimitBlocked(t *testing.T) {
 		t.Fatalf("AcknowledgeWord id1: %v", err)
 	}
 
-	quizH := &handlers.QuizHandler{Store: s}
-	authH, _ := handlers.NewAuthHandlerWithEnv(s, nil, "http://localhost:8080", "", "dev")
-	settingsH := handlers.NewSettingsHandler(s, authH.Secret())
-	r := chi.NewRouter()
-	r.Use(handlers.WithUserID(2))
-	r.Get("/api/quiz/next", quizH.Next)
-	r.Get("/api/quiz/stats", quizH.Stats)
-	r.Get("/api/settings", settingsH.Get)
-	r.Patch("/api/settings", settingsH.Patch)
+	r := newRouter(s)
 
 	// A cap of 1 is now reached.
 	type settingsPatch struct {
@@ -1330,5 +1323,370 @@ func TestQuizNext_VoiceToZh(t *testing.T) {
 	}
 	if card.Pinyin != nil {
 		t.Errorf("want no pinyin hint, got %q", *card.Pinyin)
+	}
+}
+
+// nextRaw returns the JSON fields of the next card.
+func nextRaw(t *testing.T, r http.Handler, query string) map[string]any {
+	t.Helper()
+	rec := do(t, r, "GET", "/api/quiz/next"+query, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("next%s: want 200, got %d: %s", query, rec.Code, rec.Body)
+	}
+	var card map[string]any
+	decodeJSON(t, rec, &card)
+	return card
+}
+
+// execSQL runs a statement that prepares the test database.
+func execSQL(t *testing.T, s *db.Store, query string, args ...any) {
+	t.Helper()
+	if _, err := s.ExecForTest(query, args...); err != nil {
+		t.Fatalf("%s: %v", query, err)
+	}
+}
+
+// TestQuizNext_CardFields pins all fields of each card type and mode. A field
+// that is not in the list must not be in the response.
+func TestQuizNext_CardFields(t *testing.T) {
+	const due = "2020-01-02 03:04:05"
+	const dueJSON = "2020-01-02T03:04:05Z"
+	en := map[string]any{"en": []any{"hello"}, "de": []any{"hallo"}}
+	word := func(mode string, more map[string]any) map[string]any {
+		card := map[string]any{"mode": mode, "tier": "Mastered", "prompt": "你好", "pinyin": nil,
+			"due_date": dueJSON, "interval_days": 7.0, "learning_new_word": false}
+		maps.Copy(card, more)
+		return card
+	}
+	learning := `learning_new_word = 1, total_correct = %d, total_attempts = 3`
+	const mastered = `learning_new_word = 0, total_correct = 10, total_attempts = 10`
+	toZh := map[string]any{"prompt": "hello", "zh_text": "你好", "translations": en}
+	with := func(base map[string]any, key string, value any) map[string]any {
+		card := maps.Clone(base)
+		card[key] = value
+		return card
+	}
+	learningCard := func(mode string, pinyin any) map[string]any {
+		card := word(mode, toZh)
+		card["pinyin"], card["tier"], card["learning_new_word"] = pinyin, "New", true
+		return card
+	}
+
+	for _, tc := range []struct {
+		name, progress, pinyin, mode string
+		want                         map[string]any
+	}{
+		{"new word", `total_attempts = 0`, "nǐ hǎo", "transl_to_zh", map[string]any{"mode": "new_word", "prompt": "你好",
+			"pinyin": "nǐ hǎo", "translations": en, "due_date": dueJSON, "interval_days": 7.0, "learning_new_word": false}},
+		{"transl_to_zh", mastered, "nǐ hǎo", "transl_to_zh", word("transl_to_zh", toZh)},
+		{"voice_to_zh", mastered, "nǐ hǎo", "voice_to_zh", word("voice_to_zh", toZh)},
+		{"zh_to_transl", mastered, "nǐ hǎo", "zh_to_transl", word("zh_to_transl", nil)},
+		{"zh_to_transl_no_sound", mastered, "nǐ hǎo", "zh_to_transl_no_sound", word("zh_to_transl_no_sound", nil)},
+		{"voice_to_transl", mastered, "nǐ hǎo", "voice_to_transl", word("voice_to_transl", nil)},
+		{"zh_pinyin_to_transl", mastered, "nǐ hǎo", "zh_pinyin_to_transl",
+			word("zh_pinyin_to_transl", map[string]any{"pinyin": "nǐ hǎo"})},
+		{"zh_pinyin_to_transl without pinyin", mastered, "", "zh_pinyin_to_transl", word("zh_to_transl", nil)},
+		{"mask_pinyin", mastered, "nǐ hǎo", "mask_pinyin", word("transl_to_zh", with(toZh, "pinyin", "n* h**"))},
+		{"mask_pinyin without pinyin", mastered, "", "mask_pinyin", word("transl_to_zh", toZh)},
+		// The new-word ladder: the hint gets smaller with each correct answer.
+		{"learning, step 0", fmt.Sprintf(learning, 0), "nǐ hǎo", "zh_to_transl", learningCard("transl_to_zh", "n* h**")},
+		{"learning, step 1", fmt.Sprintf(learning, 1), "nǐ hǎo", "zh_to_transl", learningCard("transl_to_zh", "n* ***")},
+		{"learning, step 2", fmt.Sprintf(learning, 2), "nǐ hǎo", "zh_to_transl", learningCard("transl_to_zh", nil)},
+		{"learning, cycle", fmt.Sprintf(learning, 0), "nǐ hǎo", "cycle", learningCard("transl_to_zh", nil)},
+		// mask_pinyin as a step of the ladder follows the same rule.
+		{"learning, mask_pinyin", fmt.Sprintf(learning, 3), "nǐ hǎo", "", learningCard("transl_to_zh", nil)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := openTestDB(t)
+			setPacing(t, s, 2, func(st *models.UserSettings) {
+				st.NewWordMode0, st.NewWordMode1, st.NewWordMode2 = "transl_to_zh", "transl_to_zh", "transl_to_zh"
+				if tc.progress == fmt.Sprintf(learning, 3) {
+					st.NewWordMode2 = "mask_pinyin"
+				}
+			})
+			id := seedWordFull(t, s, 2, "你好", tc.pinyin, []string{"hello"}, []string{"hallo"}, nil)
+			execSQL(t, s, `UPDATE sm2_progress SET learning_new_word = 0, first_seen_at = '2020-01-01 00:00:00',
+				due_date = ?, interval_days = 7 WHERE word_id = ?`, due, id)
+			execSQL(t, s, `UPDATE sm2_progress SET `+tc.progress+` WHERE word_id = ?`, id)
+			tc.want["word_id"] = float64(id)
+			got := nextRaw(t, newRouter(s), "?langs=en,de&mode="+tc.mode)
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("got  %v\nwant %v", got, tc.want)
+			}
+		})
+	}
+
+	base := map[string]any{"word_id": 0.0, "mode": "", "due_date": dueJSON, "learning_new_word": false}
+	t.Run("mnemonic", func(t *testing.T) {
+		s := openTestDB(t)
+		seedHMMCard(t, s)
+		execSQL(t, s, `UPDATE hmm_progress SET due_date = ?, interval_days = 4 WHERE user_id = 2`, due)
+		actors, err := s.GetHMMActors(context.Background(), 2)
+		if err != nil {
+			t.Fatal(err)
+		}
+		a := actors[0]
+		got := nextRaw(t, newRouter(s), "")
+		want := maps.Clone(base)
+		maps.Copy(want, map[string]any{"card_type": "hmm", "entity_type": "actor", "entity_key": a.Initial,
+			"prompt": got["prompt"], "pinyin": nil, "interval_days": 4.0, "category": a.Category, "hint": a.Hint})
+		for _, key := range []string{"category", "hint"} {
+			if want[key] == "" {
+				delete(want, key)
+			}
+		}
+		if prompt, _ := got["prompt"].(string); prompt == "" || !reflect.DeepEqual(got, want) {
+			t.Errorf("got  %v\nwant %v", got, want)
+		}
+	})
+	t.Run("component", func(t *testing.T) {
+		s := openTestDB(t)
+		ctx := context.Background()
+		if err := s.SeedHanziDecompositionWithPinyinForTest(ctx, "女", "woman", `["nǚ"]`); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.SeedHanziTranslationForTest(ctx, "女", "DE", "Frau"); err != nil {
+			t.Fatal(err)
+		}
+		s.InsertComponentProgressForTest(ctx, 2, "女", time.Date(2020, 1, 2, 3, 4, 5, 0, time.UTC))
+		want := maps.Clone(base)
+		maps.Copy(want, map[string]any{"card_type": "component", "prompt": "女", "pinyin": "nǚ", "is_new": true,
+			"interval_days": 0.0, "definitions": map[string]any{"en": "woman", "de": "Frau"}})
+		if got := nextRaw(t, newRouter(s), "?trainComponents=1"); !reflect.DeepEqual(got, want) {
+			t.Errorf("got  %v\nwant %v", got, want)
+		}
+	})
+}
+
+// TestQuizNext_EarliestCardWins checks the choice between a word, a mnemonic
+// and a component. At the same due time the word comes before the mnemonic,
+// and the mnemonic before the component.
+func TestQuizNext_EarliestCardWins(t *testing.T) {
+	s := openTestDB(t)
+	ctx := context.Background()
+	id := seedWord(t, s, "你好", "nǐ hǎo", []string{"hello"})
+	seedHMMCard(t, s)
+	if err := s.SeedHanziDecompositionForTest(ctx, "女", "woman"); err != nil {
+		t.Fatal(err)
+	}
+	s.InsertComponentProgressForTest(ctx, 2, "女", time.Now())
+	r := newRouter(s)
+
+	const all = "?trainComponents=1"
+	for _, tc := range []struct {
+		word, hmm, component int // due so many days ago
+		query, want          string
+	}{
+		{3, 2, 1, all, "word"},
+		{1, 3, 2, all, "hmm"},
+		{2, 3, 1, all, "hmm"},
+		{1, 2, 3, all, "component"},
+		{2, 1, 3, all, "component"},
+		{2, 2, 2, all, "word"},
+		{1, 2, 2, all, "hmm"},
+		{2, 1, 2, all, "word"},
+		// A type that is off does not count.
+		{1, 2, 3, "", "hmm"},
+		{1, 2, 3, "?trainComponents=true", "hmm"},
+		{1, 3, 2, all + "&mnemonics=false", "component"},
+		{1, 3, 2, "?mnemonics=false", "word"},
+		{1, 3, 2, all + "&difficult=true", "word"},
+	} {
+		execSQL(t, s, `UPDATE sm2_progress SET learning_new_word = 0, total_attempts = 5, first_seen_at = '2020-01-01 00:00:00',
+			drill_flag = 1, due_date = datetime(date('now'), ?) WHERE word_id = ?`, fmt.Sprintf("-%d days", tc.word), id)
+		execSQL(t, s, `UPDATE hmm_progress SET due_date = datetime(date('now'), ?) WHERE user_id = 2`, fmt.Sprintf("-%d days", tc.hmm))
+		execSQL(t, s, `UPDATE component_progress SET due_date = datetime(date('now'), ?) WHERE user_id = 2`, fmt.Sprintf("-%d days", tc.component))
+		got, _ := nextRaw(t, r, tc.query)["card_type"].(string)
+		if got == "" {
+			got = "word"
+		}
+		if got != tc.want {
+			t.Errorf("word -%d, mnemonic -%d, component -%d days, query %q: want %s, got %s", tc.word, tc.hmm, tc.component, tc.query, tc.want, got)
+		}
+	}
+}
+
+// TestQuizNext_SentenceCardComesFirst checks that a sentence card comes before
+// an older mnemonic card, that it is not part of the drill, and that the other
+// cards come when no sentence fits.
+func TestQuizNext_SentenceCardComesFirst(t *testing.T) {
+	s := openTestDB(t)
+	wo, _, _ := seedSentenceScenario(t, s, 2)
+	enableSentenceBlank(t, s, 2, true, 100)
+	seedHMMCard(t, s)
+	execSQL(t, s, `UPDATE hmm_progress SET due_date = '2020-01-01 00:00:00' WHERE user_id = 2`)
+	execSQL(t, s, `UPDATE sm2_progress SET drill_flag = 1 WHERE word_id = ?`, wo)
+	r := newRouter(s)
+
+	if got := nextRaw(t, r, "?mode=transl_to_zh"); got["card_type"] != "sentence" {
+		t.Errorf("want a sentence card, got %v", got)
+	}
+	if got := nextRaw(t, r, "?difficult=true"); got["card_type"] != nil || got["word_id"] != float64(wo) {
+		t.Errorf("drill: want the word card %d, got %v", wo, got)
+	}
+	if got := nextRaw(t, r, "?tags=other"); got["card_type"] != "hmm" {
+		t.Errorf("no sentence for the tag: want the mnemonic card, got %v", got)
+	}
+}
+
+// TestQuizNext_Drill checks that the drill ignores the filters, the due date
+// and the words answered before.
+func TestQuizNext_Drill(t *testing.T) {
+	s := openTestDB(t)
+	flagged := seedWord(t, s, "难", "nán", []string{"difficult"})
+	seedWord(t, s, "新", "xīn", []string{"new"})
+	execSQL(t, s, `UPDATE sm2_progress SET drill_flag = 1, learning_new_word = 0, total_attempts = 10, total_correct = 1,
+		first_seen_at = datetime('now'), due_date = datetime('now', '+30 days') WHERE word_id = ?`, flagged)
+	r := newRouter(s)
+	got := nextRaw(t, r, fmt.Sprintf("?difficult=true&tags=other&bucket=85-100&exclude=%d&mode=zh_to_transl", flagged))
+	if got["word_id"] != float64(flagged) || got["mode"] != "zh_to_transl" || got["session_extension"] != nil {
+		t.Errorf("want the flagged word %d in zh_to_transl, not a session extension, got %v", flagged, got)
+	}
+}
+
+// TestQuizNext_WordFilters checks skip_new, tags and a list of excluded words
+// with parts that are no IDs.
+func TestQuizNext_WordFilters(t *testing.T) {
+	s := openTestDB(t)
+	fresh := seedWordFull(t, s, 2, "新", "xīn", []string{"new"}, nil, []string{"a"})
+	r := newRouter(s)
+	if rec := do(t, r, "GET", "/api/quiz/next?skip_new=true", nil); rec.Code != http.StatusNotFound {
+		t.Errorf("skip_new with only new words: want 404, got %d: %s", rec.Code, rec.Body)
+	}
+	old := seedWordFull(t, s, 2, "旧", "jiù", []string{"old"}, nil, []string{"b"})
+	older := seedWordFull(t, s, 2, "老", "lǎo", []string{"older"}, nil, []string{"b"})
+	for id, due := range map[int64]string{old: "-1 day", older: "-2 days"} {
+		execSQL(t, s, `UPDATE sm2_progress SET learning_new_word = 0, total_attempts = 5, first_seen_at = datetime('now', '-9 days'),
+			due_date = datetime('now', ?) WHERE word_id = ?`, due, id)
+	}
+	for _, tc := range []struct {
+		query string
+		want  int64
+	}{
+		{"", fresh},
+		{"?skip_new=true", older},
+		{"?skip_new=1", fresh},
+		{"?tags=b", older},
+		{"?tags=a,b", fresh},
+		{fmt.Sprintf("?tags=b&exclude=x,-1,,%%20%d%%20", older), old},
+		{fmt.Sprintf("?tags=b&exclude=%d,%d", old, older), older},
+	} {
+		if got := nextRaw(t, r, tc.query)["word_id"]; got != float64(tc.want) {
+			t.Errorf("%q: want word %d, got %v", tc.query, tc.want, got)
+		}
+	}
+}
+
+func TestQuizNext_ExcludeComponents(t *testing.T) {
+	s := openTestDB(t)
+	ctx := context.Background()
+	for char, days := range map[string]int{"女": -3, "子": -2, "口": -1} {
+		if err := s.SeedHanziDecompositionForTest(ctx, char, "meaning"); err != nil {
+			t.Fatal(err)
+		}
+		s.InsertComponentProgressForTest(ctx, 2, char, time.Now().AddDate(0, 0, days))
+	}
+	r := newRouter(s)
+	for exclude, want := range map[string]string{"": "女", "女": "子", "女,, 子 ,": "口", "女,子,口": "女"} {
+		if got := nextRaw(t, r, "?trainComponents=1&exclude_components="+url.QueryEscape(exclude))["prompt"]; got != want {
+			t.Errorf("exclude_components=%q: want %s, got %v", exclude, want, got)
+		}
+	}
+}
+
+// TestQuizNext_StoreErrors pins the status and the text of each error. Some
+// errors come with their own text, the others only as "internal server error".
+func TestQuizNext_StoreErrors(t *testing.T) {
+	const hidden = "internal server error"
+	for _, tc := range []struct{ name, breakDB, query, want string }{
+		{"pacing", "ALTER TABLE user_settings RENAME TO broken", "", hidden},
+		{"word", "ALTER TABLE sm2_progress RENAME TO broken", "?skip_new=true", hidden},
+		{"drill", "ALTER TABLE sm2_progress RENAME TO broken", "?difficult=true", hidden},
+		{"mnemonic", "ALTER TABLE hmm_progress RENAME TO broken", "?skip_new=true", "get next due hmm card: "},
+		{"component", "ALTER TABLE component_progress RENAME TO broken", "?skip_new=true&trainComponents=1", "find components colliding with known words: "},
+		{"word is also a component", "ALTER TABLE component_progress RENAME TO broken", "?skip_new=true", hidden},
+		{"translations of a new word", "DROP VIEW user_translations", "?tags=new", "get translations: "},
+		{"translations", "DROP VIEW user_translations", "?tags=old&mode=transl_to_zh", "get translations: "},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := openTestDB(t)
+			seedWordFull(t, s, 2, "新", "xīn", []string{"new"}, nil, []string{"new"})
+			old := seedWordFull(t, s, 2, "旧", "jiù", []string{"old"}, nil, []string{"old"})
+			execSQL(t, s, `UPDATE sm2_progress SET learning_new_word = 0, total_attempts = 5, drill_flag = 1,
+				first_seen_at = datetime('now', '-9 days'), due_date = datetime('now', '-1 day') WHERE word_id = ?`, old)
+			execSQL(t, s, tc.breakDB)
+			rec := do(t, newRouter(s), "GET", "/api/quiz/next"+tc.query, nil)
+			var body map[string]string
+			decodeJSON(t, rec, &body)
+			got := body["error"]
+			if tc.want != hidden {
+				tc.want += "SQL logic error: no such table: "
+			}
+			if rec.Code != http.StatusInternalServerError || !strings.HasPrefix(got, tc.want) {
+				t.Errorf("want 500 with %q, got %d with %q", tc.want, rec.Code, got)
+			}
+		})
+	}
+
+	t.Run("sentence card", func(t *testing.T) {
+		s := openTestDB(t)
+		seedSentenceScenario(t, s, 2)
+		enableSentenceBlank(t, s, 2, true, 100)
+		execSQL(t, s, `ALTER TABLE cedict_entries RENAME TO broken`)
+		rec := do(t, newRouter(s), "GET", "/api/quiz/next", nil)
+		if rec.Code != http.StatusInternalServerError || !strings.Contains(rec.Body.String(), hidden) {
+			t.Errorf("want 500 with %q, got %d: %s", hidden, rec.Code, rec.Body)
+		}
+	})
+
+	t.Run("pinned cycle mode", func(t *testing.T) {
+		s := openTestDB(t)
+		id := seedWord(t, s, "旧", "jiù", []string{"old"})
+		setPacing(t, s, 2, func(st *models.UserSettings) {
+			st.CycleAdvanceOnKnownOnly, st.CycleSequence = true, "zh_to_transl"
+		})
+		execSQL(t, s, `UPDATE sm2_progress SET learning_new_word = 0, total_attempts = 5, first_seen_at = datetime('now', '-9 days'),
+			due_date = datetime('now', '-1 day'), cycle_pin_mode = 'transl_to_zh' WHERE word_id = ?`, id)
+		r := newRouter(s)
+		if got := nextRaw(t, r, "?mode=cycle")["mode"]; got != "transl_to_zh" {
+			t.Errorf("want the pinned mode, got %v", got)
+		}
+		// The error is only logged, and the cycle goes on.
+		execSQL(t, s, `ALTER TABLE sm2_progress RENAME COLUMN cycle_pin_mode TO broken`)
+		if got := nextRaw(t, r, "?mode=cycle")["mode"]; got != "zh_to_transl" {
+			t.Errorf("want the mode of the cycle, got %v", got)
+		}
+	})
+}
+
+// TestQuizNext_WithoutSettings checks the defaults when the settings of the
+// user cannot be loaded.
+func TestQuizNext_WithoutSettings(t *testing.T) {
+	s := openTestDB(t)
+	id := seedWordFull(t, s, 2, "旧", "jiù", []string{"old"}, []string{"alt"}, nil)
+	later := seedWord(t, s, "后", "hòu", []string{"later"})
+	for wordID, due := range map[int64]string{id: "-1 day", later: "+9 days"} {
+		execSQL(t, s, `UPDATE sm2_progress SET learning_new_word = 0, total_attempts = 5, first_seen_at = datetime('now', '-9 days'),
+			due_date = datetime('now', ?) WHERE word_id = ?`, due, wordID)
+	}
+	execSQL(t, s, `ALTER TABLE user_settings RENAME TO broken`)
+	if st, err := s.GetUserSettings(context.Background(), 2); st != nil || err == nil {
+		t.Fatalf("want no settings, got %v, %v", st, err)
+	}
+	r := newRouter(s)
+	got := nextRaw(t, r, "?skip_new=true&mode=progressive")
+	if got["mode"] != "transl_to_zh" || !reflect.DeepEqual(got["translations"], map[string]any{"en": []any{"old"}}) {
+		t.Errorf("want transl_to_zh with the English translation, got %v", got)
+	}
+	if got := nextRaw(t, r, "?skip_new=true&mode=cycle")["mode"]; got != "transl_to_zh" {
+		t.Errorf("cycle: want position 5 of the default sequence (transl_to_zh), got %v", got)
+	}
+	got = nextRaw(t, r, fmt.Sprintf("?skip_new=true&mode=random&exclude=%d", id))
+	if got["word_id"] != float64(later) || got["session_extension"] != true {
+		t.Errorf("want word %d as session extension, got %v", later, got)
+	}
+	execSQL(t, s, `UPDATE sm2_progress SET learning_new_word = 1 WHERE word_id = ?`, id)
+	if got := nextRaw(t, r, "?skip_new=true")["mode"]; got != "transl_to_zh" {
+		t.Errorf("new-word ladder: want transl_to_zh, got %v", got)
 	}
 }

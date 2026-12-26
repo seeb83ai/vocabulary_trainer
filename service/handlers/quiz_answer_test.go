@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
+	"slices"
 	"testing"
 	"time"
 	"vocabulary_trainer/db"
@@ -878,6 +880,70 @@ func TestAcceptCorrectRestoresProgress(t *testing.T) {
 	}
 }
 
+// Issue #717: the result of an accepted answer has the same data as the result
+// of a correct answer. The tier compares with the tier before the wrong answer.
+func TestAcceptCorrect_SameResultAsCorrectAnswer(t *testing.T) {
+	s := openTestDB(t)
+	seedTraditionalDict(t, s)
+	r := newRouter(s)
+	setShowTraditional(t, s, true)
+	id := seedWord(t, s, "说话", "shuō huà", []string{"to speak"})
+	if err := s.MarkWordForReview(context.Background(), 2, id); err != nil {
+		t.Fatal(err)
+	}
+	post := func(path, answer string) map[string]any {
+		t.Helper()
+		rec := do(t, r, "POST", path, map[string]any{"word_id": id, "mode": models.ModeTranslToZh, "answer": answer, "langs": []string{"en"}})
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s: %d %s", path, rec.Code, rec.Body)
+		}
+		var resp map[string]any
+		decodeJSON(t, rec, &resp)
+		return resp
+	}
+	// 8 of 9 correct (Learning).
+	seed := func() {
+		t.Helper()
+		if _, err := s.ExecForTest(`UPDATE sm2_progress SET learning_new_word = 0, repetitions = 2, interval_days = 3,
+			easiness = 2.5, total_correct = 8, total_attempts = 9, streak_bonus = 0, prev_state = NULL WHERE word_id = ?`, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	seed()
+	want := post("/api/quiz/answer", "说话")
+	seed()
+	if wrong := post("/api/quiz/answer", "书"); wrong["tier"] != "Practicing" || wrong["total_correct"] != 8.0 {
+		t.Errorf("wrong answer: tier %v, total_correct %v, want Practicing, 8", wrong["tier"], wrong["total_correct"])
+	}
+	got := post("/api/quiz/accept-correct", "")
+
+	for field, value := range map[string]any{
+		"tier": "Mastered", "prev_tier": "Learning", "traditional": "說話", "needs_review": true,
+		"total_correct": 9.0, "total_attempts": 10.0,
+	} {
+		if got[field] != value {
+			t.Errorf("%s = %v, want %v", field, got[field], value)
+		}
+	}
+	// The due times differ by the time between the answers, the streak by the
+	// wrong answer, and an accepted answer has no typed text.
+	for _, field := range []string{"next_due", "session_streak", "your_answer"} {
+		delete(got, field)
+		delete(want, field)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("accepted answer:\n got %v\nwant %v", got, want)
+	}
+
+	// The form follows the setting, as on the answer.
+	setShowTraditional(t, s, false)
+	post("/api/quiz/answer", "书")
+	if form, ok := post("/api/quiz/accept-correct", "")["traditional"]; ok {
+		t.Errorf("setting off: traditional = %v, want no field", form)
+	}
+}
+
 func TestAcceptCorrectInvalidWordID(t *testing.T) {
 	r := newRouter(openTestDB(t))
 	rec := do(t, r, "POST", "/api/quiz/accept-correct", models.AcceptCorrectRequest{
@@ -1264,5 +1330,244 @@ func TestQuizAcceptCorrect_VoiceToZh(t *testing.T) {
 	decodeJSON(t, rec, &resp)
 	if len(resp.CorrectAnswers) != 1 || resp.CorrectAnswers[0] != "他" {
 		t.Errorf("CorrectAnswers: want [他], got %v", resp.CorrectAnswers)
+	}
+}
+
+// postAnswer sends a word answer and returns the result.
+func postAnswer(t *testing.T, r http.Handler, wordID int64, mode, answer string, langs ...string) models.AnswerResponse {
+	t.Helper()
+	rec := do(t, r, "POST", "/api/quiz/answer", models.AnswerRequest{WordID: wordID, Mode: mode, Answer: answer, Langs: langs})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("%s %q: want 200, got %d: %s", mode, answer, rec.Code, rec.Body)
+	}
+	var resp models.AnswerResponse
+	decodeJSON(t, rec, &resp)
+	return resp
+}
+
+// The word ID is checked first, then the mode, then the word.
+func TestQuizAnswer_RequestChecks(t *testing.T) {
+	s := openTestDB(t)
+	own := seedWord(t, s, "你好", "nǐ hǎo", []string{"hello"})
+	foreign := seedWordForUser(t, s, newLearner(t, s), "再见", "zàijiàn", []string{"goodbye"})
+	r := newRouter(s)
+
+	const answer, accept = "/api/quiz/answer", "/api/quiz/accept-correct"
+	for _, tc := range []struct {
+		name, path string
+		wordID     int64
+		mode       string
+		code       int
+		message    string
+	}{
+		{"no word ID", answer, 0, "bogus", 400, "word_id is required"},
+		{"no word ID", accept, 0, "bogus", 400, "word_id is required"},
+		{"unknown mode before missing word", answer, 9999, "bogus", 400, "invalid mode"},
+		{"unknown mode before missing word", accept, 9999, "bogus", 400, "invalid mode"},
+		{"mask_pinyin", answer, own, models.ModeMaskPinyin, 400, "invalid mode"},
+		{"mask_pinyin", accept, own, models.ModeMaskPinyin, 400, "invalid mode"},
+		{"new_word", answer, own, models.ModeNewWord, 400, "invalid mode"},
+		{"empty mode", answer, own, "", 400, "invalid mode"},
+		// Only accept-correct allows a request without a mode.
+		{"empty mode", accept, own, "", 404, "no pending accept-correct for this word"},
+		{"missing word", answer, 9999, models.ModeZhToTransl, 404, "word not found"},
+		{"missing word", accept, 9999, models.ModeZhToTransl, 404, "word not found"},
+		{"word of another user", answer, foreign, models.ModeZhToTransl, 404, "word not found"},
+		{"word of another user", accept, foreign, models.ModeZhToTransl, 404, "word not found"},
+	} {
+		t.Run(tc.name+" "+tc.path, func(t *testing.T) {
+			rec := do(t, r, "POST", tc.path, map[string]any{"word_id": tc.wordID, "mode": tc.mode, "answer": "goodbye"})
+			var resp struct{ Error string }
+			decodeJSON(t, rec, &resp)
+			if rec.Code != tc.code || resp.Error != tc.message {
+				t.Errorf("got %d %q, want %d %q", rec.Code, resp.Error, tc.code, tc.message)
+			}
+		})
+	}
+}
+
+// Without langs in the request, the primary language of the settings counts.
+func TestQuizAnswer_DefaultLangIsPrimaryLang(t *testing.T) {
+	s := openTestDB(t)
+	id := seedWordFull(t, s, 2, "书", "shū", []string{"book"}, []string{"Buch"}, nil)
+	st, err := s.GetUserSettings(context.Background(), 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.PrimaryLang = "de"
+	if err := s.UpdateUserSettings(context.Background(), 2, *st); err != nil {
+		t.Fatal(err)
+	}
+	r := newRouter(s)
+
+	if resp := postAnswer(t, r, id, models.ModeZhToTransl, "Buch"); !resp.Correct {
+		t.Error("Buch: wrong, want correct")
+	}
+	if resp := postAnswer(t, r, id, models.ModeZhToTransl, "book"); resp.Correct {
+		t.Error("book: correct, want wrong")
+	}
+	for _, mode := range []string{models.ModeZhToTransl, ""} {
+		postAnswer(t, r, id, models.ModeZhToTransl, "xyz")
+		rec := do(t, r, "POST", "/api/quiz/accept-correct", models.AcceptCorrectRequest{WordID: id, Mode: mode})
+		var resp models.AnswerResponse
+		decodeJSON(t, rec, &resp)
+		if !slices.Equal(resp.CorrectAnswers, []string{"Buch"}) {
+			t.Errorf("accept, mode %q: correct_answers = %v, want [Buch]", mode, resp.CorrectAnswers)
+		}
+	}
+}
+
+// An empty answer is wrong, and it is no mix-up, homophone or other meaning.
+func TestQuizAnswer_EmptyAnswer(t *testing.T) {
+	s := openTestDB(t)
+	id := seedWord(t, s, "他", "tā", []string{"he"})
+	markWordTrained(t, s, seedWord(t, s, "她", "tā", []string{"she", "he"}))
+	setShowTraditional(t, s, true)
+	r := newRouter(s)
+
+	for _, mode := range []string{models.ModeTranslToZh, models.ModeVoiceToZh, models.ModeZhToTransl,
+		models.ModeZhPinyinToTransl, models.ModeZhToTranslNoSound, models.ModeVoiceToTransl} {
+		resp := postAnswer(t, r, id, mode, "  ", "en")
+		if resp.Correct || resp.YourAnswer != "" || resp.ConfusedWith != nil || resp.Homophone || resp.Ambiguous || resp.UserAnswerPinyin != nil {
+			t.Errorf("%s: got %+v, want only a wrong answer", mode, resp)
+		}
+	}
+}
+
+// On a voice_to_zh card the learner did not see the meaning: another word with
+// the same meaning is a mix-up, not the "Other word" screen, and the result
+// has no pinyin of the typed word.
+func TestQuizAnswer_VoiceToZhSharedMeaningIsNotAmbiguous(t *testing.T) {
+	s := openTestDB(t)
+	id := seedWord(t, s, "知道", "zhīdào", []string{"know"})
+	markWordTrained(t, s, seedWord(t, s, "认识", "rènshi", []string{"know"}))
+	r := newRouter(s)
+
+	for _, tc := range []struct {
+		mode, meaning, pinyin string
+	}{
+		{models.ModeTranslToZh, "know", "rènshi"},
+		{models.ModeVoiceToZh, "", ""},
+	} {
+		resp := postAnswer(t, r, id, tc.mode, "认识", "en")
+		if resp.ConfusedWith == nil || resp.ConfusedWith.ConfusedWithText != "认识" {
+			t.Errorf("%s: confused_with = %+v, want 认识", tc.mode, resp.ConfusedWith)
+		}
+		if resp.Ambiguous != (tc.meaning != "") || resp.AmbiguousMeaning != tc.meaning {
+			t.Errorf("%s: ambiguous = %v %q, want %q", tc.mode, resp.Ambiguous, resp.AmbiguousMeaning, tc.meaning)
+		}
+		if derefString(resp.UserAnswerPinyin) != tc.pinyin {
+			t.Errorf("%s: user_answer_pinyin = %q, want %q", tc.mode, derefString(resp.UserAnswerPinyin), tc.pinyin)
+		}
+	}
+}
+
+func derefString(p *string) string {
+	if p == nil {
+		return ""
+	}
+	return *p
+}
+
+// A wrong answer in traditional characters is converted before the homophone
+// and pinyin lookups too.
+func TestQuizAnswer_WrongTraditionalAnswerFindsHomophone(t *testing.T) {
+	s := openTestDB(t)
+	if _, err := s.ImportDictionaryEntries(context.Background(), "en", []models.DictionaryEntry{
+		{Traditional: "輸", Simplified: "输", Pinyin: "shū", Definition: "to lose"},
+	}, false); err != nil {
+		t.Fatal(err)
+	}
+	book := seedWord(t, s, "书", "shū", []string{"book"})
+	lose := seedWord(t, s, "输", "shū", []string{"to lose"})
+	markWordTrained(t, s, lose)
+	r := newRouter(s)
+
+	for _, tc := range []struct {
+		on        bool
+		mode      string
+		homophone bool
+		pinyin    string
+	}{
+		{false, models.ModeVoiceToZh, false, ""},
+		{false, models.ModeTranslToZh, false, ""},
+		{true, models.ModeVoiceToZh, true, ""},
+		{true, models.ModeTranslToZh, false, "shū"},
+	} {
+		setShowTraditional(t, s, tc.on)
+		resp := postAnswer(t, r, book, tc.mode, "輸", "en")
+		if resp.Correct || resp.YourAnswer != "輸" {
+			t.Errorf("%v %s: correct = %v, your_answer = %q, want a wrong 輸", tc.on, tc.mode, resp.Correct, resp.YourAnswer)
+		}
+		if resp.Homophone != tc.homophone || derefString(resp.UserAnswerPinyin) != tc.pinyin {
+			t.Errorf("%v %s: homophone = %v, user_answer_pinyin = %q, want %v %q",
+				tc.on, tc.mode, resp.Homophone, derefString(resp.UserAnswerPinyin), tc.homophone, tc.pinyin)
+		}
+		if found := resp.ConfusedWith != nil && resp.ConfusedWith.ConfusedWithID == lose; found != tc.on {
+			t.Errorf("%v %s: confused_with = %+v", tc.on, tc.mode, resp.ConfusedWith)
+		}
+	}
+}
+
+// The component definitions count only where the answer is a translation
+// (issue #651).
+func TestQuizAnswer_ComponentDefinitionPerMode(t *testing.T) {
+	s := openTestDB(t)
+	ctx := context.Background()
+	id := seedWord(t, s, "更", "gèng", []string{"more"})
+	if err := s.SeedHanziDecompositionForTest(ctx, "更", "even more; to experience"); err != nil {
+		t.Fatal(err)
+	}
+	s.InsertComponentProgressForTest(ctx, 2, "更", time.Now())
+	r := newRouter(s)
+
+	for mode, want := range map[string]bool{
+		models.ModeTranslToZh:        false,
+		models.ModeVoiceToZh:         false,
+		models.ModeZhToTransl:        true,
+		models.ModeZhPinyinToTransl:  true,
+		models.ModeZhToTranslNoSound: true,
+		models.ModeVoiceToTransl:     true,
+	} {
+		resp := postAnswer(t, r, id, mode, "to experience", "en")
+		if resp.Correct != want {
+			t.Errorf("%s: correct = %v, want %v", mode, resp.Correct, want)
+		}
+		if resp.ComponentDefinitions["en"] == "" {
+			t.Errorf("%s: no component_definitions", mode)
+		}
+	}
+}
+
+// A mix-up is stored after the answer: an answer that was not saved leaves no
+// mix-up, and the second try counts it once (issue #705).
+func TestQuizAnswer_FailedSaveStoresNoMixUp(t *testing.T) {
+	s := openTestDB(t)
+	r := newRouter(s)
+	id := seedWord(t, s, "角", "jiǎo", []string{"corner"})
+	markWordTrained(t, s, seedWord(t, s, "脚", "jiǎo", []string{"foot"}))
+	mixUps := func() []models.ConfusionDetail {
+		t.Helper()
+		var items []models.ConfusionDetail
+		decodeJSON(t, do(t, r, "GET", "/api/mismatches", nil), &items)
+		return items
+	}
+	body := models.AnswerRequest{WordID: id, Mode: models.ModeVoiceToTransl, Answer: "foot", Langs: []string{"en"}}
+
+	failWrite(t, s, "INSERT ON daily_stats")
+	if rec := do(t, r, "POST", "/api/quiz/answer", body); rec.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want 500 (body: %s)", rec.Code, rec.Body)
+	}
+	if items := mixUps(); len(items) != 0 {
+		t.Errorf("a failed answer stored the mix-up %+v", items)
+	}
+
+	allowWrite(t, s)
+	resp := postAnswer(t, r, id, body.Mode, body.Answer, "en")
+	if resp.ConfusedWith == nil || resp.ConfusedWith.Count != 1 || !resp.Homophone {
+		t.Errorf("second try: confused_with = %+v, homophone = %v, want count 1 and a homophone", resp.ConfusedWith, resp.Homophone)
+	}
+	if items := mixUps(); len(items) != 1 {
+		t.Errorf("mix-ups after the second try = %+v, want one", items)
 	}
 }

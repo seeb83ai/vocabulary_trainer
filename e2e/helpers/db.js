@@ -99,17 +99,19 @@ const WORD_ID_BY_EMAIL_AND_TEXT = `(SELECT w.id FROM words w JOIN users u ON u.i
  * @param {string} email
  * @param {string} zhText
  * @param {number} consecutiveLapses
+ * @param {number} [totalCorrect]
+ * @param {number} [totalAttempts]
  */
-export function seedReviewWord(email, zhText, consecutiveLapses) {
+export function seedReviewWord(email, zhText, consecutiveLapses, totalCorrect = 2, totalAttempts = 6) {
   const db = new DatabaseSync(getDbPath());
   try {
     db.exec('PRAGMA busy_timeout = 5000');
     const res = db.prepare(`
-      UPDATE sm2_progress SET learning_new_word = 0, repetitions = 2, interval_days = 3, total_attempts = 6,
-        total_correct = 2, first_seen_at = datetime('now', '-10 days'), last_attempt_at = datetime('now', '-1 day'),
+      UPDATE sm2_progress SET learning_new_word = 0, repetitions = 2, interval_days = 3, total_attempts = ?,
+        total_correct = ?, first_seen_at = datetime('now', '-10 days'), last_attempt_at = datetime('now', '-1 day'),
         due_date = datetime('now', '-1 hour'), lapses = ?, consecutive_lapses = ?
       WHERE word_id = ${WORD_ID_BY_EMAIL_AND_TEXT}
-    `).run(consecutiveLapses, consecutiveLapses, email, zhText);
+    `).run(totalAttempts, totalCorrect, consecutiveLapses, consecutiveLapses, email, zhText);
     if (res.changes !== 1) throw new Error(`seedReviewWord: no word ${zhText} for ${email}`);
   } finally {
     db.close();
@@ -222,6 +224,26 @@ export function seedDueComponent(email, character, definition, dueOffset = '-1 m
 }
 
 /**
+ * Add a character to the hanzi decomposition data, as import-hanzi and
+ * fill-hanzi-translations would.
+ * @param {string} character
+ * @param {{en: string, de?: string, pinyin?: string, decomposition?: string}} data
+ */
+export function seedHanzi(character, { en, de, pinyin, decomposition }) {
+  const db = new DatabaseSync(getDbPath());
+  try {
+    db.exec('PRAGMA busy_timeout = 5000');
+    db.prepare('INSERT INTO hanzi_decomposition (character, definition, pinyin, decomposition) VALUES (?, ?, ?, ?)')
+      .run(character, en, pinyin ? JSON.stringify([pinyin]) : null, decomposition || null);
+    const insert = db.prepare('INSERT INTO hanzi_decomposition_translation (character, lang, definition) VALUES (?, ?, ?)');
+    insert.run(character, 'EN', en);
+    if (de) insert.run(character, 'DE', de);
+  } finally {
+    db.close();
+  }
+}
+
+/**
  * Add a dictionary entry (cedict_entries), as import-cedict would.
  * @param {string} simplified
  * @param {string} lang 'en' or 'de'
@@ -234,6 +256,26 @@ export function seedCedictEntry(simplified, lang, pinyin, definition) {
     db.exec('PRAGMA busy_timeout = 5000');
     db.prepare('INSERT INTO cedict_entries (simplified, lang, pinyin, definition) VALUES (?, ?, ?, ?)')
       .run(simplified, lang, pinyin, definition);
+  } finally {
+    db.close();
+  }
+}
+
+/**
+ * Give the user blank mnemonic library rows for one syllable (actor, location,
+ * tone room). The migrations create these rows only for user 2.
+ * @param {string} email
+ * @param {{initial: string, category: string, final: string, tone: number}} syllable
+ */
+export function seedBlankMnemonicLibrary(email, { initial, category, final, tone }) {
+  const db = new DatabaseSync(getDbPath());
+  try {
+    db.exec('PRAGMA busy_timeout = 5000');
+    const userRow = db.prepare('SELECT id FROM users WHERE email = ?').get(email);
+    if (!userRow) throw new Error(`seedBlankMnemonicLibrary: no user found for email ${email}`);
+    db.prepare('INSERT INTO hmm_actors (user_id, initial, category) VALUES (?, ?, ?)').run(userRow.id, initial, category);
+    db.prepare('INSERT INTO hmm_locations (user_id, final_key) VALUES (?, ?)').run(userRow.id, final);
+    db.prepare('INSERT INTO hmm_tone_rooms (user_id, tone) VALUES (?, ?)').run(userRow.id, tone);
   } finally {
     db.close();
   }
