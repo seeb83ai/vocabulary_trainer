@@ -172,6 +172,8 @@ test.describe('Mnemonics – scene builder of a word and of a component', () => 
 });
 
 test.describe('Mnemonics – scene generation button', () => {
+  // An own user: the quiz specs check the cards of the shared user.
+  test.use({ storageState: { cookies: [], origins: [] } });
   const button = '#hmm-llm-generate-btn';
   for (const { name, config, state } of [
     { name: 'own key, no LLM on the server', config: { llm_configured: false, llm_available: true }, state: 'enabled' },
@@ -179,14 +181,17 @@ test.describe('Mnemonics – scene generation button', () => {
     { name: 'no LLM', config: { llm_configured: false, llm_available: false }, state: 'hidden' },
   ]) {
     test(`${name}: ${state}`, async ({ page }) => {
+      const email = `e2e-generate-${Date.now()}-${Math.floor(Math.random() * 1e6)}@test.local`;
+      const regRes = await page.request.post('/api/register', { data: { email, password: 'E2eGenerate123!' } });
+      expect(regRes.ok()).toBeTruthy();
       const wordRes = await page.request.post('/api/words', {
         data: { zh_text: '雷', pinyin: 'léi', translations: { en: ['thunder'] }, tags: [], start_training: true },
       });
-      expect([201, 409]).toContain(wordRes.status());
+      expect(wordRes.ok()).toBeTruthy();
       await page.route('**/api/config', r => r.fulfill({ json: config }));
 
       await page.goto('/vocab');
-      await page.locator('#words-tbody .vb-row', { hasText: '雷' }).first().click();
+      await page.locator('#words-tbody .vb-row', { hasText: '雷' }).click();
       const configRead = page.waitForResponse('**/api/config');
       await page.locator('#hmm-builder-toggle').click();
       await expect(page.locator('#hmm-llm-prompt-btn')).toBeVisible({ timeout: 10_000 });
