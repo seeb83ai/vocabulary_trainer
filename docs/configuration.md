@@ -138,6 +138,8 @@ DEEPL_TARGET_LANGUAGE=de   # any DeepL language code; default: en
 DEEPL_API_BASE_URL=        # override the DeepL API base (tests); default https://api(-free).deepl.com/v2/translate
 ```
 
+The server uses `DEEPL_API_KEY` only for plus and admin accounts. Other users need a personal DeepL key (**Settings → API keys**). A personal key is always used before the server key. The same rule applies to the scene builder, which gets the meaning of the characters of a word from DeepL when the dictionary has none. Without access, the builder shows the English meaning or no meaning.
+
 The app supports both free-tier (`:fx`) and pro API keys automatically. It generates pinyin server-side, using [go-pinyin](https://github.com/mozillazg/go-pinyin). The API key never reaches the browser. The backend proxies all DeepL calls.
 
 ## In-app issue reporting (GitHub)
@@ -161,7 +163,7 @@ The token must be a fine-grained PAT, scoped to the single target repository, wi
 
 ## LLM scene and sentence generation
 
-The Hanzi Movie Method scene builder can call an LLM to generate mnemonic scenes automatically. The same configuration enables **Generate sentences** in Vocabulary and new texts on the **Reading** page. The LLM writes the scene in the primary language of the user (**Settings → Languages**). Set one of the following provider configurations to enable the **Generate scene** button:
+The Hanzi Movie Method scene builder can call an LLM to generate mnemonic scenes automatically. The same configuration enables **Generate sentences** in Vocabulary and new texts on the **Reading** page. The server uses its LLM key only for plus and admin accounts. Other users need a personal LLM key (**Settings → API keys**). The LLM writes the scene in the primary language of the user (**Settings → Languages**). Set one of the following provider configurations to enable the **Generate scene** button:
 
 **Cloud providers** (one key is enough):
 

@@ -71,7 +71,7 @@ All routes are registered in `service/handlers/routes.go`. `go test` checks that
 | `GET` | `/api/tags` | List all tag names (alphabetically) |
 | `GET` | `/api/tags/details` | List your tags with their description and importable flag |
 | `PUT` | `/api/tags/{name}` | Set the `description` and the `importable` flag of a tag |
-| `GET` | `/api/config` | Frontend feature flags (`deepl_enabled`, etc.) |
+| `GET` | `/api/config` | Frontend feature flags for DeepL and the LLM: `*_configured` (the server has a key), `*_available` (you may use it: you have a personal key, or a plus or admin account and the server has a key), `user_*_key_set` |
 | `POST` | `/api/translate` | Translate text: free local CC-CEDICT/HanDeDict lookup first (zh→translation direction only), then DeepL fallback + generate pinyin (DeepL only available when `DEEPL_API_KEY` is set) |
 | `POST` | `/api/pinyin` | Generate the pinyin of a Chinese text: `{zh_text}` → `{pinyin}` |
 | `POST` | `/api/chinese-forms` | `{zh_text}` → `{simplified, traditional}`: the simplified and the traditional form of a text typed in either script, from CC-CEDICT/HanDeDict (char by char when the word is not in the dictionaries; no LLM) |
