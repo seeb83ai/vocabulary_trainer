@@ -260,6 +260,7 @@ individual rows in `schema_migrations` on first run after the upgrade.
 |---|---|
 | `service/handlers/words.go` | CRUD + `AddTranslation` handler, shared `writeJSON`/`writeError`/`parseID` |
 | `service/handlers/quiz.go` | `QuizHandler`, `Next`, `Answer`, `Skip`, `Acknowledge`, `Advance`, `FlagDifficult` |
+| `service/handlers/quiz_judge.go` | `loadQuestion` — the word, settings, languages and correct texts of an answer, for `Answer` and `AcceptCorrect`. `judgeAnswer` — correct or not, mix-up, homophone, shared meaning, pinyin of the typed word (reads only, before the save). `saveMixUp` (after the save) |
 | `service/handlers/quiz_translation_filter.go` | `loadTranslationsForCard`, `filterTranslationsForDisplay` — hides low-rank translations on quiz cards per user settings |
 | `service/handlers/quiz_stats.go` | `DailyStats`, `WordStats`, `Stats`, `DueDateDistribution` |
 | `service/handlers/quiz_matchgame.go` | `MatchGame`, `MatchAnswer` handlers |
@@ -360,11 +361,11 @@ individual rows in `schema_migrations` on first run after the upgrade.
 | `e2e/difficult-words.spec.js` | Browser tests: difficult-words drill from the success overlay, an accepted answer on the mix-up screen in the drill keeps the errors of normal answers |
 | `e2e/skip-after-wrong.spec.js` | Browser tests: *Skip for today* on the wrong-answer screen after 3 wrong answers in a row on a card; a correct or accepted answer resets the count |
 | `e2e/flag-review.spec.js` | Browser tests: *Flag for review* on the result screen shows a flag set before and removes it on a second click |
-| `e2e/leech.spec.js` | Browser tests: leech warning on the wrong-answer screen (keep training, back to unseen), leech threshold setting |
+| `e2e/leech.spec.js` | Browser tests: leech warning on the wrong-answer screen (keep training, back to unseen), no warning after the right word is typed on a homophone or same-meaning screen, leech threshold setting |
 | `e2e/new-word-pause.spec.js` | Browser tests: new words paused by the lapsed-words baseline and by a bad session today (accuracy baseline), lapsed baseline setting, the reason on the all-done screen in place of *Introduce new words* (issue #703) |
 | `e2e/vocab-lapsed.spec.js` | Browser tests: Vocabulary *Failed last review* chip and reset from the edit sheet |
 | `e2e/tag-groups.spec.js` | Browser tests: tag groups (OR in a group, AND between groups) in the Train session sheet and the Vocabulary filter, ⓘ explanation next to every tag field, phone layout |
-| `e2e/voice-to-zh.spec.js` | Browser tests: Voice → Chinese card, homophone screen with retype, skip with "voice not available" asks the same word in the fallback mode (both voice modes), Settings range row |
+| `e2e/voice-to-zh.spec.js` | Browser tests: Voice → Chinese card, homophone screen with retype, status row after it, skip with "voice not available" asks the same word in the fallback mode (both voice modes), Settings range row |
 | `e2e/answer-buckets.spec.js` | Browser tests: answer and help buckets from pinyin seen/tapped and sound played/pressed, autoplay (and autoplay blocked by blurred pinyin), accept-correct removes the error |
 | `e2e/request-guards.spec.js` | Browser tests: one request per double tap (Train, Vocabulary Save, Add prop, demo), newest result wins after fast filter/search changes (Train, Vocabulary, Stats, Pinyin), settings saves kept in order, timeouts with a fake clock (toast, error card, slow-call timeout, registration) |
 | `e2e/sentences.spec.js` | Browser tests: Vocabulary → Generate sentences (tag selection, focus words and even coverage, pick and add with a `_s` tag, no-LLM hint, phone layout); LLM endpoint mocked |
@@ -375,7 +376,7 @@ individual rows in `schema_migrations` on first run after the upgrade.
 | `e2e/answer-audio.spec.js` | Browser tests: 🔊 button next to a wrong Chinese answer that is not a vocabulary word (`/api/audio/text`), no button for a Latin answer (issue #638) |
 | `e2e/submitted-answer.spec.js` | Browser tests: the result screen shows the answer the server checked (`your_answer`), not text typed while the answer is checked (component card, word card, landing-page demo) |
 | `e2e/word-is-component.spec.js` | Browser tests: a character that is a word and a component is trained only as the word, the word accepts the component definitions, *More info* shows the component meanings (issue #651) |
-| `e2e/traditional.spec.js` | Browser tests: traditional form in the Vocabulary list (reference, own word char by char, more than one form), edit in the sheet, reset to library; *Show Traditional Chinese* setting (new-word card, Chinese prompt, result, no hint before a to-Chinese answer, Mismatches, disabled without dictionary data); traditional input (on/off) and the traditional block in the character breakdown |
+| `e2e/traditional.spec.js` | Browser tests: traditional form in the Vocabulary list (reference, own word char by char, more than one form), edit in the sheet, reset to library; *Show Traditional Chinese* setting (new-word card, Chinese prompt, result, skip screen, no hint before a to-Chinese answer, Mismatches, disabled without dictionary data); traditional input (on/off) and the traditional block in the character breakdown |
 | `e2e/char-breakdown.spec.js` | Browser tests: the character breakdown shows the pinyin of each character (issue #693) |
 | `e2e/gloss-hanzi.spec.js` | Browser tests: a gloss with Chinese characters (`warum (siehe 为什么)`) is not the To-Chinese prompt, and the *Also* line removes its hanzi parts (issue #679) |
 | `e2e/mismatches.spec.js` | Browser tests: component-vs-word mismatch detection UI, mismatches page rendering |
@@ -394,6 +395,7 @@ individual rows in `schema_migrations` on first run after the upgrade.
 | `service/sm2/testdata/tier_cases.json` | Cases for Go and Vitest: `ClassifyTier` and `wordTier` |
 | `service/sm2/testdata/answer_cases.json` | Cases for Go and Vitest: `NormalizeAnswer`/`ExpandVariants`/`CheckAnswer` and `normalizeAnswer`/`expandVariants`/`isTransCorrect` |
 | `service/handlers/testdata/hanzi_text_cases.json` | Cases for Go and Vitest: `stripHanziParts`, noise glosses, `isSpeakableZh` |
+| `service/models/testdata/zh_answer_mode_cases.json` | Cases for Go and Vitest: `IsZhAnswerMode` and `isZhAnswerMode` |
 | `service/db/testdata/tag_group_cases.json`, `service/db/testdata/coverage_cases.json` | Cases for Go and Vitest: `tagGroupKey`, component coverage selection |
 
 ### Deployment

@@ -16,6 +16,22 @@ const (
 	ModeVoiceToZh         = "voice_to_zh"           // audio-only prompt; user types the hanzi
 )
 
+// IsAnswerMode reports whether the server accepts a word answer in this mode.
+// A mask_pinyin card is sent to the client as transl_to_zh, so it is not one.
+func IsAnswerMode(mode string) bool {
+	switch mode {
+	case ModeTranslToZh, ModeZhToTransl, ModeZhPinyinToTransl, ModeZhToTranslNoSound, ModeVoiceToTransl, ModeVoiceToZh:
+		return true
+	}
+	return false
+}
+
+// IsZhAnswerMode reports whether the user types the hanzi in this answer mode.
+// Mirrors isZhAnswerMode in frontend/train-answer.js.
+func IsZhAnswerMode(mode string) bool {
+	return mode == ModeTranslToZh || mode == ModeVoiceToZh
+}
+
 // UserSettings holds per-user configuration stored in user_settings.
 type UserSettings struct {
 	PrimaryLang                 string `json:"primary_lang"`
@@ -618,6 +634,7 @@ type ComponentAnswerRequest struct {
 type SkipRevealResponse struct {
 	ZhText            string              `json:"zh_text,omitempty"`
 	Pinyin            *string             `json:"pinyin,omitempty"`
+	Traditional       string              `json:"traditional,omitempty"` // see QuizCard.Traditional
 	Translations      map[string][]string `json:"translations,omitempty"`
 	TranslationsExtra map[string][]string `json:"translations_extra,omitempty"`
 	CorrectAnswers    map[string]string   `json:"correct_answers,omitempty"`

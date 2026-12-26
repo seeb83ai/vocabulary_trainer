@@ -54,8 +54,8 @@ func (s *Store) DetectConfusion(ctx context.Context, userID, zhWordID int64, ans
 		return 0, false, nil
 	}
 
-	switch mode {
-	case models.ModeZhToTransl, models.ModeZhPinyinToTransl, models.ModeZhToTranslNoSound, models.ModeVoiceToTransl:
+	switch {
+	case models.IsAnswerMode(mode) && !models.IsZhAnswerMode(mode):
 		// Fetch all translation words for the user across ALL languages (excluding
 		// translations of the word being quizzed), then match in Go using ExpandVariants.
 		// Language-agnostic: when transl_to_zh has no translations in the selected lang
@@ -102,7 +102,7 @@ func (s *Store) DetectConfusion(ctx context.Context, userID, zhWordID int64, ans
 		}
 		return otherSoundID, otherSoundID != 0, nil
 
-	case models.ModeTranslToZh, models.ModeVoiceToZh:
+	case models.IsZhAnswerMode(mode):
 		// First: find a ZH word whose text matches the answer (user typed Chinese).
 		var confusedWithID int64
 		err := s.db.QueryRowContext(ctx, `
