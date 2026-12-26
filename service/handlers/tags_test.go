@@ -60,7 +60,7 @@ func TestTagDetails_DoesNotReturnOtherUserTags(t *testing.T) {
 	}
 }
 
-func TestTagUpdate_SetsDescriptionAndImportable(t *testing.T) {
+func TestTagUpdate_SetsDescription(t *testing.T) {
 	s := openTestDB(t)
 	seedWordFull(t, s, 2, "你好", "nǐ hǎo", []string{"hello"}, nil, []string{"hsk1"})
 
@@ -83,8 +83,8 @@ func TestTagUpdate_SetsDescriptionAndImportable(t *testing.T) {
 	if tags[0].Description != "HSK level 1 words" {
 		t.Errorf("expected description 'HSK level 1 words', got %q", tags[0].Description)
 	}
-	if tags[0].Importable {
-		t.Errorf("expected importable=false after update")
+	if !tags[0].Importable {
+		t.Errorf("only the library user can change importable")
 	}
 }
 

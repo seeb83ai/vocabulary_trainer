@@ -546,6 +546,7 @@ type TagDetail struct {
 	Name           string   `json:"name"`
 	Description    string   `json:"description"`
 	Importable     bool     `json:"importable"`
+	Library        bool     `json:"library,omitempty"` // a tag of the library user, who can change Importable
 	AvailableLangs []string `json:"available_langs,omitempty"`
 	WordCount      int      `json:"word_count,omitempty"`
 }

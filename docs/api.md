@@ -69,8 +69,8 @@ All routes are registered in `service/handlers/routes.go`. `go test` checks that
 | `GET` | `/api/audio/text` | Serve cached MP3 for Chinese text (`zh` query param) that is not a word, for example a wrong typed answer (generated on demand). The text must have only Chinese characters and sentence punctuation, and a maximum of 40 characters, else `400`. Files stored as `t_{sha256}.mp3` |
 | `GET` | `/api/hmm/breakdown` | Hanzi Movie Method breakdown (actor/location/room/props) for a word |
 | `GET` | `/api/tags` | List all tag names (alphabetically) |
-| `GET` | `/api/tags/details` | List your tags with their description and importable flag |
-| `PUT` | `/api/tags/{name}` | Set the `description` and the `importable` flag of a tag |
+| `GET` | `/api/tags/details` | List your tags with your description (without one, the description of the library list). `library` is `true` for the shared library user, and only then `importable` has a meaning |
+| `PUT` | `/api/tags/{name}` | Set your `description` of a tag. Other users do not see it. The shared library user sets the description of the import list and its `importable` flag. For other users the server ignores `importable` |
 | `GET` | `/api/config` | Frontend feature flags (`deepl_enabled`, etc.) |
 | `POST` | `/api/translate` | Translate text: free local CC-CEDICT/HanDeDict lookup first (zh→translation direction only), then DeepL fallback + generate pinyin (DeepL only available when `DEEPL_API_KEY` is set) |
 | `POST` | `/api/pinyin` | Generate the pinyin of a Chinese text: `{zh_text}` → `{pinyin}` |
