@@ -496,12 +496,61 @@ func TestWordRequiredComponents_DedupsRepeatedCharacter(t *testing.T) {
 	seedHanziDef(t, s, "女", "woman; female")
 	seedHanziDef(t, s, "马", "horse")
 
-	comps, err := wordRequiredComponents(ctx, s.db, "妈妈")
+	comps, err := wordRequiredComponents(ctx, s.db, 2, "妈妈")
 	if err != nil {
 		t.Fatalf("wordRequiredComponents: %v", err)
 	}
 	if len(comps) != 1 || comps[0] != "女" {
 		t.Errorf("want [女] (deduped across repeated 妈, phonetic 马 excluded), got %v", comps)
+	}
+}
+
+// The components of a new word and the coverage follow the decomposition that
+// this user typed in the scene builder.
+func TestComponents_EditOfUser(t *testing.T) {
+	s := openTestDB(t)
+	ctx := context.Background()
+	other, err := s.CreateUser(ctx, "other@example.com", "x", "tok", time.Now().Add(time.Hour))
+	if err != nil {
+		t.Fatalf("CreateUser: %v", err)
+	}
+	seedHanziFull(t, s, "明", "bright", "⿰日？", `{"type":"ideographic"}`, "日", "")
+	for _, ch := range []string{"日", "目"} {
+		seedHanziDef(t, s, ch, "def "+ch)
+	}
+	saveUserDecomposition(t, s, 2, "明", "⿰目？")
+
+	for _, tc := range []struct {
+		userID int64
+		want   string
+	}{
+		{2, "目"},
+		{other, "日"},
+	} {
+		// With a coverage target, the save also reads the components of all words
+		// of the user.
+		setComponentThreshold(t, s, tc.userID, 100)
+		if _, err := s.CreateWord(ctx, tc.userID, models.CreateWordRequest{
+			ZhText: "明", Translations: map[string][]string{"en": {"bright"}}, StartTraining: true,
+		}); err != nil {
+			t.Fatalf("CreateWord: %v", err)
+		}
+		var got string
+		if err := s.db.QueryRow(`SELECT COALESCE(GROUP_CONCAT(character), '') FROM component_progress WHERE user_id = ?`,
+			tc.userID).Scan(&got); err != nil {
+			t.Fatalf("component_progress: %v", err)
+		}
+		if got != tc.want {
+			t.Errorf("user %d: components in training = %q, want %q", tc.userID, got, tc.want)
+		}
+
+		coverage, _, _, _, err := s.GetComponentCoverage(ctx, tc.userID)
+		if err != nil {
+			t.Fatalf("GetComponentCoverage: %v", err)
+		}
+		if len(coverage) != 1 || coverage[0].Character != tc.want {
+			t.Errorf("user %d: coverage = %v, want %s", tc.userID, coverage, tc.want)
+		}
 	}
 }
 

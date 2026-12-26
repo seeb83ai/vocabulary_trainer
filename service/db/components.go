@@ -39,54 +39,63 @@ type querier interface {
 
 // wordRequiredComponents returns the deduped set of qualifying component
 // characters for zhText: the direct sub-parts of each Han character's
-// hanzi_decomposition, filtered by shouldKeepComponent (etymology label, with
-// pinyin similarity fallback) and requiring the component to have its own
-// non-empty dictionary definition. This is the same one-level "character
-// breakdown" rule GetHanziDecomposition and train.js use to decide what's
-// shown to a learner.
-func wordRequiredComponents(ctx context.Context, q querier, zhText string) ([]string, error) {
-	seen := make(map[string]bool)
-	var out []string
-	for _, r := range []rune(zhText) {
-		if !unicode.Is(unicode.Han, r) {
-			continue
+// decomposition as the user sees it (hanziRows), filtered by
+// shouldKeepComponent (etymology label, with pinyin similarity fallback) and
+// requiring the component to have its own non-empty dictionary definition.
+// This is the same one-level "character breakdown" rule GetHanziDecomposition
+// and train.js use to decide what's shown to a learner.
+func wordRequiredComponents(ctx context.Context, q querier, userID int64, zhText string) ([]string, error) {
+	components, err := requiredComponents(ctx, q, userID, []string{zhText})
+	if err != nil {
+		return nil, err
+	}
+	return components[0], nil
+}
+
+// requiredComponents returns the wordRequiredComponents of each text. It needs
+// two queries, also for the whole vocabulary of a user.
+func requiredComponents(ctx context.Context, q querier, userID int64, zhTexts []string) ([][]string, error) {
+	var han []rune
+	for _, text := range zhTexts {
+		for _, r := range text {
+			if unicode.Is(unicode.Han, r) {
+				han = append(han, r)
+			}
 		}
-		var decomp, etymology, radical, parentPinyin sql.NullString
-		err := q.QueryRowContext(ctx,
-			`SELECT decomposition, etymology, radical, pinyin FROM hanzi_decomposition WHERE character = ?`,
-			string(r),
-		).Scan(&decomp, &etymology, &radical, &parentPinyin)
-		if err == sql.ErrNoRows || !decomp.Valid || decomp.String == "" {
-			continue
-		}
-		if err != nil {
-			return nil, fmt.Errorf("decomp lookup %q: %w", string(r), err)
-		}
-		parentPy := parsePinyinJSON(parentPinyin.String)
-		for _, comp := range extractComponents(decomp.String) {
-			compStr := string(comp)
-			if seen[compStr] {
+	}
+	parents, err := hanziRows(ctx, q, userID, han)
+	if err != nil {
+		return nil, err
+	}
+	var compRunes []rune
+	for _, p := range parents {
+		compRunes = append(compRunes, extractComponents(p.decomposition.String)...)
+	}
+	comps, err := hanziRows(ctx, q, userID, compRunes)
+	if err != nil {
+		return nil, err
+	}
+
+	out := make([][]string, len(zhTexts))
+	for i, text := range zhTexts {
+		seen := make(map[string]bool)
+		for _, r := range text {
+			parent, ok := parents[string(r)]
+			if !ok {
 				continue
 			}
-			var def, compPinyin sql.NullString
-			err := q.QueryRowContext(ctx,
-				`SELECT definition, pinyin FROM hanzi_decomposition WHERE character = ?`,
-				compStr,
-			).Scan(&def, &compPinyin)
-			if err == sql.ErrNoRows {
-				continue
+			parentPy := parsePinyinJSON(parent.pinyin.String)
+			for _, comp := range extractComponents(parent.decomposition.String) {
+				compStr := string(comp)
+				if seen[compStr] || comps[compStr].definition.String == "" {
+					continue
+				}
+				if !shouldKeepComponent(r, comp, parent.etymology.String, parent.radical.String, parentPy, parsePinyinJSON(comps[compStr].pinyin.String)) {
+					continue
+				}
+				seen[compStr] = true
+				out[i] = append(out[i], compStr)
 			}
-			if err != nil {
-				return nil, fmt.Errorf("component def lookup %q: %w", compStr, err)
-			}
-			if !def.Valid || def.String == "" {
-				continue
-			}
-			if !shouldKeepComponent(r, comp, etymology.String, radical.String, parentPy, parsePinyinJSON(compPinyin.String)) {
-				continue
-			}
-			seen[compStr] = true
-			out = append(out, compStr)
 		}
 	}
 	return out, nil
@@ -140,15 +149,20 @@ func componentWordSets(ctx context.Context, q querier, userID int64) (wordSets m
 		return nil, nil, 0, fmt.Errorf("list zh words rows: %w", err)
 	}
 
+	texts := make([]string, len(words))
+	for i, wd := range words {
+		texts[i] = wd.text
+	}
+	components, err := requiredComponents(ctx, q, userID, texts)
+	if err != nil {
+		return nil, nil, 0, err
+	}
+
 	wordSets = make(map[string]map[int64]bool)
 	wordComponentCounts = make(map[int64]int, len(words))
-	for _, wd := range words {
-		components, err := wordRequiredComponents(ctx, q, wd.text)
-		if err != nil {
-			return nil, nil, 0, err
-		}
-		wordComponentCounts[wd.id] = len(components)
-		for _, c := range components {
+	for i, wd := range words {
+		wordComponentCounts[wd.id] = len(components[i])
+		for _, c := range components[i] {
 			if wordSets[c] == nil {
 				wordSets[c] = make(map[int64]bool)
 			}
@@ -231,7 +245,7 @@ func selectComponentsForCoverage(wordSets map[string]map[int64]bool, wordCompone
 
 func initComponentsForWord(ctx context.Context, q querier, userID int64, zhText string, dueDate time.Time) error {
 	dueDateStr := dueDate.UTC().Format("2006-01-02 15:04:05")
-	components, err := wordRequiredComponents(ctx, q, zhText)
+	components, err := wordRequiredComponents(ctx, q, userID, zhText)
 	if err != nil {
 		return err
 	}

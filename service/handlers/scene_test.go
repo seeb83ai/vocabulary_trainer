@@ -91,18 +91,102 @@ func TestScene_SaveAndContext(t *testing.T) {
 	}
 }
 
-// The decomposition that the user types in the builder is saved for both.
-func TestScene_SaveDecomposition(t *testing.T) {
+// decomposed returns the decomposition of 班 that the scene builder shows, and
+// checks that the character breakdown has the same one.
+func decomposed(t *testing.T, r http.Handler) string {
+	t.Helper()
+	var chars []models.HanziDecomposition
+	rec := do(t, r, http.MethodGet, "/api/hanzi/decompose?chars=班", nil)
+	decodeJSON(t, rec, &chars)
+	if len(chars) != 1 {
+		t.Fatalf("decompose: want 1 character, got %s", rec.Body.String())
+	}
+	got := sceneContext(t, r, "/api/components/班").Decomposition
+	if chars[0].Decomposition != got {
+		t.Errorf("breakdown has %q, scene builder has %q", chars[0].Decomposition, got)
+	}
+	return got
+}
+
+func saveDecomposition(t *testing.T, r http.Handler, path, decomposition string) {
+	t.Helper()
+	if rec := do(t, r, http.MethodPut, path+"/hmm", map[string]any{"decomposition": decomposition}); rec.Code != http.StatusOK {
+		t.Fatalf("save: want 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+}
+
+// The decomposition that the user types in the builder is saved for both, but
+// no other user sees it.
+func TestIsolation_SceneDecomposition(t *testing.T) {
 	s := openTestDB(t)
 	wordPath, componentPath := seedSceneChar(t, s)
-	r := sceneRouter(s, 2, nil)
+	owner := sceneRouter(s, 2, nil)
+	other := sceneRouter(s, 1, nil)
 	for i, path := range []string{wordPath, componentPath} {
 		want := []string{"⿰王王", "⿰王刂"}[i]
-		if rec := do(t, r, http.MethodPut, path+"/hmm", map[string]any{"decomposition": want}); rec.Code != http.StatusOK {
-			t.Fatalf("save: want 200, got %d: %s", rec.Code, rec.Body.String())
+		saveDecomposition(t, owner, path, want)
+		if got := decomposed(t, owner); got != want {
+			t.Errorf("owner: decomposition = %q, want %q", got, want)
 		}
-		if got, _ := s.GetHanziDecompositionString(context.Background(), "班"); got != want {
-			t.Errorf("decomposition = %q, want %q", got, want)
+		if got := decomposed(t, other); got != "⿲王刂王" {
+			t.Errorf("other user: decomposition = %q, want the one of the dataset", got)
+		}
+	}
+
+	saveDecomposition(t, other, componentPath, "⿰刂刂")
+	if got := decomposed(t, owner); got != "⿰王刂" {
+		t.Errorf("owner after the edit of the other user: decomposition = %q", got)
+	}
+}
+
+// The builder sends the decomposition with each save. Only a changed one is an
+// edit, so a user without an edit gets a new version of the dataset.
+func TestScene_DecompositionOfDatasetIsNoEdit(t *testing.T) {
+	s := openTestDB(t)
+	_, path := seedSceneChar(t, s)
+	r := sceneRouter(s, 2, nil)
+	dataset := func(decomposition string) {
+		t.Helper()
+		if err := s.SeedHanziDecompositionWithDecompForTest(context.Background(), "班", "class", decomposition); err != nil {
+			t.Fatalf("seed decomposition: %v", err)
+		}
+	}
+
+	saveDecomposition(t, r, path, "⿲王刂王")
+	dataset("⿰王王")
+	if got := decomposed(t, r); got != "⿰王王" {
+		t.Errorf("unchanged field: decomposition = %q, want the new dataset", got)
+	}
+
+	saveDecomposition(t, r, path, "⿰王刂")
+	saveDecomposition(t, r, path, "") // an empty field changes nothing
+	if got := decomposed(t, r); got != "⿰王刂" {
+		t.Errorf("edit: decomposition = %q, want ⿰王刂", got)
+	}
+	saveDecomposition(t, r, path, "⿰王王")
+	dataset("⿲王刂王")
+	if got := decomposed(t, r); got != "⿲王刂王" {
+		t.Errorf("edit set back: decomposition = %q, want the new dataset", got)
+	}
+}
+
+// The builder has no decomposition field for a word with more than one
+// character. A decomposition in the request is ignored.
+func TestScene_MultiCharWordStoresNoDecomposition(t *testing.T) {
+	s := openTestDB(t)
+	seedSceneChar(t, s)
+	id := seedWordForUser(t, s, 2, "班王", "bān wáng", []string{"test"})
+	saveDecomposition(t, sceneRouter(s, 2, nil), fmt.Sprintf("/api/words/%d", id), "⿰班王")
+	for _, query := range []string{
+		`DELETE FROM hanzi_decomposition WHERE character = '班王'`,
+		`DELETE FROM user_hanzi_decomposition`,
+	} {
+		res, err := s.ExecForTest(query)
+		if err != nil {
+			t.Fatalf("%s: %v", query, err)
+		}
+		if n, _ := res.RowsAffected(); n != 0 {
+			t.Errorf("%s: want no row, got %d", query, n)
 		}
 	}
 }
