@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"testing"
 	"vocabulary_trainer/models"
 )
@@ -64,8 +65,8 @@ func TestGetHMMProgress_RoundTrip(t *testing.T) {
 	prog.TotalAttempts = 4
 	prog.Learning = false
 
-	if err := store.UpdateHMMProgress(context.Background(), *prog); err != nil {
-		t.Fatalf("UpdateHMMProgress: %v", err)
+	if err := updateHMMProgress(context.Background(), store.db, *prog); err != nil {
+		t.Fatalf("updateHMMProgress: %v", err)
 	}
 
 	// Read back
@@ -81,6 +82,45 @@ func TestGetHMMProgress_RoundTrip(t *testing.T) {
 	}
 	if got.Learning {
 		t.Error("Learning should be false")
+	}
+}
+
+// A mnemonic answer saves the progress and the statistics. The third correct
+// answer in a row ends the learning phase and resets the counters to 3 of 3.
+func TestRecordHMMAnswer_SavesAnswer(t *testing.T) {
+	store := openTestDB(t)
+	seedHMMLibrary(t, store)
+	ctx := answerCtx(t)
+
+	for i, correct := range []bool{false, true, true, true} {
+		prev, updated, err := store.RecordHMMAnswer(ctx, testUserID, "actor", "b", correct)
+		if err != nil {
+			t.Fatalf("answer %d: %v", i+1, err)
+		}
+		if prev.TotalAttempts != i || !prev.LearningNewWord || updated.LearningNewWord != (i < 3) {
+			t.Errorf("answer %d: got %+v -> %+v", i+1, prev, updated)
+		}
+		saved, err := store.GetHMMProgress(ctx, testUserID, "actor", "b")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if saved.TotalAttempts != updated.TotalAttempts || saved.TotalCorrect != updated.TotalCorrect ||
+			saved.Repetitions != updated.Repetitions || saved.Learning != updated.LearningNewWord {
+			t.Errorf("answer %d: saved %+v, returned %+v", i+1, saved, updated)
+		}
+	}
+	if correct, wrong := todayStats(t, store, "hmm_stats"); correct != 3 || wrong != 1 {
+		t.Errorf("statistics = %d correct, %d wrong, want 3 and 1", correct, wrong)
+	}
+}
+
+func TestRecordHMMAnswer_NoProgress(t *testing.T) {
+	store := openTestDB(t)
+	if _, _, err := store.RecordHMMAnswer(answerCtx(t), testUserID, "actor", "unknown", true); !errors.Is(err, sql.ErrNoRows) {
+		t.Errorf("err = %v, want sql.ErrNoRows", err)
+	}
+	if correct, wrong := todayStats(t, store, "hmm_stats"); correct != 0 || wrong != 0 {
+		t.Errorf("statistics = %d correct, %d wrong, want none", correct, wrong)
 	}
 }
 

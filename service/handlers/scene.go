@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"slices"
+	"unicode/utf8"
 	"vocabulary_trainer/db"
 	"vocabulary_trainer/models"
 
@@ -131,7 +132,7 @@ func writeSceneContext(w http.ResponseWriter, r *http.Request, store *db.Store, 
 	runes := []rune(subj.text)
 	resp.MultiChar = len(runes) > 1
 	enDefs := map[string]string{}
-	decomps, _ := store.GetHanziDecomposition(ctx, runes)
+	decomps, _ := store.GetHanziDecomposition(ctx, userID, runes)
 	if resp.MultiChar {
 		for _, ru := range runes {
 			resp.Radicals = append(resp.Radicals, string(ru))
@@ -242,7 +243,8 @@ func radicalGlosses(ctx context.Context, store *db.Store, userID int64, radicals
 }
 
 // saveScene stores the scene and its library names. A decomposition that the
-// user typed in the builder is stored too.
+// user typed in the builder is stored too, for this user only. The builder has
+// no decomposition field for a word with more than one character.
 func saveScene(w http.ResponseWriter, r *http.Request, store *db.Store, subj sceneSubject) {
 	var req models.HMMSaveSceneRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -254,8 +256,11 @@ func saveScene(w http.ResponseWriter, r *http.Request, store *db.Store, subj sce
 		internalError(w, err)
 		return
 	}
-	if req.Decomposition != "" {
-		_ = store.UpsertHanziDecomposition(r.Context(), subj.text, req.Decomposition)
+	if req.Decomposition != "" && utf8.RuneCountInString(subj.text) == 1 {
+		if err := store.SaveUserHanziDecomposition(r.Context(), UserIDFromContext(r.Context()), subj.text, req.Decomposition); err != nil {
+			internalError(w, err)
+			return
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }

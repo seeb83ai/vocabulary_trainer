@@ -68,6 +68,32 @@ func (s *Store) ExecForTest(query string, args ...any) (sql.Result, error) {
 	return s.db.Exec(query, args...)
 }
 
+// QueryForTest returns the rows of a query, each as one string. Only for use
+// in tests.
+func (s *Store) QueryForTest(query string, args ...any) ([]string, error) {
+	rows, err := s.db.Query(query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	cols, err := rows.Columns()
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for rows.Next() {
+		vals, ptrs := make([]any, len(cols)), make([]any, len(cols))
+		for i := range vals {
+			ptrs[i] = &vals[i]
+		}
+		if err := rows.Scan(ptrs...); err != nil {
+			return nil, err
+		}
+		out = append(out, fmt.Sprint(vals...))
+	}
+	return out, rows.Err()
+}
+
 // GetAnswerTimestampsForTest reads sm2_progress.last_attempt_at/last_wrong_at
 // for a word. Only for use in tests (e.g. to assert a match-game answer does
 // NOT touch these match-game repeat-avoidance timestamps, issue #449).

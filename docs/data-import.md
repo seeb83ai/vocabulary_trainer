@@ -126,6 +126,10 @@ cd service && go run ./cmd/import-hanzi -db ../data/vocab.db
 | `-url` | fixed makemeahanzi commit | Download URL of `dictionary.txt` |
 | `-dry-run` | false | Parse and validate without writing |
 
+The import replaces every character that is in the file. The decompositions that users typed in the scene builder are in another table, so they stay.
+
+**Do not run the import again on a database in use.** Replacing a character also deletes its component definitions in all languages, including the definitions that users wrote. To restore only the decompositions, see [Upgrade to private decompositions](self-hosting.md#upgrade-to-private-decompositions).
+
 ## Bilingual dictionary import (CC-CEDICT / HanDeDict)
 
 This tool imports a CEDICT-format dictionary — [CC-CEDICT](https://www.mdbg.net/chinese/dictionary?page=cedict) (Chinese→English) or [HanDeDict](https://handedict.zydeo.net/en/) (Chinese→German, distributed in the same line format) — for two features: segmenting multi-character vocabulary words into their constituent sub-words (single-character parts become trainable components automatically; multi-character parts are auto-created as new, tagged vocabulary words — see [Sub-word detection](features.md#characters-and-components)), and a free, ungated dictionary lookup tried before DeepL in the word add/edit "Translate" flow.

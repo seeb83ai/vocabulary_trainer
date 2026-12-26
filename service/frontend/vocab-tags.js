@@ -134,7 +134,8 @@ function buildTagRow(tag) {
     }
   });
 
-  row.append(nameSpan, descInput, toggleLabel, saveBtn, statusSpan);
+  // Only the lists of the shared library can be imported.
+  row.append(nameSpan, descInput, ...(tag.library ? [toggleLabel] : []), saveBtn, statusSpan);
   return row;
 }
 

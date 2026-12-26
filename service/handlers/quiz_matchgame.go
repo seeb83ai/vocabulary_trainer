@@ -327,21 +327,17 @@ func (h *QuizHandler) MatchAnswer(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusOK, models.AnswerResponse{Correct: req.Correct, ZhText: req.Character})
 			return
 		}
-		progress, _, err := h.Store.RecordComponentAnswer(r.Context(), userID, req.Character, req.Correct)
+		_, updated, err := h.Store.RecordComponentAnswer(r.Context(), userID, req.Character, req.Correct)
 		if err != nil {
-			internalError(w, err)
-			return
-		}
-		if err := h.Store.RecordComponentStat(r.Context(), userID, req.Correct); err != nil {
 			internalError(w, err)
 			return
 		}
 		writeJSON(w, http.StatusOK, models.AnswerResponse{
 			Correct:       req.Correct,
 			ZhText:        req.Character,
-			TotalCorrect:  progress.TotalCorrect,
-			TotalAttempts: progress.TotalAttempts,
-			Tier:          componentTier(progress),
+			TotalCorrect:  updated.TotalCorrect,
+			TotalAttempts: updated.TotalAttempts,
+			Tier:          sm2.ClassifyTier(updated).String(),
 		})
 		return
 	}

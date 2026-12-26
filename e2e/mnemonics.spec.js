@@ -170,3 +170,80 @@ test.describe('Mnemonics – scene builder of a word and of a component', () => 
     await expect(page.locator('#hmm-scene-text')).toHaveValue('Scene of the component', { timeout: 10_000 });
   });
 });
+
+// A changed decomposition belongs to the user who typed it.
+test.describe('Mnemonics – decomposition in the scene builder', () => {
+  test.use({ storageState: { cookies: [], origins: [] } });
+
+  test('a changed decomposition stays after a reload, another user does not see it', async ({ page, browser }) => {
+    // Rare characters, so that no word of another spec gets them as components.
+    seedHanzi('隹', { en: 'short-tailed bird' });
+    seedHanzi('髟', { en: 'long hair' });
+    seedHanzi('隼', { en: 'falcon', pinyin: 'sǔn', decomposition: '⿱隹十' });
+
+    const otherContext = await browser.newContext();
+    const other = await otherContext.newPage();
+    for (const p of [page, other]) {
+      const email = `e2e-decomp-${Date.now()}-${Math.floor(Math.random() * 1e6)}@test.local`;
+      const regRes = await p.request.post('/api/register', { data: { email, password: 'E2eDecomposition123!' } });
+      expect(regRes.ok()).toBeTruthy();
+      const wordRes = await p.request.post('/api/words', {
+        data: { zh_text: '隼', pinyin: 'sǔn', translations: { en: ['falcon'] }, tags: [], start_training: true },
+      });
+      expect(wordRes.ok()).toBeTruthy();
+    }
+    const openBuilder = async p => {
+      await p.goto('/vocab');
+      await p.locator('#words-tbody .vb-row', { hasText: '隼' }).click();
+      await p.locator('#hmm-builder-toggle').click();
+    };
+    const radicals = p => p.locator('.hmm-prop-row').evaluateAll(rows => rows.map(r => r.dataset.radical));
+
+    await openBuilder(page);
+    await expect(page.locator('#hmm-decomp')).toHaveValue('⿱隹十', { timeout: 10_000 });
+    await page.locator('#hmm-decomp').fill('⿱隹髟');
+    await page.locator('#hmm-save-btn').click();
+    await expect(page.locator('#hmm-save-status')).toBeVisible({ timeout: 8_000 });
+
+    await openBuilder(page);
+    await expect(page.locator('#hmm-decomp')).toHaveValue('⿱隹髟', { timeout: 10_000 });
+    expect(await radicals(page)).toEqual(['隹', '髟']);
+
+    await openBuilder(other);
+    await expect(other.locator('#hmm-decomp')).toHaveValue('⿱隹十', { timeout: 10_000 });
+    expect(await radicals(other)).toEqual(['隹']);
+    await otherContext.close();
+  });
+});
+
+test.describe('Mnemonics – scene generation button', () => {
+  // An own user: the quiz specs check the cards of the shared user.
+  test.use({ storageState: { cookies: [], origins: [] } });
+  const button = '#hmm-llm-generate-btn';
+  for (const { name, config, state } of [
+    { name: 'own key, no LLM on the server', config: { llm_configured: false, llm_available: true }, state: 'enabled' },
+    { name: 'no plus account and no own key', config: { llm_configured: true, llm_available: false }, state: 'disabled' },
+    { name: 'no LLM', config: { llm_configured: false, llm_available: false }, state: 'hidden' },
+  ]) {
+    test(`${name}: ${state}`, async ({ page }) => {
+      const email = `e2e-generate-${Date.now()}-${Math.floor(Math.random() * 1e6)}@test.local`;
+      const regRes = await page.request.post('/api/register', { data: { email, password: 'E2eGenerate123!' } });
+      expect(regRes.ok()).toBeTruthy();
+      const wordRes = await page.request.post('/api/words', {
+        data: { zh_text: '雷', pinyin: 'léi', translations: { en: ['thunder'] }, tags: [], start_training: true },
+      });
+      expect(wordRes.ok()).toBeTruthy();
+      await page.route('**/api/config', r => r.fulfill({ json: config }));
+
+      await page.goto('/vocab');
+      await page.locator('#words-tbody .vb-row', { hasText: '雷' }).click();
+      const configRead = page.waitForResponse('**/api/config');
+      await page.locator('#hmm-builder-toggle').click();
+      await expect(page.locator('#hmm-llm-prompt-btn')).toBeVisible({ timeout: 10_000 });
+      await configRead;
+      await expect(page.locator(button)).toBeVisible({ visible: state !== 'hidden' });
+      if (state === 'enabled') await expect(page.locator(button)).toBeEnabled();
+      if (state === 'disabled') await expect(page.locator(button)).toBeDisabled();
+    });
+  }
+});

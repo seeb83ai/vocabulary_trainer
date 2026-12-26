@@ -164,100 +164,80 @@ func parsePinyinJSON(s string) []string {
 	return out
 }
 
-func (s *Store) GetHanziDecomposition(ctx context.Context, chars []rune) ([]models.HanziDecomposition, error) {
+// hanziRow is one character of the hanzi data as a user sees it.
+type hanziRow struct {
+	character     string
+	definition    sql.NullString
+	radical       sql.NullString
+	decomposition sql.NullString
+	etymology     sql.NullString
+	pinyin        sql.NullString
+}
+
+// hanziRows returns the hanzi data of chars by character. This is the only
+// place that decides which decomposition a user sees: the one that the user
+// typed in the scene builder, else the one of the dataset. All other columns
+// come from the dataset. Without a user (userID 0) it returns the dataset.
+// Characters without data are missing in the result.
+func hanziRows(ctx context.Context, q querier, userID int64, chars []rune) (map[string]hanziRow, error) {
+	result := make(map[string]hanziRow, len(chars))
+	if len(chars) == 0 {
+		return result, nil
+	}
+	texts := make([]string, len(chars))
+	for i, c := range chars {
+		texts[i] = string(c)
+	}
+	charsJSON, err := json.Marshal(texts)
+	if err != nil {
+		return nil, fmt.Errorf("encode hanzi list: %w", err)
+	}
+	// json_each has no limit for the number of characters, unlike IN (?, ...).
+	rows, err := q.QueryContext(ctx,
+		`SELECT c.character, hd.definition, hd.radical, COALESCE(ud.decomposition, hd.decomposition), hd.etymology, hd.pinyin
+		 FROM (SELECT DISTINCT value AS character FROM json_each(?)) c
+		 LEFT JOIN hanzi_decomposition hd ON hd.character = c.character
+		 LEFT JOIN user_hanzi_decomposition ud ON ud.character = c.character AND ud.user_id = ?
+		 WHERE hd.character IS NOT NULL OR ud.character IS NOT NULL`, string(charsJSON), userID)
+	if err != nil {
+		return nil, fmt.Errorf("query hanzi data: %w", err)
+	}
+	for rows.Next() {
+		var r hanziRow
+		if err := rows.Scan(&r.character, &r.definition, &r.radical, &r.decomposition, &r.etymology, &r.pinyin); err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("scan hanzi data: %w", err)
+		}
+		result[r.character] = r
+	}
+	rows.Close()
+	return result, rows.Err()
+}
+
+// GetHanziDecomposition returns the character breakdown of chars, with the
+// decompositions that the user changed (see hanziRows).
+func (s *Store) GetHanziDecomposition(ctx context.Context, userID int64, chars []rune) ([]models.HanziDecomposition, error) {
 	if len(chars) == 0 {
 		return nil, nil
 	}
-
-	// Build placeholders for the IN clause.
-	ph := make([]string, len(chars))
-	args := make([]any, len(chars))
-	for i, c := range chars {
-		ph[i] = "?"
-		args[i] = string(c)
-	}
-
-	query := `SELECT character, definition, radical, decomposition, etymology, pinyin
-		FROM hanzi_decomposition WHERE character IN (` + strings.Join(ph, ",") + `)`
-
-	rows, err := s.db.QueryContext(ctx, query, args...)
+	rawRows, err := hanziRows(ctx, s.db, userID, chars)
 	if err != nil {
-		return nil, fmt.Errorf("query hanzi decomposition: %w", err)
+		return nil, err
 	}
 
-	type rawRow struct {
-		character     string
-		definition    sql.NullString
-		radical       sql.NullString
-		decomposition sql.NullString
-		etymology     sql.NullString
-		pinyin        sql.NullString
-	}
-	var rawRows []rawRow
-	for rows.Next() {
-		var r rawRow
-		if err := rows.Scan(&r.character, &r.definition, &r.radical, &r.decomposition, &r.etymology, &r.pinyin); err != nil {
-			rows.Close()
-			return nil, fmt.Errorf("scan hanzi decomposition: %w", err)
-		}
-		rawRows = append(rawRows, r)
-	}
-	rows.Close()
-
-	// Collect all component characters for a second-level lookup.
-	compSet := map[rune]bool{}
+	// Second lookup for the components of all characters.
+	var compRunes []rune
 	for _, r := range rawRows {
-		if r.decomposition.Valid {
-			for _, c := range extractComponents(r.decomposition.String) {
-				compSet[c] = true
-			}
-		}
+		compRunes = append(compRunes, extractComponents(r.decomposition.String)...)
 	}
-	// Remove characters we already have from the top-level query.
-	for _, c := range chars {
-		delete(compSet, c)
+	rawByChar, err := hanziRows(ctx, s.db, userID, compRunes)
+	if err != nil {
+		return nil, err
 	}
-
-	// Keep raw rows around keyed by character so we can pass pinyin/etymology
-	// into the semantic classifier when attaching components.
-	rawByChar := map[string]rawRow{}
-	for _, r := range rawRows {
-		rawByChar[r.character] = r
-	}
-
-	// Second query for component definitions.
 	compMap := map[string]*models.HanziDecomposition{}
-	if len(compSet) > 0 {
-		ph2 := make([]string, 0, len(compSet))
-		args2 := make([]any, 0, len(compSet))
-		for c := range compSet {
-			ph2 = append(ph2, "?")
-			args2 = append(args2, string(c))
-		}
-		rows2, err := s.db.QueryContext(ctx, `SELECT character, definition, radical, decomposition, etymology, pinyin
-			FROM hanzi_decomposition WHERE character IN (`+strings.Join(ph2, ",")+`)`, args2...)
-		if err != nil {
-			return nil, fmt.Errorf("query component decomposition: %w", err)
-		}
-		for rows2.Next() {
-			var r rawRow
-			if err := rows2.Scan(&r.character, &r.definition, &r.radical, &r.decomposition, &r.etymology, &r.pinyin); err != nil {
-				rows2.Close()
-				return nil, fmt.Errorf("scan component decomposition: %w", err)
-			}
-			d := buildDecomposition(r.character, r.definition, r.radical, r.decomposition, r.etymology, r.pinyin)
-			compMap[r.character] = &d
-			rawByChar[r.character] = r
-		}
-		rows2.Close()
-	}
-
-	// Also index top-level results so components can reference siblings.
-	for _, r := range rawRows {
-		if _, ok := compMap[r.character]; !ok {
-			d := buildDecomposition(r.character, r.definition, r.radical, r.decomposition, r.etymology, r.pinyin)
-			compMap[r.character] = &d
-		}
+	for _, r := range rawByChar {
+		d := buildDecomposition(r.character, r.definition, r.radical, r.decomposition, r.etymology, r.pinyin)
+		compMap[r.character] = &d
 	}
 
 	// Build result with components attached.
@@ -404,34 +384,28 @@ func (s *Store) AnnotateNewComponents(ctx context.Context, userID int64, results
 	return nil
 }
 
-// GetHanziDecompositionString returns the raw decomposition string for a single character,
-// or an empty string if none exists.
-func (s *Store) GetHanziDecompositionString(ctx context.Context, char string) (string, error) {
-	var decomp sql.NullString
+// SaveUserHanziDecomposition stores the decomposition that the user typed for a
+// character. The dataset is shared by all users and does not change. A text
+// equal to the dataset is no edit, so it deletes the edit of the user.
+func (s *Store) SaveUserHanziDecomposition(ctx context.Context, userID int64, char, decomp string) error {
+	var dataset sql.NullString
 	err := s.db.QueryRowContext(ctx,
 		`SELECT decomposition FROM hanzi_decomposition WHERE character = ?`, char,
-	).Scan(&decomp)
-	if err == sql.ErrNoRows {
-		return "", nil
+	).Scan(&dataset)
+	if err != nil && err != sql.ErrNoRows {
+		return fmt.Errorf("get hanzi decomposition: %w", err)
+	}
+	if decomp == dataset.String {
+		_, err = s.db.ExecContext(ctx,
+			`DELETE FROM user_hanzi_decomposition WHERE user_id = ? AND character = ?`, userID, char)
+	} else {
+		_, err = s.db.ExecContext(ctx,
+			`INSERT INTO user_hanzi_decomposition (user_id, character, decomposition) VALUES (?, ?, ?)
+			 ON CONFLICT(user_id, character) DO UPDATE SET decomposition = excluded.decomposition`,
+			userID, char, decomp)
 	}
 	if err != nil {
-		return "", fmt.Errorf("get hanzi decomposition string: %w", err)
-	}
-	if decomp.Valid {
-		return decomp.String, nil
-	}
-	return "", nil
-}
-
-// UpsertHanziDecomposition inserts or updates the decomposition string for a character.
-func (s *Store) UpsertHanziDecomposition(ctx context.Context, char, decomp string) error {
-	_, err := s.db.ExecContext(ctx,
-		`INSERT INTO hanzi_decomposition (character, decomposition)
-		 VALUES (?, ?)
-		 ON CONFLICT(character) DO UPDATE SET decomposition = excluded.decomposition`,
-		char, decomp)
-	if err != nil {
-		return fmt.Errorf("upsert hanzi decomposition: %w", err)
+		return fmt.Errorf("save hanzi decomposition: %w", err)
 	}
 	return nil
 }

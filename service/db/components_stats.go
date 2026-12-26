@@ -7,14 +7,14 @@ import (
 	"vocabulary_trainer/models"
 )
 
-// RecordComponentStat increments today's correct or wrong count in component_stats
+// recordComponentStat increments today's correct or wrong count in component_stats
 // and snapshots the current total number of components in training for the user.
-func (s *Store) RecordComponentStat(ctx context.Context, userID int64, correct bool) error {
+func recordComponentStat(ctx context.Context, q querier, userID int64, correct bool) error {
 	col := "wrong"
 	if correct {
 		col = "correct"
 	}
-	_, err := s.db.ExecContext(ctx,
+	_, err := q.ExecContext(ctx,
 		`INSERT INTO component_stats (user_id, date, correct, wrong, components_total) VALUES (?, date('now'), 0, 0, 0)
 		 ON CONFLICT(user_id, date) DO NOTHING`,
 		userID,
@@ -22,13 +22,13 @@ func (s *Store) RecordComponentStat(ctx context.Context, userID int64, correct b
 	if err != nil {
 		return fmt.Errorf("upsert component_stats row: %w", err)
 	}
-	if _, err = s.db.ExecContext(ctx,
+	if _, err = q.ExecContext(ctx,
 		`UPDATE component_stats SET `+col+` = `+col+` + 1 WHERE user_id = ? AND date = date('now')`,
 		userID,
 	); err != nil {
 		return err
 	}
-	_, err = s.db.ExecContext(ctx,
+	_, err = q.ExecContext(ctx,
 		`UPDATE component_stats
 		    SET components_total = (SELECT COUNT(*) FROM component_progress WHERE user_id = ?)
 		  WHERE user_id = ? AND date = date('now')`,
@@ -37,11 +37,11 @@ func (s *Store) RecordComponentStat(ctx context.Context, userID int64, correct b
 	return err
 }
 
-// AcceptComponentStat records "Accept as correct" for today's last wrong
+// acceptComponentStat records "Accept as correct" for today's last wrong
 // component answer: it moves one wrong answer to correct. Without a wrong
 // answer today it counts as one correct answer.
-func (s *Store) AcceptComponentStat(ctx context.Context, userID int64) error {
-	res, err := s.db.ExecContext(ctx,
+func acceptComponentStat(ctx context.Context, q querier, userID int64) error {
+	res, err := q.ExecContext(ctx,
 		`UPDATE component_stats SET wrong = wrong - 1, correct = correct + 1
 		 WHERE user_id = ? AND date = date('now') AND wrong > 0`,
 		userID,
@@ -50,7 +50,7 @@ func (s *Store) AcceptComponentStat(ctx context.Context, userID int64) error {
 		return fmt.Errorf("accept component stat: %w", err)
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
-		return s.RecordComponentStat(ctx, userID, true)
+		return recordComponentStat(ctx, q, userID, true)
 	}
 	return nil
 }

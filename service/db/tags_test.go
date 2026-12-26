@@ -90,12 +90,12 @@ func TestUpsertTagMeta_AndGetTagDetails(t *testing.T) {
 	if tags[0].Description != "" {
 		t.Errorf("expected empty description, got %q", tags[0].Description)
 	}
-	if !tags[0].Importable {
-		t.Errorf("expected importable=true by default")
+	if tags[0].Library {
+		t.Errorf("expected library=false for the tag of a learner")
 	}
 
 	// Update meta.
-	if err := s.UpsertTagMeta(ctx, int64(2), "hsk1", "HSK level 1 vocabulary", false); err != nil {
+	if err := s.UpsertTagMeta(ctx, int64(2), "hsk1", "HSK level 1 vocabulary", true); err != nil {
 		t.Fatalf("UpsertTagMeta: %v", err)
 	}
 
@@ -109,8 +109,70 @@ func TestUpsertTagMeta_AndGetTagDetails(t *testing.T) {
 	if tags[0].Description != "HSK level 1 vocabulary" {
 		t.Errorf("expected updated description, got %q", tags[0].Description)
 	}
-	if tags[0].Importable {
-		t.Errorf("expected importable=false after update")
+}
+
+// Tags are shared between users, but a learner's description is private and
+// only the library user controls which lists can be imported.
+func TestUpsertTagMeta_ChangesNothingForOtherUsers(t *testing.T) {
+	s := openTestDB(t)
+	ctx := context.Background()
+	other := newTestUser(t, s, "other@example.com")
+	for _, w := range []struct {
+		userID int64
+		tags   []string
+	}{{LibraryUserID, []string{"hsk3-1"}}, {2, []string{"hsk3-1", "travel"}}, {other, []string{"hsk3-1", "travel"}}} {
+		if _, err := s.CreateWord(ctx, w.userID, models.CreateWordRequest{
+			ZhText: "你好", Translations: map[string][]string{"en": {"hello"}}, Tags: w.tags,
+		}); err != nil {
+			t.Fatalf("CreateWord: %v", err)
+		}
+	}
+	if err := s.UpsertTagMeta(ctx, LibraryUserID, "hsk3-1", "HSK 3.0 level 1", true); err != nil {
+		t.Fatalf("UpsertTagMeta: %v", err)
+	}
+	details := func(userID int64) map[string]models.TagDetail {
+		t.Helper()
+		tags, err := s.GetTagDetails(ctx, userID)
+		if err != nil {
+			t.Fatalf("GetTagDetails: %v", err)
+		}
+		out := map[string]models.TagDetail{}
+		for _, td := range tags {
+			out[td.Name] = td
+		}
+		return out
+	}
+	for _, name := range []string{"hsk3-1", "travel"} {
+		if err := s.UpsertTagMeta(ctx, 2, name, "private note", false); err != nil {
+			t.Fatalf("UpsertTagMeta: %v", err)
+		}
+		if got := details(2)[name].Description; got != "private note" {
+			t.Errorf("%s: own description = %q, want private note", name, got)
+		}
+	}
+
+	if got := details(other); got["hsk3-1"].Description != "HSK 3.0 level 1" || got["travel"].Description != "" {
+		t.Errorf("another learner sees %+v", got)
+	}
+	if got := details(LibraryUserID)["hsk3-1"]; got.Description != "HSK 3.0 level 1" || !got.Importable || !got.Library {
+		t.Errorf("library tag = %+v", got)
+	}
+	lists, err := s.GetImportableSourceTags(ctx, LibraryUserID)
+	if err != nil {
+		t.Fatalf("GetImportableSourceTags: %v", err)
+	}
+	if len(lists) != 1 || lists[0].Description != "HSK 3.0 level 1" {
+		t.Errorf("import lists = %+v, want hsk3-1 with the library description", lists)
+	}
+
+	// The own description can be changed and emptied.
+	for _, text := range []string{"other note", ""} {
+		if err := s.UpsertTagMeta(ctx, 2, "hsk3-1", text, true); err != nil {
+			t.Fatalf("UpsertTagMeta: %v", err)
+		}
+		if got := details(2)["hsk3-1"].Description; got != text {
+			t.Errorf("own description = %q, want %q", got, text)
+		}
 	}
 }
 

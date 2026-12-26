@@ -42,6 +42,23 @@ type translateResponse struct {
 	Translations []string `json:"translations,omitempty"`
 }
 
+// deepLKey returns the DeepL key for the user of the request: the personal key,
+// or the key of the server ("" when it has none) for plus and admin users.
+// Other users are not allowed to use DeepL.
+func (h *TranslateHandler) deepLKey(r *http.Request) (key string, allowed bool) {
+	userID := UserIDFromContext(r.Context())
+	if h.SettingsHandler != nil {
+		if key, _, _, _ := h.SettingsHandler.UserAPIKeys(r, userID); key != "" {
+			return key, true
+		}
+	}
+	role, err := h.Store.GetUserRole(r.Context(), userID)
+	if err != nil || (role != "plus" && role != "admin") {
+		return "", false
+	}
+	return h.APIKey, true
+}
+
 func (h *TranslateHandler) Translate(w http.ResponseWriter, r *http.Request) {
 	var req translateRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -81,31 +98,15 @@ func (h *TranslateHandler) Translate(w http.ResponseWriter, r *http.Request) {
 	// Pinyin-only path (both zh and source_text provided) is available to all users.
 	// DeepL translation requires plus/admin role OR a personal user key.
 	pinyinOnly := req.ZhText != "" && req.SourceText != ""
-	if !pinyinOnly {
-		hasUserKey := false
-		if h.SettingsHandler != nil {
-			dk, _, _, _ := h.SettingsHandler.UserAPIKeys(r, UserIDFromContext(r.Context()))
-			hasUserKey = dk != ""
-		}
-		if !hasUserKey {
-			role, err := h.Store.GetUserRole(r.Context(), UserIDFromContext(r.Context()))
-			if err != nil || (role != "plus" && role != "admin") {
-				writeError(w, http.StatusForbidden, "feature requires plus account or a personal DeepL key")
-				return
-			}
-		}
+	apiKey, allowed := h.deepLKey(r)
+	if !allowed && !pinyinOnly {
+		writeError(w, http.StatusForbidden, "feature requires plus account or a personal DeepL key")
+		return
 	}
 
 	resp := translateResponse{ZhText: req.ZhText, SourceText: req.SourceText}
 
-	// Resolve the API key: user-specific key takes precedence over server env key.
-	apiKey := h.APIKey
-	if h.SettingsHandler != nil {
-		if userKey, _, _, _ := h.SettingsHandler.UserAPIKeys(r, UserIDFromContext(r.Context())); userKey != "" {
-			apiKey = userKey
-		}
-	}
-	if apiKey == "" {
+	if apiKey == "" && !(pinyinOnly && h.APIKey != "") {
 		writeError(w, http.StatusServiceUnavailable, "DeepL not configured")
 		return
 	}
@@ -183,14 +184,11 @@ func Pinyin(w http.ResponseWriter, r *http.Request) {
 
 // Config returns feature availability for the current user.
 // *_configured: whether the API key/service is set up server-side.
-// *_available:  configured AND the user's role allows access (plus or admin).
+// *_available:  the user may use it: a personal key, or configured AND plus/admin.
 // user_*_key_set: the user has a personal key stored in settings.
-func (h *TranslateHandler) Config(deeplConfigured, llmConfigured bool) http.HandlerFunc {
+func (h *TranslateHandler) Config(llm *LLMHandler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		userID := UserIDFromContext(r.Context())
-		role, _ := h.Store.GetUserRole(r.Context(), userID)
-		canUse := role == "plus" || role == "admin"
-
 		userDeeplSet := false
 		userLLMSet := false
 		if h.SettingsHandler != nil {
@@ -198,12 +196,13 @@ func (h *TranslateHandler) Config(deeplConfigured, llmConfigured bool) http.Hand
 			userDeeplSet = dk != ""
 			userLLMSet = h.SettingsHandler.UserLLMClient(r, userID) != nil
 		}
+		deepLKey, _ := h.deepLKey(r)
 
 		writeJSON(w, http.StatusOK, map[string]bool{
-			"deepl_configured":   deeplConfigured,
-			"deepl_available":    (deeplConfigured || userDeeplSet) && canUse,
-			"llm_configured":     llmConfigured,
-			"llm_available":      (llmConfigured || userLLMSet) && canUse,
+			"deepl_configured":   h.APIKey != "",
+			"deepl_available":    deepLKey != "",
+			"llm_configured":     llm.Client != nil,
+			"llm_available":      llm.llmAvailable(r),
 			"user_deepl_key_set": userDeeplSet,
 			"user_llm_key_set":   userLLMSet,
 		})

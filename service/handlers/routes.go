@@ -180,7 +180,7 @@ func (a API) Register(r chi.Router) {
 		r.Put("/settings/ui-lang", a.Settings.PutUILang)
 		r.Patch("/training-filters", a.Settings.PatchTrainingFilters)
 		r.Post("/settings/backfill-subwords", a.Settings.BackfillSubwords)
-		r.Get("/config", a.Translate.Config(a.Translate.APIKey != "", a.LLM.Client != nil))
+		r.Get("/config", a.Translate.Config(a.LLM))
 		r.With(expensiveLimit).Post("/translate", a.Translate.Translate)
 		r.Get("/github/config", a.GitHub.ConfigFlag)
 		r.With(RequireAdmin(a.Admin.Store)).Get("/admin/overview", a.Admin.Overview)

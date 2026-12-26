@@ -11,12 +11,12 @@ import (
 	"github.com/go-chi/chi/v5"
 )
 
-// TagsHandler handles tag metadata (description, importable flag) for the current user.
+// TagsHandler handles tag metadata (description, importable flag of the library lists).
 type TagsHandler struct {
 	Store *db.Store
 }
 
-// Details returns all tags for the current user with their description and importable flag.
+// Details returns all tags of the current user with their description.
 func (h *TagsHandler) Details(w http.ResponseWriter, r *http.Request) {
 	userID := UserIDFromContext(r.Context())
 	tags, err := h.Store.GetTagDetails(r.Context(), userID)
@@ -27,7 +27,8 @@ func (h *TagsHandler) Details(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, tags)
 }
 
-// Update saves description and importable flag for a single tag owned by the current user.
+// Update saves the user's own description of a tag. Only the library user also
+// sets the importable flag.
 func (h *TagsHandler) Update(w http.ResponseWriter, r *http.Request) {
 	name := strings.TrimSpace(chi.URLParam(r, "name"))
 	if name == "" {

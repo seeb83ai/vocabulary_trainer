@@ -14,9 +14,8 @@ import (
 )
 
 type HMMHandler struct {
-	Store        *db.Store
-	DeepLAPIKey  string // optional; when set, missing translations are fetched and cached
-	DeepLBaseURL string // overrides the DeepL endpoint, see TranslateHandler.BaseURL
+	Store     *db.Store
+	Translate *TranslateHandler // fetches missing translations for users who may use DeepL
 }
 
 // ── Library endpoints ───────────────────────────────────────────────────
@@ -156,9 +155,9 @@ func (h *HMMHandler) GetSceneContext(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var translate translateFunc
-	if h.DeepLAPIKey != "" {
+	if key, _ := h.Translate.deepLKey(r); key != "" {
 		translate = func(ctx context.Context, texts []string, lang string) ([]string, error) {
-			return deeplTranslate(ctx, h.DeepLBaseURL, texts, strings.ToUpper(lang), "ZH", h.DeepLAPIKey, nil)
+			return deeplTranslate(ctx, h.Translate.BaseURL, texts, strings.ToUpper(lang), "ZH", key, nil)
 		}
 	}
 	writeSceneContext(w, r, h.Store, subj, translate)

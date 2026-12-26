@@ -177,12 +177,12 @@ func TestSaveScene_SecondSaveKeepsProgress(t *testing.T) {
 				{"actor", "b"}, {"location", "an"}, {"tone_room", "1"}, {"prop", "王"},
 			}
 			for _, e := range entries {
-				if err := s.UpdateHMMProgress(ctx, models.HMMProgress{
+				if err := updateHMMProgress(ctx, s.db, models.HMMProgress{
 					UserID: testUserID, EntityType: e.typ, EntityKey: e.key,
 					Repetitions: 3, Easiness: 2.1, IntervalDays: 7, DueDate: due,
 					TotalCorrect: 4, TotalAttempts: 5,
 				}); err != nil {
-					t.Fatalf("UpdateHMMProgress %s/%s: %v", e.typ, e.key, err)
+					t.Fatalf("updateHMMProgress %s/%s: %v", e.typ, e.key, err)
 				}
 			}
 
