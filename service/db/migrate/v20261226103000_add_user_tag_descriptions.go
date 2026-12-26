@@ -21,11 +21,15 @@ FROM tags tg
 JOIN word_tags wt ON wt.tag_id = tg.id
 JOIN words w ON w.id = wt.word_id
 WHERE tg.description != ''
-  AND NOT EXISTS (SELECT 1 FROM word_tags lt JOIN words l ON l.id = lt.word_id
-                  WHERE lt.tag_id = tg.id AND l.user_id = 1);
+  AND tg.id NOT IN (
+    SELECT DISTINCT wt2.tag_id FROM word_tags wt2
+    JOIN words w2 ON w2.id = wt2.word_id WHERE w2.user_id = 1
+  );
 
 UPDATE tags SET description = '', importable = 1
-WHERE NOT EXISTS (SELECT 1 FROM word_tags lt JOIN words l ON l.id = lt.word_id
-                  WHERE lt.tag_id = tags.id AND l.user_id = 1);`,
+WHERE id NOT IN (
+    SELECT DISTINCT wt.tag_id FROM word_tags wt
+    JOIN words w ON w.id = wt.word_id WHERE w.user_id = 1
+  );`,
 	})
 }
