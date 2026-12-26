@@ -77,8 +77,9 @@ the changed behaviour.
 - When you change a function, update or add tests in the same package (`_test.go` alongside the source file).
 - When you add or change an HTTP endpoint, update the corresponding `service/handlers/<domain>_test.go`
   file (e.g. `quiz_test.go`, `words_test.go`).
-  - Shared test setup (`newRouter()`, `openTestDB`, auth fixtures) lives in `service/handlers/router_test.go` —
-    register any new route there.
+  - Shared test setup (`newRouter()`, `newTestAPI()`, `newAPIRouter()`, `openTestDB`, auth fixtures) lives in
+    `service/handlers/router_test.go`. `newRouter()` serves the real routes of `routes.go`. To test with another handler
+    or limit, change the result of `newTestAPI()` and pass it to `newAPIRouter()`. Only a test of a middleware builds its own router.
 - Run `cd service && go test ./... -count=1` before considering a task done.
 
 ### JS tests (Vitest)
@@ -105,7 +106,7 @@ Before marking any task done:
 1. `cd service && go test ./... -count=1` — no failures.
 2. `npm test` — no failures (if JS was changed).
 3. `make test-e2e` — no failures (if a user-visible flow was added or changed).
-4. New route registered in **both** `service/main.go` and `newRouter()` in `router_test.go`.
+4. New API route registered in `API.Register` (`service/handlers/routes.go`) and nowhere else, with a row in `docs/api.md`.
 5. The matching `docs/*.md` file updated if user-visible behaviour changed (see the README section below).
 6. No SQL outside `service/db/` package.
 7. New env var? Read in `main.go`, default documented in `docs/configuration.md`, logged with `log.Printf`.
@@ -117,7 +118,7 @@ Before marking any task done:
 |---|---|
 | New DB query / Store method | Unit test in the corresponding `service/db/<domain>_test.go` file |
 | Changed DB query | Update existing test or add regression test |
-| New HTTP endpoint | Integration test in the corresponding `service/handlers/<domain>_test.go` file + register route in `newRouter()` (`router_test.go`) |
+| New HTTP endpoint | Integration test in the corresponding `service/handlers/<domain>_test.go` file + register the route in `service/handlers/routes.go` |
 | Changed HTTP endpoint behaviour | Update or extend existing handler test |
 | New pure JS utility function | Unit test in the relevant `*.test.js` file |
 | Changed pure JS utility function | Update or extend existing JS test |
@@ -134,7 +135,7 @@ Keep `README.md` short: pitch, quick start, one-line feature list, links. Put de
 | New env var, auth or security behaviour, optional integration | `docs/configuration.md` (add the variable to the table) |
 | Deployment, backups, upgrades, admin tools | `docs/self-hosting.md` |
 | New CLI tool or flag | `docs/data-import.md` |
-| New or changed API endpoint | `docs/api.md` (`scripts/check-route-drift.sh` checks it in CI) |
+| New or changed API endpoint | `docs/api.md` (`TestRoutes_MatchAPIDocs` compares it with the registered routes) |
 | New Makefile target, test or dev tooling | `docs/development.md` |
 
 ## Code style
@@ -194,7 +195,7 @@ individual rows in `schema_migrations` on first run after the upgrade.
 
 - SM-2 progress is always tracked on the **zh word** (canonical unit). `word_id` in quiz responses is always the zh word ID.
 - `GetNextCard` must filter `WHERE w.language = 'zh'` — EN words must never be returned as quiz prompts.
-- `sm2_progress.is_known = 1` ("known" words) must never reach a quiz prompt: `nextUnseenCard`, `GetNextCard` and the drill queries filter `p.is_known = 0`. Known words still count in confusion/mismatch detection and as distractors.
+- `sm2_progress.is_known = 1` ("known" words) must never reach a quiz prompt. `wordPool` in `service/db/training_pool.go` is the only place with this rule: build every query that serves or counts training words on it. Known words still count in confusion/mismatch detection, as distractors, in the vocabulary list and in the total word count.
 - Answer normalisation lives in `service/sm2/sm2.go` (`normalize`, `expandVariants`, `CheckAnswer`).
   Rules applied in order: lowercase + trim whitespace → strip trailing sentence punctuation (`。.！!？?`) →
   strip optional parenthesised segments → split on `/` or `,` for alternatives.
@@ -202,14 +203,14 @@ individual rows in `schema_migrations` on first run after the upgrade.
 - The import tools (`service/cmd/import`, `service/cmd/import-hsk`) call `db.Migrate()` for schema setup and can run
   independently of the main server.
 - To add a new frontend page: create `service/frontend/<name>.html` (copy structure from `layout.html`), create `service/frontend/<name>.js`, add `r.Get("/<name>", ...)` in `main.go`. The `//go:embed frontend` directive picks up new files automatically — no build step. Add both files to the File map below.
-- All configuration is env vars read in `service/main.go`. Always provide a documented default and log the effective value on startup. Optional external features (API keys, etc.) gate route registration on a nil/empty check — see the LLM/DeepL/Auth handlers for the pattern. Do not use the `flag` package in `main.go`; it is only for standalone CLI tools in `service/cmd/`.
+- All configuration is env vars read in `service/main.go`. Always provide a documented default and log the effective value on startup. The routes of optional external features (API keys, etc.) are always registered. The handler answers `503` when the feature is not configured — see the LLM/DeepL/GitHub handlers for the pattern. Do not use the `flag` package in `main.go`; it is only for standalone CLI tools in `service/cmd/`.
 
 ## File map
 
 ### Core
 | Path | Purpose |
 |---|---|
-| `service/main.go` | Router setup, embed directive, env var configuration |
+| `service/main.go` | Env var configuration, handlers, global middleware, HTML page routes, embed directive |
 | `service/models/models.go` | All shared structs and mode constants |
 | `service/sm2/sm2.go` | SM-2 algorithm, `CheckAnswer`, `expandVariants`, `normalize` |
 | `service/sm2/pinyin.go` | Pinyin tone mark conversion, answer parsing (`NumberedToToneMark`, `CheckPinyinAnswer`) |
@@ -226,6 +227,7 @@ individual rows in `schema_migrations` on first run after the upgrade.
 | `service/db/sessions.go` | Server-side sessions (`CreateSession`, `GetSessionUserID`, `DeleteSession`); stores only the SHA-256 of the token; `UpdateUserPassword` deletes all sessions of the user |
 | `service/db/words.go` | Word CRUD, translation links, `GetNextCard`, `tierFilter`, `tagFilterSQL` (tag groups: OR in a group, AND between groups), `validSortExprs` |
 | `service/db/tags.go` | Tag management — `GetAllTags`, `GetTagDetails`, `UpsertTagMeta`, `GetImportableSourceTags` |
+| `service/db/training_pool.go` | `wordPool` — the words that training may use (not known, tags, tier) for all queries that serve or count words, `dueNow`/`dueToday`, `dueLadder` (search order for due words, components, mnemonics and pinyin) |
 | `service/db/pacing.go` | `NewWordPacing` — decides if the user may get a new word now (daily cap, cap reset, baseline gates, cooldown), `ResetNewWordCap` (per user, in memory). `Next`, `Stats` and `AcknowledgeRandom` use it |
 | `service/db/quiz.go` | Core SM-2 progress — `GetSM2Progress`, `UpdateSM2Progress`, `GetStats`, prev-state, `SharesTranslation` |
 | `service/db/record_answer.go` | The only place that saves a word answer: `RecordAnswer` (quiz, drill, match game) and `AcceptAnswer` (accept as correct), each in one transaction. `answerWritesBySource` lists which writes each source makes. Helpers inside the transaction take a `querier`, never `s.db` |
@@ -234,11 +236,11 @@ individual rows in `schema_migrations` on first run after the upgrade.
 | `service/db/drill.go` | Difficult-word drill flagging (`FlagDifficultWords`, `GetNextDrillCard`) |
 | `service/db/match_game.go` | Match-game candidate word queries |
 | `service/db/stats.go` | `recordDailyStat`, `acceptDailyStat`, `GetTodaySessionInfo` (today's answers over words, components and mnemonic scenes), `GetDailyStatsHistory`, `GetWordStats`, `AdvanceDueDates` |
-| `service/db/hanzi.go` | Hanzi decomposition queries, zh-text translation lookups, `StoreTranslationForZhChar` |
-| `service/db/components.go` | Component (hanzi) core CRUD/progress, `GetNextComponentCard`, `GetComponentList` |
+| `service/db/hanzi.go` | Hanzi decomposition queries (`hanziRows` is the only place that puts the decomposition a user typed over the shared dataset, `SaveUserHanziDecomposition`), zh-text translation lookups, `StoreTranslationForZhChar` |
+| `service/db/components.go` | Component (hanzi) core CRUD/progress, `GetNextComponentCard`, `GetComponentList`. The only place that saves a component answer: `RecordComponentAnswer` (quiz, match game) and `AcceptComponentAnswer` (accept as correct), each in one transaction |
 | `service/db/components_hmm.go` | Component HMM mnemonic scene storage |
 | `service/db/components_confusion.go` | Component confusion detection |
-| `service/db/components_stats.go` | Component stats history and coverage |
+| `service/db/components_stats.go` | Component stats history and coverage, `recordComponentStat`, `acceptComponentStat` |
 | `service/db/components_test_helpers.go` | Test-only seed/set helpers for component tests |
 | `service/db/cedict.go` | CC-CEDICT/HanDeDict segmentation (`segmentZhText`), `CreateSubwordsForWord`, `LookupDictionary`, `LookupPinyin`, `ImportDictionaryEntries` (replace/append a dictionary version) |
 | `service/db/traditional.go` | Traditional form of zh words: `HasTraditionalData`, `TraditionalOf` (forms by word id), `ToSimplified` (typed traditional answer → simplified, hint picks an ambiguous char), `traditionalForms` (word-level dictionary forms, else char by char), `setLibraryTraditional`, `fillOwnTraditional` (NULL only), `traditionalExpr` (reference inherits the library form), `setTraditional` (override) |
@@ -247,7 +249,8 @@ individual rows in `schema_migrations` on first run after the upgrade.
 | `service/db/library_conversion.go` | One-time startup conversion of copied words to library references (`LibraryConversionPending`, `BackupTo`, `ConvertToLibraryReferences` with before/after check) |
 | `service/db/library.go` | Shared library (user 1) and library references: `RefreshLibrary`, `LibraryNeedsPrefill`, `ensureLibraryWords` (on-demand), `CreateReferences`, `setReferenceGlosses` (overrides), `ImportedLists`, `LibraryDiff`/`ResetToLibrary` — see ADR-0005 |
 | `service/db/import_jobs.go` | Import job queue — `CreateImportJob`, `GetImportJob`, `ListActiveImportJobs`, `ListRunnableImportJobs`, progress and finish updates |
-| `service/db/hmm.go` | HMM actors/locations/scenes/props, `SaveHMMSceneWithLibrary` |
+| `service/db/hmm.go` | HMM actors/locations/scenes/props, `saveScene` (scene of a word or a component, library names and their progress rows) |
+| `service/db/hmm_quiz.go` | Mnemonic cards and progress: `GetNextDueHMMCard`, `SkipHMM`, `GetHMMStats`, `RecordHMMAnswer` (the only place that saves a mnemonic answer, in one transaction) |
 | `service/db/pinyin.go` | Pinyin listening SQL — `GetNextPinyinCard`, distractors, progress, confusions |
 | `service/db/sentence_generation.go` | `GetSentenceVocab` — focus words (known words of the tags, ordered by a `SentenceFocus*` option — all/hardest/mix-ups/frequent/recent — and, with even coverage, least used in sentences or texts first), mix-up pairs and allowed words for LLM sentence generation; `SentenceVocab.Check` (known words only, not a duplicate, builds pinyin), `SentenceVocab.Segments` (text segments for reading texts) |
 | `service/db/texts.go` | Reading texts: `CreateText`, `GetText` (deleted words become unknown), `ListTexts`, `DeleteText`, `SaveTextResult`, `RetryText`, `MarkTextRead`, daily count, text jobs (`ListTextGenerateJobs`, `NextTextTTSJob`, `FinishTextTTSJob`), `textWordUses` (even coverage), subtitle modes |
@@ -258,6 +261,7 @@ individual rows in `schema_migrations` on first run after the upgrade.
 ### Handlers (`service/handlers/`)
 | Path | Purpose |
 |---|---|
+| `service/handlers/routes.go` | `API` — all handlers and limits; `Register` adds every `/api` route with its rate limit and body limit (used by `main.go` and the handler tests) |
 | `service/handlers/words.go` | CRUD + `AddTranslation` handler, shared `writeJSON`/`writeError`/`parseID` |
 | `service/handlers/quiz.go` | `QuizHandler`, `Next`, `Answer`, `Skip`, `Acknowledge`, `Advance`, `FlagDifficult` |
 | `service/handlers/quiz_translation_filter.go` | `loadTranslationsForCard`, `filterTranslationsForDisplay` — hides low-rank translations on quiz cards per user settings |
@@ -268,7 +272,8 @@ individual rows in `schema_migrations` on first run after the upgrade.
 | `service/handlers/auth.go` | Registration, login, email verification, password change |
 | `service/handlers/pwned.go` | `isPasswordPwned` — HIBP k-anonymity leaked-password check for registration and password change (fails open) |
 | `service/handlers/pinyin_quiz.go` | `PinyinQuizHandler`: `Next`, `Answer`, `Stats`, `ServeAudio` |
-| `service/handlers/hmm.go` | HMM library (actors, locations, rooms, props) handlers |
+| `service/handlers/hmm.go` | HMM library (actors, locations, rooms, props) handlers, `parsePinyin` (syllable → actor, location, room) |
+| `service/handlers/scene.go` | Mnemonic scene of a word or a component: `sceneSubject` (`wordSubject` checks the owner, `componentSubject`), scene context, `radicalGlosses` (primary language, English fallback, DeepL), save |
 | `service/handlers/hmm_quiz.go` | HMM quiz `Next`, `Answer`, `Stats` handlers |
 | `service/handlers/hanzi.go` | Hanzi decomposition API handler |
 | `service/handlers/llm.go` | LLM-assisted features (scene generation, fill-translation) |
@@ -318,7 +323,7 @@ individual rows in `schema_migrations` on first run after the upgrade.
 | `service/frontend/pinyin.js` | Pinyin listening training state machine |
 | `service/frontend/mnemonics.js` | HMM mnemonics page logic |
 | `service/frontend/mismatches.js` | Mismatch review page logic |
-| `service/frontend/hmm-builder.js` | HMM scene builder component |
+| `service/frontend/hmm-builder.js` | HMM scene builder component: `loadHMMBuilder(containerId, apiPath, opts)` for a word (`/api/words/{id}`) or a component (`/api/components/{char}`) |
 | `service/frontend/layout.html` | Shared nav/head template (copy into new pages) |
 
 ### CLI tools
@@ -370,6 +375,7 @@ individual rows in `schema_migrations` on first run after the upgrade.
 | `e2e/sentences.spec.js` | Browser tests: Vocabulary → Generate sentences (tag selection, focus words and even coverage, pick and add with a `_s` tag, no-LLM hint, phone layout); LLM endpoint mocked |
 | `e2e/texts.spec.js` | Browser tests: Reading page — generate sheet and list states, failed text retry/delete, no-LLM hint and daily limit, reader subtitles (on/off/tap) and word popup, player (skip missing audio, slow speed), phone layout; `/api/texts` mocked |
 | `e2e/client-errors.spec.js` | Browser tests: a result screen that fails to draw shows the error and loads the next card; the report dialog offers the last error (message, failed API call or stack) |
+| `e2e/training-pool.spec.js` | Browser tests: a word marked as known leaves the difficult-words drill and its counter, a level filter introduces no new word (issue #714) |
 | `e2e/session-progress.spec.js` | Browser tests: Train session bar "X of Y today" counts component and mnemonic scene answers; *Accept as correct* counts a word or component card once |
 | `e2e/audio-stop.spec.js` | Browser tests: audio that still loads does not play on the next card; a second tap on play while the clip loads plays it only once (issue #620) |
 | `e2e/answer-audio.spec.js` | Browser tests: 🔊 button next to a wrong Chinese answer that is not a vocabulary word (`/api/audio/text`), no button for a Latin answer (issue #638) |

@@ -20,7 +20,7 @@ func TestGetHanziDecomposition_IsSemantic_Pictophonetic(t *testing.T) {
 	seedHanziFull(t, s, "女", "woman; female", "", "", "", "")
 	seedHanziFull(t, s, "马", "horse", "", "", "", "")
 
-	results, err := s.GetHanziDecomposition(ctx, []rune("妈"))
+	results, err := s.GetHanziDecomposition(ctx, 2, []rune("妈"))
 	if err != nil {
 		t.Fatalf("GetHanziDecomposition: %v", err)
 	}
@@ -64,7 +64,7 @@ func TestGetHanziDecomposition_IsSemantic_Ideographic(t *testing.T) {
 	seedHanziFull(t, s, "日", "sun; day", "", "", "", "")
 	seedHanziFull(t, s, "月", "moon; month", "", "", "", "")
 
-	results, err := s.GetHanziDecomposition(ctx, []rune("明"))
+	results, err := s.GetHanziDecomposition(ctx, 2, []rune("明"))
 	if err != nil {
 		t.Fatalf("GetHanziDecomposition: %v", err)
 	}
@@ -96,7 +96,7 @@ func TestGetHanziDecomposition_IsSemantic_PinyinFallback(t *testing.T) {
 	seedHanziFull(t, s, "青", "blue; green", "", "", "", `["qīng"]`)
 	seedHanziFull(t, s, "讠", "speech radical", "", "", "", `["yán"]`)
 
-	results, err := s.GetHanziDecomposition(ctx, []rune("请"))
+	results, err := s.GetHanziDecomposition(ctx, 2, []rune("请"))
 	if err != nil {
 		t.Fatalf("GetHanziDecomposition: %v", err)
 	}
@@ -130,7 +130,7 @@ func TestGetHanziDecomposition_IsSemantic_TopLevelUnset(t *testing.T) {
 
 	seedHanziFull(t, s, "女", "woman; female", "", "", "", "")
 
-	results, err := s.GetHanziDecomposition(ctx, []rune("女"))
+	results, err := s.GetHanziDecomposition(ctx, 2, []rune("女"))
 	if err != nil {
 		t.Fatalf("GetHanziDecomposition: %v", err)
 	}
@@ -153,7 +153,7 @@ func TestAnnotateComponentDefinitions_PopulatesENAndDE(t *testing.T) {
 		t.Fatalf("seed DE translation: %v", err)
 	}
 
-	results, err := s.GetHanziDecomposition(ctx, []rune("好"))
+	results, err := s.GetHanziDecomposition(ctx, 2, []rune("好"))
 	if err != nil {
 		t.Fatalf("GetHanziDecomposition: %v", err)
 	}
@@ -188,7 +188,7 @@ func TestAnnotateComponentDefinitions_NoLangsIsNoop(t *testing.T) {
 	s.SeedHanziDecompositionForTest(ctx, "女", "woman")
 	s.SeedHanziDecompositionForTest(ctx, "子", "child")
 
-	results, err := s.GetHanziDecomposition(ctx, []rune("好"))
+	results, err := s.GetHanziDecomposition(ctx, 2, []rune("好"))
 	if err != nil {
 		t.Fatalf("GetHanziDecomposition: %v", err)
 	}
@@ -212,7 +212,7 @@ func TestAnnotateNewComponents_MarksNewAndExisting(t *testing.T) {
 	s.SeedHanziDecompositionForTest(ctx, "女", "woman")
 	s.SeedHanziDecompositionForTest(ctx, "子", "child")
 
-	results, err := s.GetHanziDecomposition(ctx, []rune("好"))
+	results, err := s.GetHanziDecomposition(ctx, 2, []rune("好"))
 	if err != nil {
 		t.Fatalf("GetHanziDecomposition: %v", err)
 	}
@@ -233,7 +233,7 @@ func TestAnnotateNewComponents_MarksNewAndExisting(t *testing.T) {
 	// Insert a progress row for 女 with total_attempts=0 (exists but never trained).
 	s.InsertComponentProgressForTest(ctx, userID, "女", time.Now())
 
-	results2, err := s.GetHanziDecomposition(ctx, []rune("好"))
+	results2, err := s.GetHanziDecomposition(ctx, 2, []rune("好"))
 	if err != nil {
 		t.Fatalf("GetHanziDecomposition (2nd): %v", err)
 	}
@@ -253,7 +253,7 @@ func TestAnnotateNewComponents_MarksNewAndExisting(t *testing.T) {
 		t.Fatalf("update total_attempts: %v", err)
 	}
 
-	results3, err := s.GetHanziDecomposition(ctx, []rune("好"))
+	results3, err := s.GetHanziDecomposition(ctx, 2, []rune("好"))
 	if err != nil {
 		t.Fatalf("GetHanziDecomposition (3rd): %v", err)
 	}
@@ -316,5 +316,125 @@ func TestGetTranslationsByZhTexts_DoesNotShowOtherLearnersGlosses(t *testing.T) 
 	}
 	if got["木"] != "wood" {
 		t.Errorf("lookup = %v, want the library gloss wood", got)
+	}
+}
+
+// saveUserDecomposition stores an edit of the user and fails the test on error.
+func saveUserDecomposition(t *testing.T, s *Store, userID int64, char, decomp string) {
+	t.Helper()
+	if err := s.SaveUserHanziDecomposition(context.Background(), userID, char, decomp); err != nil {
+		t.Fatalf("SaveUserHanziDecomposition %q: %v", char, err)
+	}
+}
+
+// userDecomposition returns what the character breakdown of the user shows:
+// the decomposition and the characters of its components.
+func userDecomposition(t *testing.T, s *Store, userID int64, char string) string {
+	t.Helper()
+	res, err := s.GetHanziDecomposition(context.Background(), userID, []rune(char))
+	if err != nil {
+		t.Fatalf("GetHanziDecomposition: %v", err)
+	}
+	out := ""
+	for _, d := range res {
+		out += d.Decomposition + " " + d.Definition + ":"
+		for _, c := range d.Components {
+			out += c.Character
+		}
+	}
+	return out
+}
+
+func TestGetHanziDecomposition_EditOfUser(t *testing.T) {
+	s := openTestDB(t)
+	seedHanziFull(t, s, "明", "bright", "⿰日月", `{"type":"ideographic"}`, "日", `["míng"]`)
+	for _, ch := range []string{"日", "月", "目"} {
+		seedHanziDef(t, s, ch, "def "+ch)
+	}
+	saveUserDecomposition(t, s, 2, "明", "⿰目月")
+	// 朙 is not in the dataset.
+	saveUserDecomposition(t, s, 2, "朙", "⿰日目")
+
+	for _, tc := range []struct {
+		userID int64
+		char   string
+		want   string
+	}{
+		{2, "明", "⿰目月 bright:目月"},
+		{1, "明", "⿰日月 bright:日月"},
+		{0, "明", "⿰日月 bright:日月"},
+		{2, "朙", "⿰日目 :日目"},
+		{1, "朙", ""},
+	} {
+		if got := userDecomposition(t, s, tc.userID, tc.char); got != tc.want {
+			t.Errorf("user %d, %s: got %q, want %q", tc.userID, tc.char, got, tc.want)
+		}
+	}
+	res, err := s.GetHanziDecomposition(context.Background(), 2, []rune("明"))
+	if err != nil || len(res) != 1 {
+		t.Fatalf("GetHanziDecomposition: %v, %v", res, err)
+	}
+	if res[0].Radical != "日" || len(res[0].Pinyin) != 1 || res[0].Etymology == nil {
+		t.Errorf("the other data of the character must stay: %+v", res[0])
+	}
+}
+
+func TestSaveUserHanziDecomposition_StoresOnlyDifferences(t *testing.T) {
+	s := openTestDB(t)
+	seedHanziDecomp(t, s, "明", "⿰日月")
+	edits := func() (n int) {
+		t.Helper()
+		if err := s.db.QueryRow(`SELECT COUNT(*) FROM user_hanzi_decomposition WHERE user_id = 2`).Scan(&n); err != nil {
+			t.Fatalf("count edits: %v", err)
+		}
+		return n
+	}
+	for _, step := range []struct {
+		decomp string
+		want   int
+	}{
+		{"⿰日月", 0}, {"⿰目月", 1}, {"⿰口月", 1}, {"⿰日月", 0},
+	} {
+		saveUserDecomposition(t, s, 2, "明", step.decomp)
+		if got := edits(); got != step.want {
+			t.Errorf("after %s: want %d edits, got %d", step.decomp, step.want, got)
+		}
+		if got, want := userDecomposition(t, s, 2, "明"), step.decomp+" :"; got != want {
+			t.Errorf("after %s: got %q", step.decomp, got)
+		}
+	}
+	if got := userDecomposition(t, s, 1, "明"); got != "⿰日月 :" {
+		t.Errorf("the dataset changed: %q", got)
+	}
+}
+
+// import-hanzi replaces the rows of the dataset. The edits must survive that.
+// They go away with the account.
+func TestUserHanziDecomposition_Lifetime(t *testing.T) {
+	s := openTestDB(t)
+	userID, err := s.CreateUser(context.Background(), "leaves@example.com", "x", "tok", time.Now().Add(time.Hour))
+	if err != nil {
+		t.Fatalf("CreateUser: %v", err)
+	}
+	seedHanziDecomp(t, s, "明", "⿰日月")
+	saveUserDecomposition(t, s, 2, "明", "⿰口月")
+	saveUserDecomposition(t, s, userID, "明", "⿰目月")
+
+	if _, err := s.db.Exec(`INSERT OR REPLACE INTO hanzi_decomposition (character, decomposition) VALUES ('明', '⿰日月')`); err != nil {
+		t.Fatalf("replace dataset row: %v", err)
+	}
+	if got := userDecomposition(t, s, userID, "明"); got != "⿰目月 :" {
+		t.Errorf("after an import: got %q, want the edit", got)
+	}
+
+	if _, err := s.db.Exec(`DELETE FROM users WHERE id = ?`, userID); err != nil {
+		t.Fatalf("delete user: %v", err)
+	}
+	var users string
+	if err := s.db.QueryRow(`SELECT GROUP_CONCAT(user_id) FROM user_hanzi_decomposition`).Scan(&users); err != nil {
+		t.Fatalf("read edits: %v", err)
+	}
+	if users != "2" {
+		t.Errorf("edits of users %s, want only user 2", users)
 	}
 }

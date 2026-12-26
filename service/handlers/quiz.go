@@ -102,7 +102,7 @@ func (h *QuizHandler) Next(w http.ResponseWriter, r *http.Request) {
 	// the HMM/component candidate selection below entirely on a hit.
 	if !difficult && userSettings != nil && userSettings.SentenceBlankEnabled &&
 		rand.Intn(100) < userSettings.SentenceBlankRatio {
-		card, err := h.Store.NextSentenceBlankCard(r.Context(), userID, langs, tags, func(p models.SM2Progress) string {
+		card, err := h.Store.NextSentenceBlankCard(r.Context(), userID, langs, tags, bucket, func(p models.SM2Progress) string {
 			return h.selectWordMode(r.Context(), p, requestedMode, userSettings, progCfg, nwCfg, randCfg)
 		})
 		if err != nil {
@@ -147,11 +147,6 @@ func (h *QuizHandler) Next(w http.ResponseWriter, r *http.Request) {
 
 	mnemonics := r.URL.Query().Get("mnemonics") != "false" && !difficult
 	trainComponents := r.URL.Query().Get("trainComponents") == "1" && !difficult
-
-	// Progress rows for named library entries are now seeded directly by the
-	// HMM library write endpoints (UpdateActor/UpdateLocation/UpdateToneRoom/
-	// UpsertProp) the moment an entry is named, so this no longer needs an
-	// EnsureHMMProgress sweep on every card fetch.
 
 	// Fetch HMM mnemonic candidate.
 	var hmmCard *models.HMMQuizCard

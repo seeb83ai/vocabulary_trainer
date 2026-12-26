@@ -1,6 +1,18 @@
 # Scheduling and quiz modes
 
-How the app decides which card comes next: the daily new-word cap, the gates that pause new words, accuracy tiers, and the Progressive, Cycle and Random modes.
+How the app decides which card comes next: the words that training uses, the daily new-word cap, the gates that pause new words, accuracy tiers, and the Progressive, Cycle and Random modes.
+
+## Which words training uses
+
+Training uses all your words that are not marked as known and that match the tag filter and the level filter of the training page (the *training pool*). The cards and the counters use the same words:
+
+- A word marked as known is never a card, also not in the difficult-words drill or in a sentence card. The due and drill counters and the number of available new words do not include it.
+- With a level filter (for example *Struggling*), the app introduces no new words, because an unseen word has no level yet. When the level has words but none is due today, and no component or mnemonic is due, the training page shows "All done for today".
+- A card is due today when its due date is before midnight UTC. This rule is the same for words, components, mnemonics and pinyin sounds.
+
+Words marked as known stay in the vocabulary list, in the total word count and in the mix-up detection.
+
+For all four card types the app looks for the next card in the same order: overdue cards first, then cards due later today, then cards that you answered wrong in the last minutes.
 
 ## Daily new-word cap
 
@@ -20,7 +32,7 @@ The training page stats bar shows **New today: X / Y**, so you can see how many 
 
 When more than one never-seen word is eligible to be introduced, the app picks which one first using two rules, in order:
 
-1. **Compound prerequisites.** If an unseen multi-character word is made up of substrings that are themselves existing, not-yet-introduced words in your vocabulary, the app introduces those component words first. For example, if your vocabulary contains 还, 可以, and 还可以, the app introduces 还 and 可以 before 还可以. Once every component word has been introduced, the compound is no longer held back.
+1. **Compound prerequisites.** If an unseen multi-character word is made up of substrings that are themselves existing, not-yet-introduced words in your vocabulary, the app introduces those component words first. For example, if your vocabulary contains 还, 可以, and 还可以, the app introduces 还 and 可以 before 还可以. Once every component word has been introduced, the compound is no longer held back. A component word that you marked as known counts as introduced.
 2. **Word frequency.** Among words with the same priority under rule 1, the app prefers the more frequently used word, using a bundled frequency ranking that's imported automatically (see [Word-frequency import](data-import.md#word-frequency-import)). Words without a frequency ranking sort after ranked ones. Ties fall back to the existing due-date ordering.
 
 **Single characters you already know as a component.** A single-character word whose character you already learned as a component gets no new-word screen. The app marks it as seen, and it goes into the normal reviews. The app does this only for words of the tags you train now. A word of an inactive tag stays unseen until you train its tag.

@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"testing"
 	"vocabulary_trainer/models"
 )
@@ -25,20 +26,19 @@ func clearAllHMMNames(t *testing.T, db *sql.DB) {
 	}
 }
 
-// seedHMMLibrary sets up exactly 4 named entries: one of each entity type.
-// Uses user_id = 1 (the initial user seeded by migration v20).
-func seedHMMLibrary(t *testing.T, db *sql.DB) {
+// seedHMMLibrary sets up exactly 4 named entries of testUserID: one of each
+// entity type.
+func seedHMMLibrary(t *testing.T, s *Store) {
 	t.Helper()
-	clearAllHMMNames(t, db)
-	stmts := []string{
-		`UPDATE hmm_actors SET actor_name = 'Bruce Lee' WHERE initial = 'b'`,
-		`UPDATE hmm_locations SET location_name = 'Grand Canyon' WHERE final_key = 'an'`,
-		`UPDATE hmm_tone_rooms SET room_name = 'Entrance' WHERE tone = 1`,
-		`INSERT OR IGNORE INTO hmm_props (user_id, radical, prop_name) VALUES (1, '一', 'razor blade')`,
-		`UPDATE hmm_props SET prop_name = 'razor blade' WHERE radical = '一'`,
-	}
-	for _, s := range stmts {
-		if _, err := db.Exec(s); err != nil {
+	ctx := context.Background()
+	clearAllHMMNames(t, s.db)
+	for _, err := range []error{
+		s.UpdateHMMActor(ctx, testUserID, "b", "Bruce Lee"),
+		s.UpdateHMMLocation(ctx, testUserID, "an", "Grand Canyon"),
+		s.UpdateHMMToneRoom(ctx, testUserID, 1, "Entrance"),
+		s.UpsertHMMProp(ctx, testUserID, "一", "razor blade"),
+	} {
+		if err != nil {
 			t.Fatalf("seedHMMLibrary: %v", err)
 		}
 	}
@@ -46,61 +46,9 @@ func seedHMMLibrary(t *testing.T, db *sql.DB) {
 
 const testUserID = int64(2)
 
-func TestEnsureHMMProgress(t *testing.T) {
-	store := openTestDB(t)
-	seedHMMLibrary(t, store.db)
-
-	if err := store.EnsureHMMProgress(context.Background(), testUserID); err != nil {
-		t.Fatalf("EnsureHMMProgress: %v", err)
-	}
-
-	// Named entries should have progress rows
-	for _, key := range []struct{ typ, key string }{
-		{"actor", "b"},
-		{"location", "an"},
-		{"tone_room", "1"},
-		{"prop", "一"},
-	} {
-		prog, err := store.GetHMMProgress(context.Background(), testUserID, key.typ, key.key)
-		if err != nil {
-			t.Fatalf("GetHMMProgress %s/%s: %v", key.typ, key.key, err)
-		}
-		if prog == nil {
-			t.Errorf("expected progress row for %s/%s, got nil", key.typ, key.key)
-		}
-	}
-
-	// Named entries should have first_seen_date set
-	prog, err := store.GetHMMProgress(context.Background(), testUserID, "actor", "b")
-	if err != nil {
-		t.Fatalf("GetHMMProgress actor/b: %v", err)
-	}
-	if prog.FirstSeenDate == "" {
-		t.Error("expected first_seen_date to be set for named entry")
-	}
-
-	// Unnamed entries (e.g. initial 'p' with empty actor_name) should have no row
-	prog, err = store.GetHMMProgress(context.Background(), testUserID, "actor", "p")
-	if err != nil {
-		t.Fatalf("GetHMMProgress actor/p: %v", err)
-	}
-	if prog != nil {
-		t.Error("expected nil progress for unnamed actor 'p'")
-	}
-
-	// Calling EnsureHMMProgress again is safe (INSERT OR IGNORE keeps existing rows)
-	if err := store.EnsureHMMProgress(context.Background(), testUserID); err != nil {
-		t.Fatalf("EnsureHMMProgress second call: %v", err)
-	}
-}
-
 func TestGetHMMProgress_RoundTrip(t *testing.T) {
 	store := openTestDB(t)
-	seedHMMLibrary(t, store.db)
-
-	if err := store.EnsureHMMProgress(context.Background(), testUserID); err != nil {
-		t.Fatalf("EnsureHMMProgress: %v", err)
-	}
+	seedHMMLibrary(t, store)
 
 	prog, err := store.GetHMMProgress(context.Background(), testUserID, "actor", "b")
 	if err != nil {
@@ -117,8 +65,8 @@ func TestGetHMMProgress_RoundTrip(t *testing.T) {
 	prog.TotalAttempts = 4
 	prog.Learning = false
 
-	if err := store.UpdateHMMProgress(context.Background(), *prog); err != nil {
-		t.Fatalf("UpdateHMMProgress: %v", err)
+	if err := updateHMMProgress(context.Background(), store.db, *prog); err != nil {
+		t.Fatalf("updateHMMProgress: %v", err)
 	}
 
 	// Read back
@@ -137,13 +85,48 @@ func TestGetHMMProgress_RoundTrip(t *testing.T) {
 	}
 }
 
+// A mnemonic answer saves the progress and the statistics. The third correct
+// answer in a row ends the learning phase and resets the counters to 3 of 3.
+func TestRecordHMMAnswer_SavesAnswer(t *testing.T) {
+	store := openTestDB(t)
+	seedHMMLibrary(t, store)
+	ctx := answerCtx(t)
+
+	for i, correct := range []bool{false, true, true, true} {
+		prev, updated, err := store.RecordHMMAnswer(ctx, testUserID, "actor", "b", correct)
+		if err != nil {
+			t.Fatalf("answer %d: %v", i+1, err)
+		}
+		if prev.TotalAttempts != i || !prev.LearningNewWord || updated.LearningNewWord != (i < 3) {
+			t.Errorf("answer %d: got %+v -> %+v", i+1, prev, updated)
+		}
+		saved, err := store.GetHMMProgress(ctx, testUserID, "actor", "b")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if saved.TotalAttempts != updated.TotalAttempts || saved.TotalCorrect != updated.TotalCorrect ||
+			saved.Repetitions != updated.Repetitions || saved.Learning != updated.LearningNewWord {
+			t.Errorf("answer %d: saved %+v, returned %+v", i+1, saved, updated)
+		}
+	}
+	if correct, wrong := todayStats(t, store, "hmm_stats"); correct != 3 || wrong != 1 {
+		t.Errorf("statistics = %d correct, %d wrong, want 3 and 1", correct, wrong)
+	}
+}
+
+func TestRecordHMMAnswer_NoProgress(t *testing.T) {
+	store := openTestDB(t)
+	if _, _, err := store.RecordHMMAnswer(answerCtx(t), testUserID, "actor", "unknown", true); !errors.Is(err, sql.ErrNoRows) {
+		t.Errorf("err = %v, want sql.ErrNoRows", err)
+	}
+	if correct, wrong := todayStats(t, store, "hmm_stats"); correct != 0 || wrong != 0 {
+		t.Errorf("statistics = %d correct, %d wrong, want none", correct, wrong)
+	}
+}
+
 func TestGetHMMStats(t *testing.T) {
 	store := openTestDB(t)
-	seedHMMLibrary(t, store.db)
-
-	if err := store.EnsureHMMProgress(context.Background(), testUserID); err != nil {
-		t.Fatalf("EnsureHMMProgress: %v", err)
-	}
+	seedHMMLibrary(t, store)
 
 	stats, err := store.GetHMMStats(context.Background(), testUserID, nil)
 	if err != nil {
@@ -169,11 +152,8 @@ func TestGetHMMStats(t *testing.T) {
 	}
 }
 
-// TestUpdateHMMActor_SeedsProgressRow locks in moving progress-row seeding
-// off the /api/quiz/next hot path (where EnsureHMMProgress previously ran on
-// every card fetch, doing 4 SELECTs plus one INSERT OR IGNORE per named
-// entry) and onto the library-write path instead: naming an actor should by
-// itself create its hmm_progress row, with no separate EnsureHMMProgress call.
+// TestUpdateHMMActor_SeedsProgressRow checks that naming an actor creates its
+// hmm_progress row. No other code creates the row later.
 func TestUpdateHMMActor_SeedsProgressRow(t *testing.T) {
 	store := openTestDB(t)
 	clearAllHMMNames(t, store.db)
@@ -195,8 +175,8 @@ func TestUpdateHMMActor_SeedsProgressRow(t *testing.T) {
 	}
 }
 
-// TestUpdateHMMActor_BlankNameDoesNotSeedProgress preserves EnsureHMMProgress's
-// existing rule that only named entries get a progress row.
+// TestUpdateHMMActor_BlankNameDoesNotSeedProgress checks that only named
+// entries get a progress row.
 func TestUpdateHMMActor_BlankNameDoesNotSeedProgress(t *testing.T) {
 	store := openTestDB(t)
 	clearAllHMMNames(t, store.db)

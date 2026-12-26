@@ -16,68 +16,8 @@ import (
 	"testing"
 	"time"
 	"vocabulary_trainer/db"
-	"vocabulary_trainer/handlers"
 	"vocabulary_trainer/models"
-
-	"github.com/go-chi/chi/v5"
 )
-
-// newRouterForUser returns a chi router wired to the given store and user ID.
-// All standard word / quiz / HMM routes are registered.
-func newRouterForUser(s *db.Store, userID int64) http.Handler {
-	wordsH := &handlers.WordsHandler{Store: s}
-	quizH := &handlers.QuizHandler{Store: s}
-	hmmH := &handlers.HMMHandler{Store: s}
-	mismatchH := &handlers.MismatchesHandler{Store: s}
-	componentH := &handlers.ComponentHandler{Store: s}
-
-	r := chi.NewRouter()
-	r.Use(handlers.WithUserID(userID))
-
-	r.Get("/api/quiz/next", quizH.Next)
-	r.Post("/api/quiz/answer", quizH.Answer)
-	r.Post("/api/quiz/skip", quizH.Skip)
-	r.Post("/api/quiz/acknowledge", quizH.Acknowledge)
-	r.Post("/api/quiz/advance", quizH.Advance)
-	r.Get("/api/quiz/stats", quizH.Stats)
-	r.Get("/api/quiz/word-stats", quizH.WordStats)
-	r.Get("/api/quiz/due-date-distribution", quizH.DueDateDistribution)
-	r.Get("/api/quiz/match-game", quizH.MatchGame)
-	r.Post("/api/quiz/match-answer", quizH.MatchAnswer)
-
-	r.Post("/api/component/answer", componentH.Answer)
-
-	r.Route("/api/words", func(r chi.Router) {
-		r.Get("/", wordsH.List)
-		r.Post("/", wordsH.Create)
-		r.Get("/export", wordsH.Export)
-		r.Route("/{id}", func(r chi.Router) {
-			r.Get("/", wordsH.GetByID)
-			r.Put("/", wordsH.Update)
-			r.Delete("/", wordsH.Delete)
-			r.Post("/translations", wordsH.AddTranslation)
-			r.Post("/review", wordsH.MarkReview)
-			r.Post("/reset", wordsH.ResetProgress)
-			r.Put("/hmm", hmmH.SaveScene)
-			r.Delete("/hmm", hmmH.DeleteScene)
-		})
-	})
-
-	r.Route("/api/hmm", func(r chi.Router) {
-		r.Get("/actors", hmmH.GetActors)
-		r.Put("/actors/{initial}", hmmH.UpdateActor)
-		r.Get("/locations", hmmH.GetLocations)
-		r.Put("/locations/{final}", hmmH.UpdateLocation)
-		r.Get("/tone-rooms", hmmH.GetToneRooms)
-		r.Put("/tone-rooms/{tone}", hmmH.UpdateToneRoom)
-		r.Get("/props", hmmH.GetProps)
-		r.Put("/props", hmmH.UpsertProp)
-	})
-
-	r.Get("/api/mismatches", mismatchH.List)
-
-	return r
-}
 
 // seedWordForUser creates a word directly in the DB owned by the given user.
 // newLearner creates a learner account besides the seeded users.
@@ -112,8 +52,8 @@ func TestIsolation_WordList_UserSeesOnlyOwnWords(t *testing.T) {
 	seedWordForUser(t, s, 1, "再见", "zàijiàn", []string{"goodbye"})
 	seedWordForUser(t, s, 2, "你好", "nǐ hǎo", []string{"hello"})
 
-	r1 := newRouterForUser(s, 1)
-	r2 := newRouterForUser(s, 2)
+	r1 := newRouterWithUserID(s, 1)
+	r2 := newRouterWithUserID(s, 2)
 
 	// User 1 should see exactly "再见".
 	rec := do(t, r1, "GET", "/api/words/", nil)
@@ -151,8 +91,8 @@ func TestIsolation_GetWordByID_CannotAccessOtherUsersWord(t *testing.T) {
 	idA := seedWordForUser(t, s, 1, "再见", "zàijiàn", []string{"goodbye"})
 	idB := seedWordForUser(t, s, 2, "你好", "nǐ hǎo", []string{"hello"})
 
-	r1 := newRouterForUser(s, 1)
-	r2 := newRouterForUser(s, 2)
+	r1 := newRouterWithUserID(s, 1)
+	r2 := newRouterWithUserID(s, 2)
 
 	// User 1 can fetch their own word.
 	rec := do(t, r1, "GET", fmt.Sprintf("/api/words/%d/", idA), nil)
@@ -179,7 +119,7 @@ func TestIsolation_DeleteWord_CannotDeleteOtherUsersWord(t *testing.T) {
 	s := openTestDB(t)
 	idA := seedWordForUser(t, s, 1, "再见", "zàijiàn", []string{"goodbye"})
 
-	r2 := newRouterForUser(s, 2)
+	r2 := newRouterWithUserID(s, 2)
 
 	// User 2 tries to delete user 1's word — should get 404.
 	rec := do(t, r2, "DELETE", fmt.Sprintf("/api/words/%d/", idA), nil)
@@ -188,7 +128,7 @@ func TestIsolation_DeleteWord_CannotDeleteOtherUsersWord(t *testing.T) {
 	}
 
 	// Verify the word still exists for user 1.
-	r1 := newRouterForUser(s, 1)
+	r1 := newRouterWithUserID(s, 1)
 	rec = do(t, r1, "GET", fmt.Sprintf("/api/words/%d/", idA), nil)
 	if rec.Code != http.StatusOK {
 		t.Errorf("user1 word should still exist after failed cross-user delete, got %d", rec.Code)
@@ -201,7 +141,7 @@ func TestIsolation_UpdateWord_CannotUpdateOtherUsersWord(t *testing.T) {
 	s := openTestDB(t)
 	idA := seedWordForUser(t, s, 1, "再见", "zàijiàn", []string{"goodbye"})
 
-	r2 := newRouterForUser(s, 2)
+	r2 := newRouterWithUserID(s, 2)
 
 	rec := do(t, r2, "PUT", fmt.Sprintf("/api/words/%d/", idA), models.UpdateWordRequest{
 		ZhText:       "再见",
@@ -219,7 +159,7 @@ func TestIsolation_MarkReview_CannotMarkOtherUsersWord(t *testing.T) {
 	s := openTestDB(t)
 	idA := seedWordForUser(t, s, 1, "再见", "zàijiàn", []string{"goodbye"})
 
-	r2 := newRouterForUser(s, 2)
+	r2 := newRouterWithUserID(s, 2)
 	rec := do(t, r2, "POST", fmt.Sprintf("/api/words/%d/review", idA), nil)
 	if rec.Code != http.StatusNotFound {
 		t.Errorf("user2 mark user1 word for review: want 404, got %d", rec.Code)
@@ -232,7 +172,7 @@ func TestIsolation_ResetProgress_CannotResetOtherUsersWord(t *testing.T) {
 	s := openTestDB(t)
 	idA := seedWordForUser(t, s, 1, "再见", "zàijiàn", []string{"goodbye"})
 
-	r2 := newRouterForUser(s, 2)
+	r2 := newRouterWithUserID(s, 2)
 	rec := do(t, r2, "POST", fmt.Sprintf("/api/words/%d/reset", idA), nil)
 	if rec.Code != http.StatusNotFound {
 		t.Errorf("user2 reset user1 word: want 404, got %d", rec.Code)
@@ -262,8 +202,8 @@ func TestIsolation_QuizNext_OnlyOwnWords(t *testing.T) {
 		_ = s.AcknowledgeWord(ctx, 2, w.ID)
 	}
 
-	r1 := newRouterForUser(s, a)
-	r2 := newRouterForUser(s, 2)
+	r1 := newRouterWithUserID(s, a)
+	r2 := newRouterWithUserID(s, 2)
 
 	rec1 := do(t, r1, "GET", "/api/quiz/next", nil)
 	if rec1.Code != http.StatusOK {
@@ -296,8 +236,8 @@ func TestIsolation_QuizStats_CountOnlyOwnWords(t *testing.T) {
 	}
 	seedWordForUser(t, s, 2, "你好", "nǐ hǎo", []string{"hello"})
 
-	r1 := newRouterForUser(s, 1)
-	r2 := newRouterForUser(s, 2)
+	r1 := newRouterWithUserID(s, 1)
+	r2 := newRouterWithUserID(s, 2)
 
 	rec1 := do(t, r1, "GET", "/api/quiz/stats", nil)
 	if rec1.Code != http.StatusOK {
@@ -336,8 +276,8 @@ func TestIsolation_HMMActors_UserSeesOnlyOwnLibrary(t *testing.T) {
 		t.Fatalf("UpdateHMMActor user2: %v", err)
 	}
 
-	r1 := newRouterForUser(s, 1)
-	r2 := newRouterForUser(s, 2)
+	r1 := newRouterWithUserID(s, 1)
+	r2 := newRouterWithUserID(s, 2)
 
 	// User 1 has no HMM data — expects empty list.
 	rec := do(t, r1, "GET", "/api/hmm/actors", nil)
@@ -380,7 +320,7 @@ func TestIsolation_HMMActors_UpdateDoesNotAffectOtherUser(t *testing.T) {
 		t.Fatalf("UpdateHMMActor user2: %v", err)
 	}
 
-	r2 := newRouterForUser(s, 2)
+	r2 := newRouterWithUserID(s, 2)
 
 	// User 2 updates their actor "c" to "Chuck Norris".
 	rec := do(t, r2, "PUT", "/api/hmm/actors/c", map[string]string{"actor_name": "Chuck Norris"})
@@ -427,8 +367,8 @@ func TestIsolation_HMMToneRooms_UserSeesOnlyOwnRooms(t *testing.T) {
 		t.Fatalf("UpdateHMMToneRoom user2: %v", err)
 	}
 
-	r1 := newRouterForUser(s, 1)
-	r2 := newRouterForUser(s, 2)
+	r1 := newRouterWithUserID(s, 1)
+	r2 := newRouterWithUserID(s, 2)
 
 	// User 1 has no tone-room rows — expects empty list.
 	rec := do(t, r1, "GET", "/api/hmm/tone-rooms", nil)
@@ -467,8 +407,8 @@ func TestIsolation_HMMToneRooms_UserSeesOnlyOwnRooms(t *testing.T) {
 func TestIsolation_CreateWord_WordOnlyVisibleToCreator(t *testing.T) {
 	s := openTestDB(t)
 	// User 1 is the read-only library (ADR-0005); learner a plays "user 1".
-	r1 := newRouterForUser(s, newLearner(t, s))
-	r2 := newRouterForUser(s, 2)
+	r1 := newRouterWithUserID(s, newLearner(t, s))
+	r2 := newRouterWithUserID(s, 2)
 
 	// User 1 creates a word via the HTTP API.
 	rec := do(t, r1, "POST", "/api/words/", models.CreateWordRequest{
@@ -515,7 +455,7 @@ func TestIsolation_QuizAnswer_CannotAnswerOtherUsersWord(t *testing.T) {
 		t.Fatalf("AcknowledgeWord: %v", err)
 	}
 
-	r2 := newRouterForUser(s, 2)
+	r2 := newRouterWithUserID(s, 2)
 
 	// User 2 tries to submit an answer for user 1's word.
 	rec := do(t, r2, "POST", "/api/quiz/answer", models.AnswerRequest{
@@ -545,8 +485,8 @@ func TestIsolation_DueDateDistribution_OnlyOwnWords(t *testing.T) {
 	}
 
 	// User 1 sees exactly 1 entry; user 2 sees 0.
-	r1 := newRouterForUser(s, a)
-	r2 := newRouterForUser(s, 2)
+	r1 := newRouterWithUserID(s, a)
+	r2 := newRouterWithUserID(s, 2)
 
 	rec := do(t, r1, "GET", "/api/quiz/due-date-distribution", nil)
 	if rec.Code != http.StatusOK {
@@ -577,7 +517,7 @@ func TestIsolation_Skip_CannotSkipOtherUsersWord(t *testing.T) {
 	// User 1 owns a word.
 	idA := seedWordForUser(t, s, 1, "再见", "zàijiàn", []string{"goodbye"})
 
-	r2 := newRouterForUser(s, 2)
+	r2 := newRouterWithUserID(s, 2)
 
 	// User 2 tries to skip user 1's word — must be rejected (404).
 	rec := do(t, r2, "POST", "/api/quiz/skip", map[string]int64{"word_id": idA})
@@ -594,7 +534,7 @@ func TestIsolation_Acknowledge_CannotAcknowledgeOtherUsersWord(t *testing.T) {
 	// User 1 owns a word.
 	idA := seedWordForUser(t, s, 1, "再见", "zàijiàn", []string{"goodbye"})
 
-	r2 := newRouterForUser(s, 2)
+	r2 := newRouterWithUserID(s, 2)
 
 	rec := do(t, r2, "POST", "/api/quiz/acknowledge", map[string]int64{"word_id": idA})
 	if rec.Code != http.StatusNotFound {
@@ -620,7 +560,7 @@ func TestIsolation_Advance_OnlyOwnWords(t *testing.T) {
 		t.Fatalf("SkipWord user1: %v", err)
 	}
 
-	r2 := newRouterForUser(s, 2)
+	r2 := newRouterWithUserID(s, 2)
 
 	// User 2 advances 1 word — should advance 0 (they have no words).
 	rec := do(t, r2, "POST", "/api/quiz/advance", map[string]any{"count": 1})
@@ -635,7 +575,7 @@ func TestIsolation_Advance_OnlyOwnWords(t *testing.T) {
 
 	// Verify user1's word still has a future due date via stats.
 	// If advance had wrongly affected user1, available_to_advance would be 0.
-	r1 := newRouterForUser(s, a)
+	r1 := newRouterWithUserID(s, a)
 	rec = do(t, r1, "GET", "/api/quiz/stats", nil)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("user1 stats: %d", rec.Code)
@@ -659,7 +599,7 @@ func TestIsolation_HMMScene_DeleteCannotDeleteOtherUsersScene(t *testing.T) {
 		t.Fatalf("UpsertHMMScene: %v", err)
 	}
 
-	r2 := newRouterForUser(s, 2)
+	r2 := newRouterWithUserID(s, 2)
 
 	// User 2 tries to delete user 1's scene.
 	rec := do(t, r2, "DELETE", fmt.Sprintf("/api/words/%d/hmm", idA), nil)
@@ -688,8 +628,8 @@ func TestIsolation_HMMLocations_UserSeesOnlyOwnLocations(t *testing.T) {
 		t.Fatalf("UpdateHMMLocation user2: %v", err)
 	}
 
-	r1 := newRouterForUser(s, 1)
-	r2 := newRouterForUser(s, 2)
+	r1 := newRouterWithUserID(s, 1)
+	r2 := newRouterWithUserID(s, 2)
 
 	// User 1 has no location rows — expects empty list.
 	rec := do(t, r1, "GET", "/api/hmm/locations", nil)
@@ -734,8 +674,8 @@ func TestIsolation_HMMProps_UserSeesOnlyOwnProps(t *testing.T) {
 		t.Fatalf("UpsertHMMProp user2: %v", err)
 	}
 
-	r1 := newRouterForUser(s, 1)
-	r2 := newRouterForUser(s, 2)
+	r1 := newRouterWithUserID(s, 1)
+	r2 := newRouterWithUserID(s, 2)
 
 	// User 1 has no props — expects empty list.
 	rec := do(t, r1, "GET", "/api/hmm/props", nil)
@@ -773,8 +713,8 @@ func TestIsolation_Mismatches_OnlyOwnConfusions(t *testing.T) {
 		t.Fatalf("UpsertConfusion: %v", err)
 	}
 
-	r1 := newRouterForUser(s, 1)
-	r2 := newRouterForUser(s, 2)
+	r1 := newRouterWithUserID(s, 1)
+	r2 := newRouterWithUserID(s, 2)
 
 	// User 1 should see their confusion.
 	rec := do(t, r1, "GET", "/api/mismatches", nil)
@@ -826,8 +766,8 @@ func TestIsolation_ComponentConfusion_OnlyOwnEntities(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	rOwner := newRouterForUser(s, 2)
-	rOther := newRouterForUser(s, 1)
+	rOwner := newRouterWithUserID(s, 2)
+	rOther := newRouterWithUserID(s, 1)
 
 	// The owner answers wrong with "To go" — must be reported as confused with their own word.
 	rec := do(t, rOwner, "POST", "/api/component/answer", map[string]string{
@@ -905,7 +845,7 @@ func TestIsolation_MatchAnswer_ComponentBranch_CannotAffectOtherUsersProgress(t 
 		t.Fatalf("read user1 component progress before: %v", err)
 	}
 
-	r2 := newRouterForUser(s, 2)
+	r2 := newRouterWithUserID(s, 2)
 	rec := do(t, r2, "POST", "/api/quiz/match-answer", map[string]any{
 		"kind":      models.ConfusionKindComponent,
 		"character": "扑",
@@ -941,8 +881,8 @@ func TestIsolation_Export_OnlyOwnWords(t *testing.T) {
 	seedWordForUser(t, s, 1, "再见", "zàijiàn", []string{"goodbye"})
 	seedWordForUser(t, s, 2, "你好", "nǐ hǎo", []string{"hello"})
 
-	r1 := newRouterForUser(s, 1)
-	r2 := newRouterForUser(s, 2)
+	r1 := newRouterWithUserID(s, 1)
+	r2 := newRouterWithUserID(s, 2)
 
 	// User 1's export should contain only "再见".
 	rec := do(t, r1, "GET", "/api/words/export", nil)

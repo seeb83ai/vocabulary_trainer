@@ -121,7 +121,9 @@ function openComponentEdit(char) {
     const translations = {};
     if (enDef) translations['en'] = enDef.split(/[,;]+/).map(s => s.trim()).filter(Boolean);
     if (deDef) translations['de'] = deDef.split(/[,;]+/).map(s => s.trim()).filter(Boolean);
-    loadCompHMMBuilder('comp-hmm-builder', char, { preloadedCtx: hmmCtx, zh: char, translations });
+    loadHMMBuilder('comp-hmm-builder', `/api/components/${encodeURIComponent(char)}`, {
+      preloadedCtx: hmmCtx, kind: 'character', zh: char, translations,
+    });
   }).catch(e => {
     $('comp-edit-form').innerHTML = `<span class="text-red-500 text-sm">${escHtml(e.message)}</span>`;
   });

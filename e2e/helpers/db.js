@@ -222,6 +222,26 @@ export function seedDueComponent(email, character, definition, dueOffset = '-1 m
 }
 
 /**
+ * Add a character to the hanzi decomposition data, as import-hanzi and
+ * fill-hanzi-translations would.
+ * @param {string} character
+ * @param {{en: string, de?: string, pinyin?: string, decomposition?: string}} data
+ */
+export function seedHanzi(character, { en, de, pinyin, decomposition }) {
+  const db = new DatabaseSync(getDbPath());
+  try {
+    db.exec('PRAGMA busy_timeout = 5000');
+    db.prepare('INSERT INTO hanzi_decomposition (character, definition, pinyin, decomposition) VALUES (?, ?, ?, ?)')
+      .run(character, en, pinyin ? JSON.stringify([pinyin]) : null, decomposition || null);
+    const insert = db.prepare('INSERT INTO hanzi_decomposition_translation (character, lang, definition) VALUES (?, ?, ?)');
+    insert.run(character, 'EN', en);
+    if (de) insert.run(character, 'DE', de);
+  } finally {
+    db.close();
+  }
+}
+
+/**
  * Add a dictionary entry (cedict_entries), as import-cedict would.
  * @param {string} simplified
  * @param {string} lang 'en' or 'de'
@@ -234,6 +254,26 @@ export function seedCedictEntry(simplified, lang, pinyin, definition) {
     db.exec('PRAGMA busy_timeout = 5000');
     db.prepare('INSERT INTO cedict_entries (simplified, lang, pinyin, definition) VALUES (?, ?, ?, ?)')
       .run(simplified, lang, pinyin, definition);
+  } finally {
+    db.close();
+  }
+}
+
+/**
+ * Give the user blank mnemonic library rows for one syllable (actor, location,
+ * tone room). The migrations create these rows only for user 2.
+ * @param {string} email
+ * @param {{initial: string, category: string, final: string, tone: number}} syllable
+ */
+export function seedBlankMnemonicLibrary(email, { initial, category, final, tone }) {
+  const db = new DatabaseSync(getDbPath());
+  try {
+    db.exec('PRAGMA busy_timeout = 5000');
+    const userRow = db.prepare('SELECT id FROM users WHERE email = ?').get(email);
+    if (!userRow) throw new Error(`seedBlankMnemonicLibrary: no user found for email ${email}`);
+    db.prepare('INSERT INTO hmm_actors (user_id, initial, category) VALUES (?, ?, ?)').run(userRow.id, initial, category);
+    db.prepare('INSERT INTO hmm_locations (user_id, final_key) VALUES (?, ?)').run(userRow.id, final);
+    db.prepare('INSERT INTO hmm_tone_rooms (user_id, tone) VALUES (?, ?)').run(userRow.id, tone);
   } finally {
     db.close();
   }
