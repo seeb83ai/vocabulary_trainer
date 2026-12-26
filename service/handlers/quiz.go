@@ -102,7 +102,7 @@ func (h *QuizHandler) Next(w http.ResponseWriter, r *http.Request) {
 	// the HMM/component candidate selection below entirely on a hit.
 	if !difficult && userSettings != nil && userSettings.SentenceBlankEnabled &&
 		rand.Intn(100) < userSettings.SentenceBlankRatio {
-		card, err := h.Store.NextSentenceBlankCard(r.Context(), userID, langs, tags, func(p models.SM2Progress) string {
+		card, err := h.Store.NextSentenceBlankCard(r.Context(), userID, langs, tags, bucket, func(p models.SM2Progress) string {
 			return h.selectWordMode(r.Context(), p, requestedMode, userSettings, progCfg, nwCfg, randCfg)
 		})
 		if err != nil {

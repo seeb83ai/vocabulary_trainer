@@ -176,7 +176,7 @@ func TestFindSentenceBlank_ReturnsEarliestDueWordInEligibleSentence(t *testing.T
 	markReviewed(t, s, mai, 1, 1, now.Add(-1*time.Hour)) // earliest due
 	markReviewed(t, s, niunai, 1, 1, now.Add(3*time.Hour))
 
-	match, err := s.findSentenceBlank(ctx, testUserID, nil)
+	match, err := s.findSentenceBlank(ctx, testUserID, nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -204,7 +204,7 @@ func TestFindSentenceBlank_NoDueWords_ReturnsNil(t *testing.T) {
 	markReviewed(t, s, mai, 1, 1, future)
 	markReviewed(t, s, niunai, 1, 1, future)
 
-	match, err := s.findSentenceBlank(ctx, testUserID, nil)
+	match, err := s.findSentenceBlank(ctx, testUserID, nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -226,7 +226,7 @@ func TestFindSentenceBlank_SPrefixTagIsNotASentence(t *testing.T) {
 	markReviewed(t, s, mai, 1, 1, now.Add(-1*time.Hour))
 	markReviewed(t, s, niunai, 1, 1, now.Add(-1*time.Hour))
 
-	match, err := s.findSentenceBlank(ctx, testUserID, nil)
+	match, err := s.findSentenceBlank(ctx, testUserID, nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -246,7 +246,7 @@ func TestFindSentenceBlank_SentenceNotFullyCovered_NotEligible(t *testing.T) {
 	markReviewed(t, s, wo, 1, 1, now.Add(-2*time.Hour))
 	markReviewed(t, s, mai, 1, 1, now.Add(-1*time.Hour))
 
-	match, err := s.findSentenceBlank(ctx, testUserID, nil)
+	match, err := s.findSentenceBlank(ctx, testUserID, nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -264,7 +264,7 @@ func TestFindSentenceBlank_OneWordSentence_NotEligible(t *testing.T) {
 	seedWordWithTags(t, s, "从来！", "cóng lái!", []string{"Always!"}, []string{"test_s"})
 	markReviewed(t, s, conglai, 1, 1, time.Now().UTC().Add(-1*time.Hour))
 
-	match, err := s.findSentenceBlank(ctx, testUserID, nil)
+	match, err := s.findSentenceBlank(ctx, testUserID, nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -289,7 +289,7 @@ func TestFindSentenceBlank_DictionaryWordSentence_NotEligible(t *testing.T) {
 	markReviewed(t, s, cong, 1, 1, now.Add(-1*time.Hour))
 	markReviewed(t, s, lai, 1, 1, now.Add(-1*time.Hour))
 
-	match, err := s.findSentenceBlank(ctx, testUserID, nil)
+	match, err := s.findSentenceBlank(ctx, testUserID, nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -326,7 +326,7 @@ func TestFindSentenceBlank_TagFilterRestrictsToTrainedWords(t *testing.T) {
 
 	// With filter ["trained"]: none of wo/mai/niunai are in that tag →
 	// due-word set is empty → no sentence blank card.
-	match, err := s.findSentenceBlank(ctx, testUserID, []string{"trained"})
+	match, err := s.findSentenceBlank(ctx, testUserID, []string{"trained"}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -335,7 +335,7 @@ func TestFindSentenceBlank_TagFilterRestrictsToTrainedWords(t *testing.T) {
 	}
 
 	// With filter ["other"]: all words are in that tag → sentence blank found.
-	match, err = s.findSentenceBlank(ctx, testUserID, []string{"other", "test_s"})
+	match, err = s.findSentenceBlank(ctx, testUserID, []string{"other", "test_s"}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -360,7 +360,7 @@ func TestNextSentenceBlankCard_ZhBlankDirection(t *testing.T) {
 	markReviewed(t, s, mai, 0, 1, now.Add(-1*time.Hour))
 	markReviewed(t, s, niunai, 1, 1, now.Add(2*time.Hour))
 
-	card, err := s.NextSentenceBlankCard(ctx, testUserID, []string{"en"}, nil, fixedMode(models.ModeTranslToZh))
+	card, err := s.NextSentenceBlankCard(ctx, testUserID, []string{"en"}, nil, "", fixedMode(models.ModeTranslToZh))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -405,7 +405,7 @@ func TestNextSentenceBlankCard_SelectModeGetsTargetProgress(t *testing.T) {
 	markReviewed(t, s, niunai, 1, 1, now.Add(2*time.Hour))
 
 	var got models.SM2Progress
-	_, err := s.NextSentenceBlankCard(ctx, testUserID, []string{"en"}, nil, func(p models.SM2Progress) string {
+	_, err := s.NextSentenceBlankCard(ctx, testUserID, []string{"en"}, nil, "", func(p models.SM2Progress) string {
 		got = p
 		return models.ModeTranslToZh
 	})
@@ -445,7 +445,7 @@ func TestNextSentenceBlankCard_ModeMapsByAnswerLanguage(t *testing.T) {
 			markReviewed(t, s, mai, 1, 1, now.Add(2*time.Hour))
 			markReviewed(t, s, niunai, 10, 10, now.Add(-1*time.Hour))
 
-			card, err := s.NextSentenceBlankCard(ctx, testUserID, []string{"en"}, nil, fixedMode(tc.mode))
+			card, err := s.NextSentenceBlankCard(ctx, testUserID, []string{"en"}, nil, "", fixedMode(tc.mode))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -490,7 +490,7 @@ func TestNextSentenceBlankCard_TranslationBlankDirection(t *testing.T) {
 	// Earliest due date of the three, so it's the target word.
 	markReviewed(t, s, niunai, 10, 10, now.Add(-1*time.Hour))
 
-	card, err := s.NextSentenceBlankCard(ctx, testUserID, []string{"en"}, nil, fixedMode(models.ModeZhToTransl))
+	card, err := s.NextSentenceBlankCard(ctx, testUserID, []string{"en"}, nil, "", fixedMode(models.ModeZhToTransl))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -542,7 +542,7 @@ func TestNextSentenceBlankCard_TranslationBlankInSecondLanguage_AnswerLangDE(t *
 	markReviewed(t, s, mai, 1, 1, now.Add(2*time.Hour))
 	markReviewed(t, s, niunai, 10, 10, now.Add(-1*time.Hour))
 
-	card, err := s.NextSentenceBlankCard(ctx, testUserID, []string{"en", "de"}, nil, fixedMode(models.ModeZhToTransl))
+	card, err := s.NextSentenceBlankCard(ctx, testUserID, []string{"en", "de"}, nil, "", fixedMode(models.ModeZhToTransl))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -575,7 +575,7 @@ func TestNextSentenceBlankCard_TranslationUnsupported_ReturnsNil(t *testing.T) {
 	markReviewed(t, s, mai, 10, 10, now.Add(-1*time.Hour))
 	markReviewed(t, s, niunai, 1, 1, now.Add(2*time.Hour))
 
-	card, err := s.NextSentenceBlankCard(ctx, testUserID, []string{"en"}, nil, fixedMode(models.ModeZhToTransl))
+	card, err := s.NextSentenceBlankCard(ctx, testUserID, []string{"en"}, nil, "", fixedMode(models.ModeZhToTransl))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -598,7 +598,7 @@ func TestNextSentenceBlankCard_TranslationAllBlank_ReturnsNil(t *testing.T) {
 	markReviewed(t, s, xiexie, 10, 10, now.Add(-1*time.Hour))
 	markReviewed(t, s, ni, 1, 1, now.Add(2*time.Hour))
 
-	card, err := s.NextSentenceBlankCard(ctx, testUserID, []string{"en"}, nil, fixedMode(models.ModeZhToTransl))
+	card, err := s.NextSentenceBlankCard(ctx, testUserID, []string{"en"}, nil, "", fixedMode(models.ModeZhToTransl))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -613,7 +613,7 @@ func TestNextSentenceBlankCard_NoEligibleSentence_ReturnsNil(t *testing.T) {
 	id := seedWord(t, s, "水", "shuǐ", []string{"water"})
 	markReviewed(t, s, id, 1, 1, time.Now().UTC().Add(-1*time.Hour))
 
-	card, err := s.NextSentenceBlankCard(ctx, testUserID, []string{"en"}, nil, fixedMode(models.ModeTranslToZh))
+	card, err := s.NextSentenceBlankCard(ctx, testUserID, []string{"en"}, nil, "", fixedMode(models.ModeTranslToZh))
 	if err != nil {
 		t.Fatal(err)
 	}
