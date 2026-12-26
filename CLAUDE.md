@@ -263,6 +263,7 @@ individual rows in `schema_migrations` on first run after the upgrade.
 | `service/handlers/routes.go` | `API` — all handlers and limits; `Register` adds every `/api` route with its rate limit and body limit (used by `main.go` and the handler tests) |
 | `service/handlers/words.go` | CRUD + `AddTranslation` handler, shared `writeJSON`/`writeError`/`parseID` |
 | `service/handlers/quiz.go` | `QuizHandler`, `Next`, `Answer`, `Skip`, `Acknowledge`, `Advance`, `FlagDifficult` |
+| `service/handlers/quiz_judge.go` | `loadQuestion` — the word, settings, languages and correct texts of an answer, for `Answer` and `AcceptCorrect`. `judgeAnswer` — correct or not, mix-up, homophone, shared meaning, pinyin of the typed word (reads only, before the save). `saveMixUp` (after the save) |
 | `service/handlers/quiz_translation_filter.go` | `loadTranslationsForCard`, `filterTranslationsForDisplay` — hides low-rank translations on quiz cards per user settings |
 | `service/handlers/quiz_stats.go` | `DailyStats`, `WordStats`, `Stats`, `DueDateDistribution` |
 | `service/handlers/quiz_matchgame.go` | `MatchGame`, `MatchAnswer` handlers |
@@ -398,6 +399,7 @@ individual rows in `schema_migrations` on first run after the upgrade.
 | `service/sm2/testdata/tier_cases.json` | Cases for Go and Vitest: `ClassifyTier` and `wordTier` |
 | `service/sm2/testdata/answer_cases.json` | Cases for Go and Vitest: `NormalizeAnswer`/`ExpandVariants`/`CheckAnswer` and `normalizeAnswer`/`expandVariants`/`isTransCorrect` |
 | `service/handlers/testdata/hanzi_text_cases.json` | Cases for Go and Vitest: `stripHanziParts`, noise glosses, `isSpeakableZh` |
+| `service/models/testdata/zh_answer_mode_cases.json` | Cases for Go and Vitest: `IsZhAnswerMode` and `isZhAnswerMode` |
 | `service/db/testdata/tag_group_cases.json`, `service/db/testdata/coverage_cases.json` | Cases for Go and Vitest: `tagGroupKey`, component coverage selection |
 
 ### Deployment
