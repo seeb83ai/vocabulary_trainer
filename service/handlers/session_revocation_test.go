@@ -13,8 +13,6 @@ import (
 	"vocabulary_trainer/db"
 	"vocabulary_trainer/handlers"
 	"vocabulary_trainer/llm"
-
-	"github.com/go-chi/chi/v5"
 )
 
 const testSessionSecret = "a3f1c2e4b5d6a7f8e9c0d1b2a3f4e5d6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2"
@@ -51,19 +49,12 @@ func newSessionRouterWith(t *testing.T, configure func(*handlers.SettingsHandler
 	if configure != nil {
 		configure(settingsH)
 	}
-	llmH := &handlers.LLMHandler{Client: serverLLM, Store: s, SettingsHandler: settingsH}
-	translateH := &handlers.TranslateHandler{Store: s, SettingsHandler: settingsH}
-	r := chi.NewRouter()
-	r.Use(authH.Middleware)
-	r.Post("/api/login", authH.Login)
-	r.Post("/api/register", authH.Register)
-	r.Post("/api/logout", authH.Logout)
-	r.Post("/api/change-password", authH.ChangePassword)
-	r.Get("/api/settings", settingsH.Get)
-	r.Put("/api/settings/api-keys", settingsH.PutAPIKeys)
-	r.Get("/api/translate/config", translateH.Config(false, serverLLM != nil))
-	r.Post("/api/words/{id}/hmm/generate-scene", llmH.GenerateScene)
-	return r, s
+	api := newTestAPI(s)
+	api.Auth = authH
+	api.Settings = settingsH
+	api.LLM = &handlers.LLMHandler{Client: serverLLM, Store: s, SettingsHandler: settingsH}
+	api.Translate = &handlers.TranslateHandler{Store: s, SettingsHandler: settingsH}
+	return newAPIRouter(api, authH.Middleware), s
 }
 
 // device is one browser: the cookies it got from its last login.

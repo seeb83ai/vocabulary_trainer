@@ -11,8 +11,6 @@ import (
 	"vocabulary_trainer/handlers"
 	"vocabulary_trainer/llm"
 	"vocabulary_trainer/models"
-
-	"github.com/go-chi/chi/v5"
 )
 
 // mockLLMClient implements llm.Client for testing.
@@ -52,11 +50,9 @@ func buildLLMRouter(t *testing.T, client llm.Client) (http.Handler, int64) {
 	if err != nil {
 		t.Fatalf("CreateWord: %v", err)
 	}
-	llmH := &handlers.LLMHandler{Client: client, Store: store}
-	r := chi.NewRouter()
-	r.Use(handlers.WithUserID(2))
-	r.Post("/api/words/{id}/hmm/generate-scene", llmH.GenerateScene)
-	return r, id
+	api := newTestAPI(store)
+	api.LLM = &handlers.LLMHandler{Client: client, Store: store}
+	return newAPIRouter(api, handlers.WithUserID(2)), id
 }
 
 func postGenerateScene(t *testing.T, r http.Handler, id int64, body any) *httptest.ResponseRecorder {

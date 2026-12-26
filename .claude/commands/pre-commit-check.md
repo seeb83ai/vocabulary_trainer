@@ -6,9 +6,7 @@ Go through each item and confirm it passes:
 
 2. **JS tests** — `npm test` completes with no failures (only required if JS files were changed).
 
-3. **Route registration** — If a new HTTP endpoint was added, it is registered in **both**:
-   - `service/main.go` (the live router)
-   - `newRouter()` inside `service/handlers/router_test.go` (the test router)
+3. **Route registration** — If a new HTTP endpoint was added, it is registered in `API.Register` (`service/handlers/routes.go`) and has a row in `docs/api.md`. Handler tests use `newRouter()` or `newAPIRouter()`, not a router of their own.
 
 4. **README updated** — If user-visible behaviour changed (new quiz rule, new UI element, new API endpoint, new Makefile target, new env var), `README.md` has been updated accordingly.
 

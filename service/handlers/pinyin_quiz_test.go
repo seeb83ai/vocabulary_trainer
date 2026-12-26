@@ -8,20 +8,13 @@ import (
 	"vocabulary_trainer/db"
 	"vocabulary_trainer/handlers"
 	"vocabulary_trainer/models"
-
-	"github.com/go-chi/chi/v5"
 )
 
 func newPinyinRouter(t *testing.T, s *db.Store) http.Handler {
 	t.Helper()
-	pinyinH := &handlers.PinyinQuizHandler{Store: s, PinyinAudioDirs: []string{t.TempDir()}}
-	r := chi.NewRouter()
-	r.Use(handlers.WithUserID(2))
-	r.Get("/api/pinyin-quiz/next", pinyinH.Next)
-	r.Post("/api/pinyin-quiz/answer", pinyinH.Answer)
-	r.Get("/api/pinyin-quiz/stats", pinyinH.Stats)
-	r.Get("/api/pinyin-quiz/tags", pinyinH.ListTags)
-	return r
+	api := newTestAPI(s)
+	api.PinyinQuiz.PinyinAudioDirs = []string{t.TempDir()}
+	return newAPIRouter(api, handlers.WithUserID(2))
 }
 
 func seedPinyinSounds(t *testing.T, store *db.Store) {

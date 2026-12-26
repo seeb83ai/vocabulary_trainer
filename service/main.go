@@ -319,15 +319,11 @@ func main() {
 	userPerMin := envInt("RATE_LIMIT_USER_PER_MIN", 300)
 	expensivePerMin := envInt("RATE_LIMIT_EXPENSIVE_PER_MIN", 20)
 	log.Printf("Rate limits per minute: unauth=%d auth-user=%d expensive=%d", authPerMin, userPerMin, expensivePerMin)
-	ipLimiter := handlers.NewRateLimiter(authPerMin, time.Minute)
 	userLimiter := handlers.NewRateLimiter(userPerMin, time.Minute)
-	expensiveLimiter := handlers.NewRateLimiter(expensivePerMin, time.Minute)
 
 	// Issue reporting is tightly limited per user AND per IP to deter spam.
 	githubIssuePerMin := envInt("RATE_LIMIT_GITHUB_ISSUE_PER_MIN", 5)
 	log.Printf("Rate limit per minute: github-issues=%d (per user and per IP)", githubIssuePerMin)
-	githubIssueUserLimiter := handlers.NewRateLimiter(githubIssuePerMin, time.Minute)
-	githubIssueIPLimiter := handlers.NewRateLimiter(githubIssuePerMin, time.Minute)
 
 	r := chi.NewRouter()
 	r.MethodNotAllowed(methodNotAllowed(r))
@@ -340,174 +336,42 @@ func main() {
 	// middleware (UserOrIPKey falls back to IP for unauth-allowed paths).
 	r.Use(handlers.RateLimitMiddleware(userLimiter, handlers.UserOrIPKey()))
 
-	// IP-based limiter for credential and account-creation endpoints (tight
-	// budget to slow brute-force and enumeration).
-	ipLimit := handlers.RateLimitMiddleware(ipLimiter, handlers.IPKey())
-	expensiveLimit := handlers.RateLimitMiddleware(expensiveLimiter, handlers.UserOrIPKey())
-
-	// Stack a per-user and a per-IP limiter on issue submission so both
-	// dimensions are enforced independently.
-	githubIssueIPLimit := handlers.RateLimitMiddleware(githubIssueIPLimiter, handlers.IPKey())
-	githubIssueUserLimit := handlers.RateLimitMiddleware(githubIssueUserLimiter, func(r *http.Request) string {
-		if uid := handlers.UserIDFromContext(r.Context()); uid > 0 {
-			return "u:" + strconv.FormatInt(uid, 10)
-		}
-		return ""
-	})
-
-	// API routes. Cap JSON request bodies so an unbounded upload cannot
-	// exhaust memory; oversized bodies make the JSON decoders fail with 400.
+	// API routes, see handlers/routes.go.
 	maxBodyBytes := int64(envInt("MAX_BODY_BYTES", 1<<20))
 	log.Printf("Max request body: %d bytes (set MAX_BODY_BYTES to change)", maxBodyBytes)
-	r.Route("/api", func(r chi.Router) {
-		r.Use(handlers.MaxBytes(maxBodyBytes))
-		r.Get("/auth/status", handlers.AuthStatus(authH))
-		// Public demo quiz for the landing page (stateless, no user data).
-		r.Get("/demo/cards", demoH.Cards)
-		r.Post("/demo/answer", demoH.Answer)
-		r.With(ipLimit).Post("/login", authH.Login)
-		r.Post("/logout", authH.Logout)
-		r.With(ipLimit).Post("/register", authH.Register)
-		r.With(ipLimit).Get("/verify-email", authH.VerifyEmail)
-		r.Get("/me", authH.Me)
-		r.With(expensiveLimit).Post("/change-password", authH.ChangePassword)
-		r.Get("/quiz/next", quizH.Next)
-		r.Post("/quiz/answer", quizH.Answer)
-		r.Post("/quiz/accept-correct", quizH.AcceptCorrect)
-		r.Get("/quiz/langs", quizH.Langs)
-		r.Post("/quiz/skip", quizH.Skip)
-		r.Post("/quiz/acknowledge", quizH.Acknowledge)
-		r.Post("/quiz/acknowledge-random", quizH.AcknowledgeRandom)
-		r.Post("/quiz/advance", quizH.Advance)
-		r.Get("/quiz/match-game", quizH.MatchGame)
-		r.Post("/quiz/match-answer", quizH.MatchAnswer)
-		r.Post("/quiz/difficult", quizH.FlagDifficult)
-		r.Post("/quiz/difficult/clear", quizH.ClearDifficult)
-		r.Get("/quiz/wrong-today", quizH.WrongToday)
-		r.Post("/quiz/wrong-today/retrain", quizH.RetrainWrongToday)
-		r.Get("/quiz/stats", quizH.Stats)
-		r.Get("/quiz/daily-stats", quizH.DailyStats)
-		r.Get("/quiz/word-stats", quizH.WordStats)
-		r.Get("/quiz/due-date-distribution", quizH.DueDateDistribution)
-		r.Post("/quiz/record-time", quizH.RecordTime)
-		r.Route("/words", func(r chi.Router) {
-			r.Get("/", wordsH.List)
-			r.Post("/", wordsH.Create)
-			r.Get("/export", wordsH.Export)
-			r.Route("/{id}", func(r chi.Router) {
-				r.Get("/", wordsH.GetByID)
-				r.Put("/", wordsH.Update)
-				r.Delete("/", wordsH.Delete)
-				r.Post("/translations", wordsH.AddTranslation)
-				r.Post("/review", wordsH.MarkReview)
-				r.Delete("/review", wordsH.ClearReview)
-				r.Post("/known", wordsH.SetKnown)
-				r.Post("/reset", wordsH.ResetProgress)
-				r.Get("/library-diff", wordsH.LibraryDiff)
-				r.Post("/reset-library", wordsH.ResetToLibrary)
-				r.Get("/hmm/context", hmmH.GetSceneContext)
-				r.Put("/hmm", hmmH.SaveScene)
-				r.Delete("/hmm", hmmH.DeleteScene)
-				r.With(expensiveLimit).Post("/hmm/generate-scene", llmH.GenerateScene)
-			})
-		})
-		r.Get("/tags", wordsH.ListTags)
-		r.With(expensiveLimit).Post("/sentences/generate", llmH.GenerateSentences)
-		r.Get("/texts", textsH.List)
-		r.With(expensiveLimit).Post("/texts", textsH.Create)
-		r.Put("/texts/subtitles", textsH.PutSubtitles)
-		r.Get("/texts/{id}", textsH.Get)
-		r.Delete("/texts/{id}", textsH.Delete)
-		r.With(expensiveLimit).Post("/texts/{id}/retry", textsH.Retry)
-		r.Post("/texts/{id}/read", textsH.MarkRead)
-		r.Get("/texts/{id}/sentences/{pos}/audio", textsH.Audio)
-		r.Get("/import/source-tags", importH.SourceTags)
-		r.Get("/import/preview", importH.Preview)
-		r.Post("/import", importH.Import)
-		r.Get("/import/jobs", importH.ActiveJobs)
-		r.Get("/import/lists", importH.Lists)
-		r.Get("/import/jobs/{id}", importH.Job)
-		r.Get("/tags/details", tagsH.Details)
-		r.Put("/tags/{name}", tagsH.Update)
-		r.Get("/audio/{id}", audioH.ServeAudio)
-		r.Get("/audio/component/{char}", audioH.ServeComponentAudio)
-		r.Get("/audio/text", audioH.ServeTextAudio)
-		r.Get("/mismatches", mismatchH.List)
-		r.Get("/hanzi/decompose", hanziH.Decompose)
-		r.Post("/pinyin", handlers.Pinyin)
-		r.Post("/chinese-forms", translateH.ChineseForms)
-		r.Route("/hmm", func(r chi.Router) {
-			r.Get("/actors", hmmH.GetActors)
-			r.Put("/actors/{initial}", hmmH.UpdateActor)
-			r.Get("/locations", hmmH.GetLocations)
-			r.Put("/locations/{final}", hmmH.UpdateLocation)
-			r.Get("/tone-rooms", hmmH.GetToneRooms)
-			r.Put("/tone-rooms/{tone}", hmmH.UpdateToneRoom)
-			r.Get("/props", hmmH.GetProps)
-			r.Put("/props", hmmH.UpsertProp)
-			r.Delete("/props/{radical}", hmmH.DeleteProp)
-			r.Get("/breakdown", hmmH.GetBreakdown)
-		})
-		r.Get("/pinyin-quiz/next", pinyinQuizH.Next)
-		r.Post("/pinyin-quiz/answer", pinyinQuizH.Answer)
-		r.Get("/pinyin-quiz/stats", pinyinQuizH.Stats)
-		r.Get("/pinyin-quiz/daily-stats", pinyinQuizH.DailyStats)
-		r.Get("/pinyin-quiz/audio/{filename}", pinyinQuizH.ServeAudio)
-		r.Get("/pinyin-quiz/tags", pinyinQuizH.ListTags)
-		r.Post("/hmm-quiz/answer", hmmQuizH.Answer)
-		r.Post("/hmm-quiz/skip", hmmQuizH.Skip)
-		r.Get("/components", componentH.List)
-		r.Get("/components/coverage", componentH.Coverage)
-		r.Post("/component/answer", componentH.Answer)
-		r.Post("/component/accept-correct", componentH.AcceptCorrect)
-		r.Post("/component/seen", componentH.Seen)
-		r.Post("/component/skip", componentH.Skip)
-		r.Get("/component/stats", componentH.Stats)
-		r.Get("/component/due-date-distribution", componentH.DueDateDistribution)
-		r.Post("/components/{char}/review", componentH.Review)
-		r.Delete("/components/{char}/review", componentH.ClearReview)
-		r.Put("/components/{char}/translation", componentH.UpdateTranslation)
-		r.Get("/components/{char}/translations", componentH.GetTranslations)
-		r.Get("/components/{char}/hmm-scene", componentH.GetHMMScene)
-		r.Put("/components/{char}/hmm-scene", componentH.PutHMMScene)
-		r.Delete("/components/{char}/hmm-scene", componentH.DeleteHMMScene)
-		r.Get("/components/{char}/hmm/context", componentH.GetComponentHMMContext)
-		r.Put("/components/{char}/hmm", componentH.SaveCompScene)
-		r.With(expensiveLimit).Post("/components/{char}/hmm/generate-scene", llmH.GenerateCompScene)
-		r.Get("/settings", settingsH.Get)
-		r.Patch("/settings", settingsH.Patch)
-		r.Put("/settings/api-keys", settingsH.PutAPIKeys)
-		r.Put("/settings/ui-lang", settingsH.PutUILang)
-		r.Patch("/training-filters", settingsH.PatchTrainingFilters)
-		r.Post("/settings/backfill-subwords", settingsH.BackfillSubwords)
-		r.Get("/config", translateH.Config(translateH.APIKey != "", llmClient != nil))
-		r.With(expensiveLimit).Post("/translate", translateH.Translate)
-		r.Get("/github/config", githubH.ConfigFlag)
-		r.With(handlers.RequireAdmin(store)).Get("/admin/overview", adminH.Overview)
-	})
-
-	// Issue submission is registered outside the /api group so it can carry a
-	// larger body limit than MAX_BODY_BYTES (screenshots are several MB). It
-	// still inherits the global auth + per-user rate-limit middleware.
 	githubMaxBytes := int64(envInt("GITHUB_ISSUE_MAX_BODY_MB", 6)) << 20
 	log.Printf("Max issue-report body: %d bytes (set GITHUB_ISSUE_MAX_BODY_MB to change)", githubMaxBytes)
-	r.With(handlers.MaxBytes(githubMaxBytes)).
-		With(githubIssueIPLimit).
-		With(githubIssueUserLimit).
-		Post("/api/github/issues", githubH.Create)
+	handlers.API{
+		Auth:       authH,
+		Demo:       demoH,
+		Quiz:       quizH,
+		Words:      wordsH,
+		UploadCSV:  uploadCSVH,
+		Anki:       ankiH,
+		Import:     importH,
+		Tags:       tagsH,
+		LLM:        llmH,
+		Texts:      textsH,
+		Audio:      audioH,
+		Mismatches: mismatchH,
+		Hanzi:      hanziH,
+		Translate:  translateH,
+		HMM:        hmmH,
+		HMMQuiz:    hmmQuizH,
+		PinyinQuiz: pinyinQuizH,
+		Components: componentH,
+		Settings:   settingsH,
+		GitHub:     githubH,
+		Admin:      adminH,
 
-	// The CSV upload is registered outside the /api group so it can carry a
-	// larger body limit than MAX_BODY_BYTES. It caps its own upload with
-	// CSV_MAX_UPLOAD_MB.
-	r.With(expensiveLimit).Post("/api/words/upload-csv", uploadCSVH.UploadCSV)
+		AuthPerMin:      authPerMin,
+		ExpensivePerMin: expensivePerMin,
+		IssuesPerMin:    githubIssuePerMin,
 
-	// The Anki import is registered outside the /api group so it can carry a
-	// larger body limit than MAX_BODY_BYTES (a deck file, or the reviewed
-	// words of a big deck). Parse caps its own upload.
-	r.With(expensiveLimit).Post("/api/words/anki/parse", ankiH.Parse)
-	r.With(handlers.MaxBytes(int64(ankiMaxMB)<<20)).
-		With(expensiveLimit).
-		Post("/api/words/anki/import", ankiH.Import)
+		MaxBodyBytes:  maxBodyBytes,
+		IssueMaxBytes: githubMaxBytes,
+		AnkiMaxBytes:  int64(ankiMaxMB) << 20,
+	}.Register(r)
 
 	// Static frontend files
 	sub, err := fs.Sub(frontendFS, "frontend")

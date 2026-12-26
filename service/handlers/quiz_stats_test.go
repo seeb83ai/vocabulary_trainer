@@ -5,10 +5,7 @@ import (
 	"net/http"
 	"testing"
 	"time"
-	"vocabulary_trainer/handlers"
 	"vocabulary_trainer/models"
-
-	"github.com/go-chi/chi/v5"
 )
 
 func TestQuizStats_Empty(t *testing.T) {
@@ -287,11 +284,7 @@ func TestStatsHasUnseen_CapExhausted(t *testing.T) {
 	}
 	seedWord(t, s, "六", "", []string{"six"}) // unseen — beyond cap
 
-	quizH := &handlers.QuizHandler{Store: s}
-	r := chi.NewRouter()
-	r.Use(handlers.WithUserID(2))
-	r.Post("/api/quiz/acknowledge", quizH.Acknowledge)
-	r.Get("/api/quiz/stats", quizH.Stats)
+	r := newRouter(s)
 
 	for _, id := range words {
 		rec := do(t, r, "POST", "/api/quiz/acknowledge", map[string]any{"word_id": id})
@@ -413,11 +406,7 @@ func TestQuizStats_MnemonicsTrue_HmmDueTodayNonZero(t *testing.T) {
 
 func TestStatsHandlerNewAvailable(t *testing.T) {
 	s := openTestDB(t)
-	quizH := &handlers.QuizHandler{Store: s}
-	r := chi.NewRouter()
-	r.Use(handlers.WithUserID(2))
-	r.Get("/api/quiz/stats", quizH.Stats)
-	r.Post("/api/quiz/advance", quizH.Advance)
+	r := newRouter(s)
 	ctx := context.Background()
 
 	useDailyCapOfOne(t, s)
@@ -455,10 +444,7 @@ func TestStatsHandlerNewAvailable(t *testing.T) {
 func TestStatsNewAvailable_WithLearningWords(t *testing.T) {
 	s := openTestDB(t)
 	// Cap of 5; seed 3 unseen words, acknowledge 1 (puts it in learning phase).
-	quizH := &handlers.QuizHandler{Store: s}
-	r := chi.NewRouter()
-	r.Use(handlers.WithUserID(2))
-	r.Get("/api/quiz/stats", quizH.Stats)
+	r := newRouter(s)
 	ctx := context.Background()
 
 	ids := make([]int64, 3)

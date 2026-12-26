@@ -8,10 +8,7 @@ import (
 	"strings"
 	"testing"
 	"time"
-	"vocabulary_trainer/handlers"
 	"vocabulary_trainer/models"
-
-	"github.com/go-chi/chi/v5"
 )
 
 func TestQuizNext_EmptyDB(t *testing.T) {
@@ -540,15 +537,7 @@ func TestQuizNext_DailyNewWordLimitBlocked(t *testing.T) {
 		t.Fatalf("AcknowledgeWord id1: %v", err)
 	}
 
-	quizH := &handlers.QuizHandler{Store: s}
-	authH, _ := handlers.NewAuthHandlerWithEnv(s, nil, "http://localhost:8080", "", "dev")
-	settingsH := handlers.NewSettingsHandler(s, authH.Secret())
-	r := chi.NewRouter()
-	r.Use(handlers.WithUserID(2))
-	r.Get("/api/quiz/next", quizH.Next)
-	r.Get("/api/quiz/stats", quizH.Stats)
-	r.Get("/api/settings", settingsH.Get)
-	r.Patch("/api/settings", settingsH.Patch)
+	r := newRouter(s)
 
 	// A cap of 1 is now reached.
 	type settingsPatch struct {

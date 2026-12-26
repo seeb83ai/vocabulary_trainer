@@ -20,8 +20,8 @@ For local development, set `APP_ENV=dev` (see [Configuration](configuration.md#p
 
 ```
 service/
-├── main.go          # router, env configuration, embedded frontend
-├── handlers/        # HTTP handlers, one file per domain
+├── main.go          # env configuration, middleware, HTML pages, embedded frontend
+├── handlers/        # API routes (routes.go) and HTTP handlers, one file per domain
 ├── db/              # all SQL (Store methods), one file per domain
 │   └── migrate/     # timestamp-versioned schema migrations
 ├── sm2/             # SM-2 algorithm, answer checking, pinyin helpers

@@ -8,24 +8,15 @@ import (
 	"vocabulary_trainer/db"
 	"vocabulary_trainer/handlers"
 	"vocabulary_trainer/models"
-
-	"github.com/go-chi/chi/v5"
 )
 
 // pacingRouters returns one router per user on one shared QuizHandler, as in
 // the server.
 func pacingRouters(s *db.Store, userIDs ...int64) []http.Handler {
-	quizH := &handlers.QuizHandler{Store: s}
+	api := newTestAPI(s)
 	routers := make([]http.Handler, len(userIDs))
 	for i, id := range userIDs {
-		r := chi.NewRouter()
-		r.Use(handlers.WithUserID(id))
-		r.Get("/api/quiz/next", quizH.Next)
-		r.Get("/api/quiz/stats", quizH.Stats)
-		r.Post("/api/quiz/advance", quizH.Advance)
-		r.Post("/api/quiz/acknowledge", quizH.Acknowledge)
-		r.Post("/api/quiz/acknowledge-random", quizH.AcknowledgeRandom)
-		routers[i] = r
+		routers[i] = newAPIRouter(api, handlers.WithUserID(id))
 	}
 	return routers
 }

@@ -11,8 +11,6 @@ import (
 	"vocabulary_trainer/handlers"
 	"vocabulary_trainer/llm"
 	"vocabulary_trainer/models"
-
-	"github.com/go-chi/chi/v5"
 )
 
 // seedKnownWord creates a zh word for user 2 and marks it as reviewed once.
@@ -43,11 +41,9 @@ func buildSentenceRouter(t *testing.T, client llm.Client, userID int64) (http.Ha
 	seedKnownWord(t, store, "米饭", "mǐ fàn", "rice", "topic-food")
 	seedKnownWord(t, store, "你", "nǐ", "you", "hsk1")
 	seedKnownWord(t, store, "吗", "ma", "question particle", "hsk1")
-	llmH := &handlers.LLMHandler{Client: client, Store: store}
-	r := chi.NewRouter()
-	r.Use(handlers.WithUserID(userID))
-	r.Post("/api/sentences/generate", llmH.GenerateSentences)
-	return r, store
+	api := newTestAPI(store)
+	api.LLM = &handlers.LLMHandler{Client: client, Store: store}
+	return newAPIRouter(api, handlers.WithUserID(userID)), store
 }
 
 func postGenerateSentences(t *testing.T, r http.Handler, body string) *httptest.ResponseRecorder {
