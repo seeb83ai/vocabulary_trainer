@@ -78,7 +78,7 @@ All routes are registered in `service/handlers/routes.go`. `go test` checks that
 | `GET` | `/api/github/config` | Whether in-app issue reporting is enabled (`{"enabled":bool}`) |
 | `POST` | `/api/github/issues` | Create a GitHub issue from an in-app report (only available when `GITHUB_TOKEN` + `GITHUB_ISSUE_REPO` are set; rate-limited per user and per IP). Optional `client_error` text is added as a folded *Last error* block |
 | `GET` | `/api/mismatches` | List all recorded confusion pairs (wrong answers that matched a different known word or hanzi component). With `show_traditional` on, word sides have `zh_traditional` / `confused_with_traditional` when the form differs |
-| `GET` | `/api/hanzi/decompose` | Decompose Chinese characters into radicals and components (`chars` query param, max 20) |
+| `GET` | `/api/hanzi/decompose` | Decompose Chinese characters into radicals and components (`chars` query param, max 20). Uses the decompositions that the user changed in the scene builder |
 | `GET` | `/api/hmm/actors` | List all HMM actor mappings (pinyin initial → person) |
 | `PUT` | `/api/hmm/actors/{initial}` | Update actor name for an initial |
 | `GET` | `/api/hmm/locations` | List all HMM location mappings (pinyin final → place) |
@@ -89,7 +89,7 @@ All routes are registered in `service/handlers/routes.go`. `go test` checks that
 | `PUT` | `/api/hmm/props` | Create or update a prop mapping |
 | `DELETE` | `/api/hmm/props/{radical}` | Delete a prop mapping |
 | `GET` | `/api/words/{id}/hmm/context` | Get HMM scene context for a word (parsed pinyin, radicals with their meaning in the primary language or in English in `radical_defs`, library lookups) |
-| `PUT` | `/api/words/{id}/hmm` | Save mnemonic scene and auto-update library |
+| `PUT` | `/api/words/{id}/hmm` | Save mnemonic scene and auto-update library. `decomposition` changes the decomposition of a one-character word for this user only (empty = no change) |
 | `DELETE` | `/api/words/{id}/hmm` | Delete mnemonic scene |
 | `POST` | `/api/words/{id}/hmm/generate-scene` | Generate a mnemonic scene for a word with the LLM: `{"actor", "location", "room", "props"}` → `{"text"}` |
 | `POST` | `/api/components/{char}/review` | Flag a component for review |
@@ -97,7 +97,7 @@ All routes are registered in `service/handlers/routes.go`. `go test` checks that
 | `GET` | `/api/components/{char}/translations` | Get the stored definitions of a component by language |
 | `PUT` | `/api/components/{char}/translation` | Store the `definition` of a component in one language (`lang`) |
 | `GET` | `/api/components/{char}/hmm/context` | Get HMM scene context for a component (same shape as for a word) |
-| `PUT` | `/api/components/{char}/hmm` | Save the mnemonic scene of a component and update the library |
+| `PUT` | `/api/components/{char}/hmm` | Save the mnemonic scene of a component and update the library (same request as for a word) |
 | `POST` | `/api/components/{char}/hmm/generate-scene` | Generate a mnemonic scene for a component with the LLM (same request and response as for a word) |
 | `GET` | `/api/pinyin-quiz/next` | Get the next pinyin sound to study (`tags` query param) |
 | `POST` | `/api/pinyin-quiz/answer` | Submit a pinyin listening answer |

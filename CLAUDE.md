@@ -236,7 +236,7 @@ individual rows in `schema_migrations` on first run after the upgrade.
 | `service/db/drill.go` | Difficult-word drill flagging (`FlagDifficultWords`, `GetNextDrillCard`) |
 | `service/db/match_game.go` | Match-game candidate word queries |
 | `service/db/stats.go` | `recordDailyStat`, `acceptDailyStat`, `GetTodaySessionInfo` (today's answers over words, components and mnemonic scenes), `GetDailyStatsHistory`, `GetWordStats`, `AdvanceDueDates` |
-| `service/db/hanzi.go` | Hanzi decomposition queries, zh-text translation lookups, `StoreTranslationForZhChar` |
+| `service/db/hanzi.go` | Hanzi decomposition queries (`hanziRows` is the only place that puts the decomposition a user typed over the shared dataset, `SaveUserHanziDecomposition`), zh-text translation lookups, `StoreTranslationForZhChar` |
 | `service/db/components.go` | Component (hanzi) core CRUD/progress, `GetNextComponentCard`, `GetComponentList` |
 | `service/db/components_hmm.go` | Component HMM mnemonic scene storage |
 | `service/db/components_confusion.go` | Component confusion detection |

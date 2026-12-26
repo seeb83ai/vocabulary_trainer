@@ -23,7 +23,7 @@ func (h *HanziHandler) Decompose(w http.ResponseWriter, r *http.Request) {
 		runes = runes[:20]
 	}
 
-	results, err := h.Store.GetHanziDecomposition(r.Context(), runes)
+	results, err := h.Store.GetHanziDecomposition(r.Context(), UserIDFromContext(r.Context()), runes)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to fetch decomposition")
 		return
