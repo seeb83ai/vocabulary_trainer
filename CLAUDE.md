@@ -263,6 +263,7 @@ individual rows in `schema_migrations` on first run after the upgrade.
 | `service/handlers/routes.go` | `API` — all handlers and limits; `Register` adds every `/api` route with its rate limit and body limit (used by `main.go` and the handler tests) |
 | `service/handlers/words.go` | CRUD + `AddTranslation` handler, shared `writeJSON`/`writeError`/`parseID` |
 | `service/handlers/quiz.go` | `QuizHandler`, `Next`, `Answer`, `Skip`, `Acknowledge`, `Advance`, `FlagDifficult` |
+| `service/handlers/quiz_next.go` | The steps of `Next`: `parseNextRequest` (query parameters and settings), `sentenceCard`, `selectCard` (word, mnemonic or component with the earliest due date), `buildCard` (the response for the selected card), `selectWordMode` (question direction, also for sentence cards) |
 | `service/handlers/quiz_judge.go` | `loadQuestion` — the word, settings, languages and correct texts of an answer, for `Answer` and `AcceptCorrect`. `judgeAnswer` — correct or not, mix-up, homophone, shared meaning, pinyin of the typed word (reads only, before the save). `saveMixUp` (after the save) |
 | `service/handlers/quiz_translation_filter.go` | `loadTranslationsForCard`, `filterTranslationsForDisplay` — hides low-rank translations on quiz cards per user settings |
 | `service/handlers/quiz_stats.go` | `DailyStats`, `WordStats`, `Stats`, `DueDateDistribution` |

@@ -6,10 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
-	"math/rand"
 	"net/http"
 	"regexp"
-	"strconv"
 	"strings"
 	"vocabulary_trainer/db"
 	"vocabulary_trainer/models"
@@ -46,320 +44,28 @@ func parseLangs(r *http.Request, defaultLang string) []string {
 
 // Next returns the next card to study.
 func (h *QuizHandler) Next(w http.ResponseWriter, r *http.Request) {
-	var tags []string
-	if t := r.URL.Query().Get("tags"); t != "" {
-		tags = strings.Split(t, ",")
-	}
-	bucket := r.URL.Query().Get("bucket")
-
-	// Load user settings first — the modes and the primary language depend on them.
-	userID := UserIDFromContext(r.Context())
-	userSettings, _ := h.Store.GetUserSettings(r.Context(), userID)
-	progCfg := sm2.DefaultProgressiveModeConfig()
-	nwCfg := sm2.DefaultNewWordModeConfig()
-	var randCfg sm2.RandomModeConfig
-	primaryLang := "en"
-	if userSettings != nil {
-		progCfg = userSettings.QuizConfig()
-		nwCfg = userSettings.NewWordConfig()
-		randCfg = userSettings.RandomModeConfig()
-		primaryLang = userSettings.PrimaryLang
-	}
-
-	skipNew := r.URL.Query().Get("skip_new") == "true"
-
-	var excludeIDs []int64
-	if excl := r.URL.Query().Get("exclude"); excl != "" {
-		for _, part := range strings.Split(excl, ",") {
-			if id, err := strconv.ParseInt(strings.TrimSpace(part), 10, 64); err == nil && id > 0 {
-				excludeIDs = append(excludeIDs, id)
-			}
-		}
-	}
-	var excludeComponents []string
-	if excl := r.URL.Query().Get("exclude_components"); excl != "" {
-		for _, part := range strings.Split(excl, ",") {
-			if part = strings.TrimSpace(part); part != "" {
-				excludeComponents = append(excludeComponents, part)
-			}
-		}
-	}
-
-	// Difficult-words drill: serve only flagged words (ordered by due date,
-	// ignoring the normal due-date horizon). Mnemonic/component candidates are
-	// not part of the drill.
-	difficult := r.URL.Query().Get("difficult") == "true"
-
-	langs := parseLangs(r, primaryLang)
-
-	requestedMode := r.URL.Query().Get("mode")
-
-	// Sentence fill-in-the-blank: when enabled, roll against the user's
-	// configured ratio to decide whether to attempt serving a sentence-blank
-	// card this turn instead of a normal word/HMM/component card. It shares
-	// sm2_progress with normal word quizzing (see CLAUDE.md), so this bypasses
-	// the HMM/component candidate selection below entirely on a hit.
-	if !difficult && userSettings != nil && userSettings.SentenceBlankEnabled &&
-		rand.Intn(100) < userSettings.SentenceBlankRatio {
-		card, err := h.Store.NextSentenceBlankCard(r.Context(), userID, langs, tags, bucket, func(p models.SM2Progress) string {
-			return h.selectWordMode(r.Context(), p, requestedMode, userSettings, progCfg, nwCfg, randCfg)
-		})
-		if err != nil {
-			internalError(w, err)
-			return
-		}
-		if card != nil {
-			if !userSettings.SentenceHighlightEnabled {
-				card.SentenceContextHighlight = ""
-			}
-			writeJSON(w, http.StatusOK, *card)
-			return
-		}
-	}
-	// Opt-in (default): allow GetNextCard to widen beyond today's due-date bound
-	// and serve a not-yet-due word so a just-answered word isn't immediately
-	// repeated. Users can disable this in settings to only ever be served
-	// genuinely due-today cards.
-	allowSessionExtension := userSettings == nil || userSettings.ExtendSessionWithExtraWords
-	var word *models.Word
-	var progress *models.SM2Progress
-	var sessionExtension bool
-	var err error
-	if difficult {
-		word, progress, err = h.Store.GetNextDrillCard(r.Context(), userID)
-	} else {
-		allowNew := false
-		if !skipNew {
-			pacing, err := h.Store.NewWordPacing(r.Context(), userID, tags)
-			if err != nil {
-				internalError(w, err)
-				return
-			}
-			allowNew = pacing.Block == ""
-		}
-		word, progress, sessionExtension, err = h.Store.GetNextCard(r.Context(), userID, tags, bucket, allowNew, excludeIDs, allowSessionExtension)
-	}
+	ctx := r.Context()
+	q := h.parseNextRequest(r)
+	card, err := h.sentenceCard(ctx, q)
 	if err != nil {
-		internalError(w, err)
+		writeNextError(w, err)
 		return
 	}
-
-	mnemonics := r.URL.Query().Get("mnemonics") != "false" && !difficult
-	trainComponents := r.URL.Query().Get("trainComponents") == "1" && !difficult
-
-	// Fetch HMM mnemonic candidate.
-	var hmmCard *models.HMMQuizCard
-	if mnemonics {
-		var hmmErr error
-		hmmCard, _, hmmErr = h.Store.GetNextDueHMMCard(r.Context(), UserIDFromContext(r.Context()), nil)
-		if hmmErr != nil {
-			writeError(w, http.StatusInternalServerError, hmmErr.Error())
-			return
-		}
-	}
-
-	// Fetch component candidate (filtered to langs the user is currently training).
-	var compCard *componentCard
-	if trainComponents {
-		cc, ccErr := h.Store.GetNextComponentCard(r.Context(), UserIDFromContext(r.Context()), langs, excludeComponents)
-		if ccErr != nil {
-			writeError(w, http.StatusInternalServerError, ccErr.Error())
-			return
-		}
-		if cc != nil {
-			compCard = &componentCard{
-				Character:   cc.Character,
-				Pinyin:      cc.Pinyin,
-				DueDate:     db.ParseDateTime(cc.Progress.DueDate),
-				IsNew:       cc.Progress.FirstSeenDate == nil,
-				Definitions: cc.Definitions,
-			}
-		}
-	}
-
-	// Pick the card with the lowest due_date across word, HMM, and component.
-	// Candidates are ordered [word, hmm, component] so SelectNextCard reproduces
-	// the historical tie-break (word > hmm > component on an exact due-date tie).
-	wordCand := CardCandidate{Kind: cardWord, Present: word != nil, Word: word, WordProgress: progress}
-	if word != nil {
-		wordCand.DueDate = progress.DueDate
-	}
-	candidates := []CardCandidate{wordCand}
-	if hmmCard != nil {
-		candidates = append(candidates, CardCandidate{Kind: cardHMM, Present: true, DueDate: hmmCard.DueDate, HMM: hmmCard})
-	}
-	if compCard != nil {
-		candidates = append(candidates, CardCandidate{Kind: cardComponent, Present: true, DueDate: compCard.DueDate, Component: compCard})
-	}
-
-	best, ok := SelectNextCard(candidates)
-	switch {
-	case ok && best.Kind == cardHMM:
-		hc := best.HMM
-		writeJSON(w, http.StatusOK, models.QuizCard{
-			CardType:     "hmm",
-			EntityType:   hc.EntityType,
-			EntityKey:    hc.EntityKey,
-			Prompt:       hc.Prompt,
-			Category:     hc.Category,
-			Hint:         hc.Hint,
-			DueDate:      hc.DueDate,
-			IntervalDays: hc.IntervalDays,
-		})
-		return
-	case ok && best.Kind == cardComponent:
-		cc := best.Component
-		isAlsoWord, err := h.Store.IsZhWordForUser(r.Context(), UserIDFromContext(r.Context()), cc.Character)
+	if card == nil {
+		best, ok, err := h.selectCard(ctx, q)
 		if err != nil {
-			internalError(w, err)
+			writeNextError(w, err)
 			return
 		}
-		compQuizCard := models.QuizCard{
-			CardType:    "component",
-			Prompt:      cc.Character,
-			DueDate:     cc.DueDate,
-			IsNew:       cc.IsNew,
-			Definitions: cc.Definitions,
-			IsAlsoWord:  isAlsoWord,
+		if !ok {
+			writeError(w, http.StatusNotFound, "no words available")
+			return
 		}
-		if cc.Pinyin != "" {
-			compQuizCard.Pinyin = &cc.Pinyin
+		if card, err = h.buildCard(ctx, q, best); err != nil {
+			writeNextError(w, err)
+			return
 		}
-		writeJSON(w, http.StatusOK, compQuizCard)
-		return
 	}
-
-	// The word candidate won (or nothing is present) — fall through to the word
-	// serialisation below.
-	if word == nil {
-		writeError(w, http.StatusNotFound, "no words available")
-		return
-	}
-
-	// Reciprocal of the component card's IsAlsoWord: flag word cards whose zh
-	// text is also tracked as a hanzi component.
-	isAlsoComponent, err := h.Store.IsComponentForUser(r.Context(), UserIDFromContext(r.Context()), word.Text)
-	if err != nil {
-		internalError(w, err)
-		return
-	}
-
-	// Progressive mode: new words (total_attempts==0) are shown as introductions
-	if progress.TotalAttempts == 0 {
-		card := models.QuizCard{
-			WordID:           word.ID,
-			Mode:             models.ModeNewWord,
-			Prompt:           word.Text,
-			Pinyin:           fullPinyinForDisplay(word.Text, word.Pinyin),
-			DueDate:          progress.DueDate,
-			IntervalDays:     progress.IntervalDays,
-			SessionExtension: sessionExtension,
-			IsAlsoComponent:  isAlsoComponent,
-		}
-		card.Translations = map[string][]string{}
-		card.TranslationsExtra = map[string][]string{}
-		for _, lang := range langs {
-			texts, extra, err := loadTranslationsForCard(r.Context(), h.Store, word.ID, derefPinyin(word.Pinyin), lang, userSettings, 0)
-			if err != nil {
-				writeError(w, http.StatusInternalServerError, err.Error())
-				return
-			}
-			if len(texts) > 0 {
-				card.Translations[lang] = texts
-			}
-			if len(extra) > 0 {
-				card.TranslationsExtra[lang] = extra
-			}
-		}
-		card.Traditional = traditionalForms(r.Context(), h.Store, userSettings, word.ID)[word.ID]
-		writeJSON(w, http.StatusOK, card)
-		return
-	}
-
-	mode := h.selectWordMode(r.Context(), *progress, requestedMode, userSettings, progCfg, nwCfg, randCfg)
-
-	// mask_pinyin resolves to transl_to_zh with the pinyin hint forced on.
-	forceMaskPinyin := mode == models.ModeMaskPinyin
-	if forceMaskPinyin {
-		mode = models.ModeTranslToZh
-	}
-
-	// zh_pinyin_to_transl requires pinyin; fall back if missing
-	if mode == models.ModeZhPinyinToTransl && (word.Pinyin == nil || *word.Pinyin == "") {
-		mode = models.ModeZhToTransl
-	}
-
-	card := models.QuizCard{
-		WordID:           word.ID,
-		Mode:             mode,
-		Tier:             sm2.ClassifyTier(*progress).String(),
-		DueDate:          progress.DueDate,
-		IntervalDays:     progress.IntervalDays,
-		LearningNewWord:  progress.LearningNewWord,
-		SessionExtension: sessionExtension,
-		IsAlsoComponent:  isAlsoComponent,
-	}
-
-	switch mode {
-	case models.ModeTranslToZh, models.ModeVoiceToZh:
-		// Load translations for ALL selected langs so the user sees every meaning as context.
-		// voice_to_zh needs them for the voice-unavailable fallback (shown as
-		// transl_to_zh) and the homophone screen (issue #571).
-		translations := map[string][]string{}
-		translationsExtra := map[string][]string{}
-		for _, lang := range langs {
-			// +1: this card's own prompt word is drawn from these translations
-			// and then excluded from the displayed hint list (train-card.js), so
-			// request one extra to keep "max shown" accurate post-exclusion.
-			texts, extra, err := loadTranslationsForCard(r.Context(), h.Store, word.ID, derefPinyin(word.Pinyin), lang, userSettings, 1)
-			if err != nil {
-				writeError(w, http.StatusInternalServerError, err.Error())
-				return
-			}
-			if len(texts) > 0 {
-				translations[lang] = texts
-			}
-			if len(extra) > 0 {
-				translationsExtra[lang] = extra
-			}
-		}
-		// Use the first real translation (never a Bsp.:/CL:/ZEW: annotation,
-		// issue #475) of the first selected lang with one as the prompt word.
-		card.Prompt = firstPromptTranslation(langs, translations)
-		if card.Prompt == "" {
-			card.Mode = models.ModeZhToTransl
-			card.Prompt = word.Text
-			break
-		}
-		card.Translations = translations
-		card.TranslationsExtra = translationsExtra
-		card.ZhText = word.Text
-		// Apply pinyin hint when the word is in the learning phase or mask_pinyin was requested.
-		// Cycle mode skips the learning-phase hint: the user chose the step explicitly.
-		// voice_to_zh never gets one: the audio is the question.
-		if word.Pinyin != nil && mode == models.ModeTranslToZh {
-			if forceMaskPinyin && !progress.LearningNewWord {
-				// Tier-based mask_pinyin: always show a level-0 masked hint (first char of each syllable).
-				if masked := sm2.MaskPinyin(*word.Pinyin, 0); masked != "" {
-					card.Pinyin = &masked
-				}
-			} else if progress.LearningNewWord && requestedMode != models.ModeCycle {
-				// Intro-phase: fade out hint as correct answers accumulate.
-				if masked := sm2.MaskPinyin(*word.Pinyin, progress.TotalCorrect); masked != "" {
-					card.Pinyin = &masked
-				}
-			}
-		}
-	case models.ModeZhToTransl, models.ModeZhToTranslNoSound, models.ModeVoiceToTransl:
-		card.Prompt = word.Text
-	case models.ModeZhPinyinToTransl:
-		card.Prompt = word.Text
-		card.Pinyin = word.Pinyin
-	}
-	if zhPromptModes[card.Mode] {
-		card.Traditional = traditionalForms(r.Context(), h.Store, userSettings, word.ID)[word.ID]
-	}
-
 	writeJSON(w, http.StatusOK, card)
 }
 
@@ -423,62 +129,6 @@ func (h *QuizHandler) Answer(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusOK, resp)
-}
-
-// selectWordMode picks the quiz direction for a seen zh word: the new-word
-// ladder, a fixed mode, Progressive, Cycle (with the mode pinned by a wrong
-// answer) or Random. Word cards and sentence cards share it (issue #626).
-func (h *QuizHandler) selectWordMode(ctx context.Context, progress models.SM2Progress, requestedMode string, userSettings *models.UserSettings, progCfg sm2.ProgressiveModeConfig, nwCfg sm2.NewWordModeConfig, randCfg sm2.RandomModeConfig) string {
-	var mode string
-	if progress.LearningNewWord {
-		// The new-word introduction phase always follows the configured
-		// new_word_mode_0/1/2 ladder, regardless of the user's overall training
-		// mode (fixed mode, progressive, cycle, ...) — issue #435.
-		mode = sm2.SelectNewWordMode(progress.TotalCorrect, nwCfg)
-	} else {
-		switch requestedMode {
-		case models.ModeTranslToZh, models.ModeZhToTransl, models.ModeZhPinyinToTransl, models.ModeMaskPinyin, models.ModeZhToTranslNoSound, models.ModeVoiceToTransl, models.ModeVoiceToZh:
-			mode = requestedMode
-		case models.ModeProgressive:
-			mode = sm2.SelectProgressiveMode(progress.TotalCorrect, progress.TotalAttempts, progress.StreakBonus, progCfg)
-		case models.ModeCycle:
-			// Under advance-only-if-known/success, a wrong answer leaves the cycle
-			// position counter unchanged but can still shift the word's accuracy-tier
-			// bucket, which would otherwise re-filter the configured sequence into a
-			// different mode at the same position. Pin to the exact mode last shown
-			// (set by Answer on a wrong submission, cleared once the position actually
-			// advances) so the unresolved encounter keeps repeating the same question.
-			var pinnedMode string
-			if userSettings != nil && (userSettings.CycleAdvanceOnKnownOnly || userSettings.CycleAdvanceOnSuccessOnly) {
-				var err error
-				pinnedMode, err = h.Store.GetCyclePinMode(ctx, progress.WordID)
-				if err != nil {
-					log.Printf("quiz next: GetCyclePinMode word %d: %v", progress.WordID, err)
-					pinnedMode = ""
-				}
-			}
-			if pinnedMode != "" {
-				mode = pinnedMode
-			} else {
-				seqStr := sm2.DefaultCycleSequence
-				if userSettings != nil && userSettings.CycleSequence != "" {
-					seqStr = userSettings.CycleSequence
-				}
-				cycleCounter := progress.TotalAttempts
-				if userSettings != nil && userSettings.CycleAdvanceOnKnownOnly {
-					cycleCounter = progress.KnownCorrectCount
-				} else if userSettings != nil && userSettings.CycleAdvanceOnSuccessOnly {
-					cycleCounter = progress.TotalCorrect
-				}
-				bucket := sm2.ClassifyTier(progress).BucketKey()
-				mode = sm2.SelectCycleMode(cycleCounter, sm2.ParseCycleSequence(seqStr), bucket, randCfg)
-			}
-		default:
-			bucket := sm2.ClassifyTier(progress).BucketKey()
-			mode = sm2.SelectMode(bucket, randCfg)
-		}
-	}
-	return mode
 }
 
 // AcceptCorrect handles POST /api/quiz/accept-correct. It restores the pre-answer
