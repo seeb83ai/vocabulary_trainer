@@ -411,8 +411,10 @@ func TestHMMQuizAnswer_SM2Step(t *testing.T) {
 		{Repetitions: 6, Easiness: 2.6, IntervalDays: 40, TotalCorrect: 9, TotalAttempts: 20, StreakBonus: 5},
 	} {
 		for _, correct := range []bool{true, false} {
-			before.UserID, before.EntityType, before.EntityKey, before.DueDate = 2, models.HMMEntityActor, "b", time.Now()
-			if err := h.Store.UpdateHMMProgress(ctx, before); err != nil {
+			if _, err := h.Store.ExecForTest(`UPDATE hmm_progress SET learning = ?, repetitions = ?, easiness = ?, interval_days = ?,
+				total_correct = ?, total_attempts = ?, streak_bonus = ? WHERE user_id = 2 AND entity_type = 'actor' AND entity_key = 'b'`,
+				before.Learning, before.Repetitions, before.Easiness, before.IntervalDays,
+				before.TotalCorrect, before.TotalAttempts, before.StreakBonus); err != nil {
 				t.Fatal(err)
 			}
 			in := models.SM2Progress{Repetitions: before.Repetitions, Easiness: before.Easiness, IntervalDays: before.IntervalDays,

@@ -133,13 +133,14 @@ func newAPIRouter(api handlers.API, middleware ...func(http.Handler) http.Handle
 }
 
 // newTestAPI returns the API handlers for tests: no email, no speech
-// synthesis, an LLM client that always fails, the default body limits of the
+// synthesis, an LLM client and a DeepL server that always fail, the default body limits of the
 // server, and rate limits that no test reaches.
 func newTestAPI(s *db.Store) handlers.API {
 	authH, _ := handlers.NewAuthHandlerWithEnv(s, nil, "http://localhost:8080", "", "dev")
 	authH.PwnedPasswordsURL = testPwnedPasswordsURL
 	settingsH := handlers.NewSettingsHandler(s, authH.Secret())
 	llmH := &handlers.LLMHandler{Client: &mockLLMClient{err: errors.New("no LLM in tests")}, Store: s, SettingsHandler: settingsH}
+	translateH := &handlers.TranslateHandler{Store: s, APIKey: "test-key", TargetLang: "EN", SettingsHandler: settingsH, BaseURL: "http://127.0.0.1:1"}
 	return handlers.API{
 		Auth:      authH,
 		Demo:      &handlers.DemoHandler{Store: s},
@@ -158,8 +159,8 @@ func newTestAPI(s *db.Store) handlers.API {
 		},
 		Mismatches: &handlers.MismatchesHandler{Store: s},
 		Hanzi:      &handlers.HanziHandler{Store: s},
-		Translate:  &handlers.TranslateHandler{Store: s, APIKey: "test-key", TargetLang: "EN", SettingsHandler: settingsH},
-		HMM:        &handlers.HMMHandler{Store: s},
+		Translate:  translateH,
+		HMM:        &handlers.HMMHandler{Store: s, Translate: translateH},
 		HMMQuiz:    &handlers.HMMQuizHandler{Store: s},
 		PinyinQuiz: &handlers.PinyinQuizHandler{Store: s},
 		Components: &handlers.ComponentHandler{Store: s},

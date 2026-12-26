@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"vocabulary_trainer/models"
+	"vocabulary_trainer/sm2"
 )
 
 // hmmNameFilter returns the SQL WHERE fragment that filters out entries with
@@ -134,10 +135,14 @@ LIMIT 1`
 
 // GetHMMProgress loads the progress record for a specific entity and user.
 func (s *Store) GetHMMProgress(ctx context.Context, userID int64, entityType, entityKey string) (*models.HMMProgress, error) {
+	return getHMMProgress(ctx, s.db, userID, entityType, entityKey)
+}
+
+func getHMMProgress(ctx context.Context, q querier, userID int64, entityType, entityKey string) (*models.HMMProgress, error) {
 	var p models.HMMProgress
 	var dueDate string
 	var learningInt int
-	err := s.db.QueryRowContext(ctx,
+	err := q.QueryRowContext(ctx,
 		`SELECT entity_type, entity_key, repetitions, easiness, interval_days, due_date,
 		        total_correct, total_attempts, learning, streak_bonus,
 		        COALESCE(first_seen_date, '')
@@ -174,13 +179,65 @@ func (s *Store) SkipHMM(ctx context.Context, userID int64, entityType, entityKey
 	return nil
 }
 
-// RecordHMMStat counts one mnemonic scene answer in today's hmm_stats row.
-func (s *Store) RecordHMMStat(ctx context.Context, userID int64, correct bool) error {
+// RecordHMMAnswer saves an answer to a mnemonic card, completely or not at
+// all: the progress and the statistics. It returns the progress before and
+// after the answer, or sql.ErrNoRows if the entity has no progress.
+func (s *Store) RecordHMMAnswer(ctx context.Context, userID int64, entityType, entityKey string, correct bool) (prev, updated models.SM2Progress, err error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return prev, updated, fmt.Errorf("record hmm answer: %w", err)
+	}
+	defer tx.Rollback()
+
+	progress, err := getHMMProgress(ctx, tx, userID, entityType, entityKey)
+	if err != nil {
+		return prev, updated, err
+	}
+	if progress == nil {
+		return prev, updated, sql.ErrNoRows
+	}
+	prev = models.SM2Progress{
+		Repetitions:     progress.Repetitions,
+		Easiness:        progress.Easiness,
+		IntervalDays:    progress.IntervalDays,
+		DueDate:         progress.DueDate,
+		TotalCorrect:    progress.TotalCorrect,
+		TotalAttempts:   progress.TotalAttempts,
+		StreakBonus:     progress.StreakBonus,
+		LearningNewWord: progress.Learning,
+	}
+	updated = sm2.ProcessAnswer(prev, correct)
+	if err := updateHMMProgress(ctx, tx, models.HMMProgress{
+		UserID:        userID,
+		EntityType:    entityType,
+		EntityKey:     entityKey,
+		Repetitions:   updated.Repetitions,
+		Easiness:      updated.Easiness,
+		IntervalDays:  updated.IntervalDays,
+		DueDate:       updated.DueDate,
+		TotalCorrect:  updated.TotalCorrect,
+		TotalAttempts: updated.TotalAttempts,
+		StreakBonus:   updated.StreakBonus,
+		Learning:      updated.LearningNewWord,
+	}); err != nil {
+		return prev, updated, err
+	}
+	if err := recordHMMStat(ctx, tx, userID, correct); err != nil {
+		return prev, updated, err
+	}
+	if err := tx.Commit(); err != nil {
+		return prev, updated, fmt.Errorf("record hmm answer: %w", err)
+	}
+	return prev, updated, nil
+}
+
+// recordHMMStat counts one mnemonic scene answer in today's hmm_stats row.
+func recordHMMStat(ctx context.Context, q querier, userID int64, correct bool) error {
 	c, w := 0, 1
 	if correct {
 		c, w = 1, 0
 	}
-	if _, err := s.db.ExecContext(ctx,
+	if _, err := q.ExecContext(ctx,
 		`INSERT INTO hmm_stats (user_id, date, correct, wrong) VALUES (?, date('now'), ?, ?)
 		 ON CONFLICT(user_id, date) DO UPDATE SET correct = correct + excluded.correct, wrong = wrong + excluded.wrong`,
 		userID, c, w); err != nil {
@@ -189,13 +246,13 @@ func (s *Store) RecordHMMStat(ctx context.Context, userID int64, correct bool) e
 	return nil
 }
 
-// UpdateHMMProgress saves updated progress for an HMM entity.
-func (s *Store) UpdateHMMProgress(ctx context.Context, p models.HMMProgress) error {
+// updateHMMProgress saves updated progress for an HMM entity.
+func updateHMMProgress(ctx context.Context, q querier, p models.HMMProgress) error {
 	learningInt := 0
 	if p.Learning {
 		learningInt = 1
 	}
-	res, err := s.db.ExecContext(ctx,
+	res, err := q.ExecContext(ctx,
 		`UPDATE hmm_progress
 		 SET repetitions = ?, easiness = ?, interval_days = ?, due_date = ?,
 		     total_correct = ?, total_attempts = ?, learning = ?, streak_bonus = ?
