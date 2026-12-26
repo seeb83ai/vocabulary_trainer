@@ -154,6 +154,22 @@ test.describe('Show Traditional Chinese', () => {
     await expect(page.locator('#card-area')).not.toContainText('說話');
   });
 
+  // Issue #717: the "Skipped" screen never had the traditional form.
+  test('the skip screen shows the hint', async ({ page }) => {
+    await registerFreshUser(page, 'trad-skip');
+    await addWord(page, '说话', 'to speak');
+    const settings = await (await page.request.get('/api/settings')).json();
+    await page.request.patch('/api/settings', { data: { ...settings, show_traditional: true, skip_reveal_answer: true } });
+    await useMode(page, 'transl_to_zh');
+
+    await page.goto('/train');
+    await expect(page.locator('#prompt-word')).toHaveText('to speak', { timeout: 12_000 });
+    await page.locator('#skip-today-btn').click();
+    await expect(page.locator('#result-icon')).toHaveText('Skipped', { timeout: 8_000 });
+    await expect(page.locator('#word-breakdown .tr-trad')).toHaveText('(說話)');
+    await captureForPR(page, 'train-skip-traditional');
+  });
+
   test('Mismatches show the traditional form of each side', async ({ page }) => {
     await registerFreshUser(page, 'trad-mismatch');
     await page.route('**/api/mismatches', r => r.fulfill({

@@ -99,17 +99,19 @@ const WORD_ID_BY_EMAIL_AND_TEXT = `(SELECT w.id FROM words w JOIN users u ON u.i
  * @param {string} email
  * @param {string} zhText
  * @param {number} consecutiveLapses
+ * @param {number} [totalCorrect]
+ * @param {number} [totalAttempts]
  */
-export function seedReviewWord(email, zhText, consecutiveLapses) {
+export function seedReviewWord(email, zhText, consecutiveLapses, totalCorrect = 2, totalAttempts = 6) {
   const db = new DatabaseSync(getDbPath());
   try {
     db.exec('PRAGMA busy_timeout = 5000');
     const res = db.prepare(`
-      UPDATE sm2_progress SET learning_new_word = 0, repetitions = 2, interval_days = 3, total_attempts = 6,
-        total_correct = 2, first_seen_at = datetime('now', '-10 days'), last_attempt_at = datetime('now', '-1 day'),
+      UPDATE sm2_progress SET learning_new_word = 0, repetitions = 2, interval_days = 3, total_attempts = ?,
+        total_correct = ?, first_seen_at = datetime('now', '-10 days'), last_attempt_at = datetime('now', '-1 day'),
         due_date = datetime('now', '-1 hour'), lapses = ?, consecutive_lapses = ?
       WHERE word_id = ${WORD_ID_BY_EMAIL_AND_TEXT}
-    `).run(consecutiveLapses, consecutiveLapses, email, zhText);
+    `).run(totalAttempts, totalCorrect, consecutiveLapses, consecutiveLapses, email, zhText);
     if (res.changes !== 1) throw new Error(`seedReviewWord: no word ${zhText} for ${email}`);
   } finally {
     db.close();

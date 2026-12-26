@@ -37,6 +37,43 @@ async function answerWrong(page) {
   await expect(page.locator('#result-area')).toBeVisible({ timeout: 8_000 });
 }
 
+// answerOtherWord gives a leech word a wrong answer that is another word with
+// the same sound (voice_to_zh) or the same meaning (transl_to_zh), so the
+// learner can type the right word again.
+async function answerOtherWord(page, mode, word, other) {
+  const email = `e2e-leech-${Date.now()}-${Math.random().toString(36).slice(2)}@test.local`;
+  expect((await page.request.post('/api/register', { data: { email, password: 'LeechTest123!' } })).ok()).toBeTruthy();
+  for (const w of [word, other]) {
+    const res = await page.request.post('/api/words', {
+      data: { zh_text: w.zh, pinyin: w.pinyin, translations: { en: [w.en] }, tags: [], start_training: true },
+    });
+    expect(res.ok()).toBeTruthy();
+    // A known word is never a card, so the leech word is the only one.
+    if (w === other) {
+      const known = await page.request.post(`/api/words/${(await res.json()).id}/known`, { data: { known: true } });
+      expect(known.ok()).toBeTruthy();
+    }
+  }
+  seedReviewWord(email, word.zh, 4);
+  await page.request.patch('/api/training-filters', {
+    data: { mode, langs: ['en'], bucket: '', mnemonics: false, components: false, tags: [] },
+  });
+  await syncNewWordMode(page, mode);
+  await page.addInitScript(m => {
+    localStorage.setItem('quizMode', m);
+    localStorage.setItem('quizLangs', JSON.stringify(['en']));
+  }, mode);
+  await page.route('**/api/audio/**', route => route.fulfill({ status: 200, contentType: 'audio/mpeg', body: Buffer.alloc(0) }));
+
+  await page.goto('/train');
+  await expect(page.locator('#card-area')).toBeVisible({ timeout: 12_000 });
+  await page.locator('#answer-input').fill(other.zh);
+  await page.locator('#answer-form button[type="submit"]').click();
+  await expect(page.locator('#disambig-input')).toBeVisible({ timeout: 8_000 });
+  await expect(page.locator('#leech-box')).toBeVisible();
+  return email;
+}
+
 test.describe('Leech warning', () => {
   test('warns after 5 failed reviews in a row and puts the word back to unseen', async ({ page }) => {
     const email = await setupLeech(page);
@@ -73,6 +110,39 @@ test.describe('Leech warning', () => {
     expect(p.first_seen_at).not.toBeNull();
     expect(p.consecutive_lapses).toBe(5);
   });
+
+  // Issue #717: the accepted answer removes the failed review, so the warning
+  // must go too.
+  for (const { name, title, mode, word, other } of [
+    {
+      name: 'same sound', title: 'Same sound, other word', mode: 'voice_to_zh',
+      word: { zh: '她', pinyin: 'tā', en: 'she' }, other: { zh: '他', pinyin: 'tā', en: 'he' },
+    },
+    {
+      name: 'same meaning', title: 'Right meaning, other word', mode: 'transl_to_zh',
+      word: { zh: '知道', pinyin: 'zhīdào', en: 'know' }, other: { zh: '认识', pinyin: 'rènshi', en: 'know' },
+    },
+  ]) {
+    test(`the right word after a word with the ${name} hides the warning`, async ({ page }) => {
+      const email = await answerOtherWord(page, mode, word, other);
+      await expect(page.locator('#result-icon')).toHaveText(title);
+
+      await page.locator('#disambig-input').fill(word.zh);
+      await page.locator('#disambig-form button[type="submit"]').click();
+      await expect(page.locator('#result-icon')).toHaveText('Correct', { timeout: 5_000 });
+      await expect(page.locator('#leech-box')).toBeHidden();
+      expect(getWordProgress(email, word.zh).consecutive_lapses).toBe(0);
+    });
+
+    test(`Show answer after a word with the ${name} keeps the warning`, async ({ page }) => {
+      const email = await answerOtherWord(page, mode, word, other);
+
+      await page.locator('#disambig-give-up').click();
+      await expect(page.locator('#disambig-input')).toHaveCount(0);
+      await expect(page.locator('#leech-box')).toBeVisible();
+      expect(getWordProgress(email, word.zh).consecutive_lapses).toBe(5);
+    });
+  }
 
   test('no warning below the threshold', async ({ page }) => {
     const email = await setupLeech(page);

@@ -522,43 +522,10 @@ func (h *QuizHandler) Answer(w http.ResponseWriter, r *http.Request) {
 		internalError(w, err)
 		return
 	}
-	updated := saved.Updated
 
-	resp := models.AnswerResponse{
-		Correct:           correct,
-		YourAnswer:        typedAnswer,
-		CorrectAnswers:    correctTexts,
-		ZhText:            zhWord.ZhText,
-		Pinyin:            zhWord.Pinyin,
-		Translations:      resultTranslations,
-		TranslationsExtra: resultTranslationsExtra,
-		NextDue:           updated.DueDate,
-		IntervalDays:      updated.IntervalDays,
-		TotalCorrect:      updated.TotalCorrect,
-		TotalAttempts:     updated.TotalAttempts,
-		StreakBonus:       updated.StreakBonus,
-		Repetitions:       updated.Repetitions,
-		GraduateReps:      sm2.LearningGraduateReps,
-		LearningNewWord:   updated.LearningNewWord,
-		Graduated:         saved.Graduated,
-		LeechLapses:       saved.LeechLapses,
-		NeedsReview:       zhWord.NeedsReview,
-	}
+	resp := h.wordResult(r.Context(), zhWord, correctTexts, resultTranslations, resultTranslationsExtra, traditional, correct, saved)
+	resp.YourAnswer = typedAnswer
 	resp.ComponentDefinitions = componentDefinitionsThatDiffer(componentDefs, zhWord.Translations)
-
-	if sceneText, err := h.Store.GetHMMSceneText(r.Context(), req.WordID); err != nil {
-		log.Printf("answer: GetHMMSceneText word %d: %v", req.WordID, err)
-	} else {
-		resp.SceneText = sceneText
-	}
-
-	resp.Tier = sm2.ClassifyTier(updated).String()
-	if prevTier := sm2.ClassifyTier(saved.Prev).String(); prevTier != "" && prevTier != resp.Tier {
-		resp.PrevTier = prevTier
-	}
-	if correct && saved.SessionStreak > 1 {
-		resp.SessionStreak = saved.SessionStreak
-	}
 
 	if !correct {
 		userID := UserIDFromContext(r.Context())
@@ -602,7 +569,6 @@ func (h *QuizHandler) Answer(w http.ResponseWriter, r *http.Request) {
 			resp.Homophone = h.isOneWordHomophone(r.Context(), req.Answer, correctTexts, derefPinyin(zhWord.Pinyin))
 		}
 	}
-	resp.Traditional = traditional
 	if resp.ConfusedWith != nil {
 		addConfusionTraditional(r.Context(), h.Store, userSettings, []*models.ConfusionDetail{resp.ConfusedWith})
 	}
@@ -796,6 +762,8 @@ func (h *QuizHandler) AcceptCorrect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	traditional := traditionalForms(ctx, h.Store, userSettings, req.WordID)[req.WordID]
+
 	rec := answerRecord(userID, req.WordID, req.Mode, req.Drill, userSettings)
 	rec.Buckets = answerBuckets(req.Mode, req.PinyinSeen, req.AudioPlayed, req.PlayPressed, zhWord, userSettings)
 	saved, err := h.Store.AcceptAnswer(ctx, rec)
@@ -807,15 +775,22 @@ func (h *QuizHandler) AcceptCorrect(w http.ResponseWriter, r *http.Request) {
 		internalError(w, err)
 		return
 	}
-	updated := saved.Updated
 
+	writeJSON(w, http.StatusOK, h.wordResult(ctx, zhWord, correctTexts, acceptResultTranslations, acceptResultTranslationsExtra, traditional, true, saved))
+}
+
+// wordResult builds the result of a saved word answer. The caller loads the
+// translations (shown and extra) before the save, because loading can fail.
+func (h *QuizHandler) wordResult(ctx context.Context, word *models.WordDetail, correctTexts []string, shown, extra map[string][]string, traditional string, correct bool, saved db.AnswerOutcome) models.AnswerResponse {
+	updated := saved.Updated
 	resp := models.AnswerResponse{
-		Correct:           true,
+		Correct:           correct,
 		CorrectAnswers:    correctTexts,
-		ZhText:            zhWord.ZhText,
-		Pinyin:            zhWord.Pinyin,
-		Translations:      acceptResultTranslations,
-		TranslationsExtra: acceptResultTranslationsExtra,
+		ZhText:            word.ZhText,
+		Pinyin:            word.Pinyin,
+		Traditional:       traditional,
+		Translations:      shown,
+		TranslationsExtra: extra,
 		NextDue:           updated.DueDate,
 		IntervalDays:      updated.IntervalDays,
 		TotalCorrect:      updated.TotalCorrect,
@@ -825,12 +800,22 @@ func (h *QuizHandler) AcceptCorrect(w http.ResponseWriter, r *http.Request) {
 		GraduateReps:      sm2.LearningGraduateReps,
 		LearningNewWord:   updated.LearningNewWord,
 		Graduated:         saved.Graduated,
+		LeechLapses:       saved.LeechLapses,
+		NeedsReview:       word.NeedsReview,
+		Tier:              sm2.ClassifyTier(updated).String(),
 	}
-	if saved.SessionStreak > 1 {
+	if prevTier := sm2.ClassifyTier(saved.Prev).String(); prevTier != "" && prevTier != resp.Tier {
+		resp.PrevTier = prevTier
+	}
+	if correct && saved.SessionStreak > 1 {
 		resp.SessionStreak = saved.SessionStreak
 	}
-	resp.SceneText, _ = h.Store.GetHMMSceneText(ctx, req.WordID)
-	writeJSON(w, http.StatusOK, resp)
+	sceneText, err := h.Store.GetHMMSceneText(ctx, word.ID)
+	if err != nil {
+		log.Printf("word result: GetHMMSceneText word %d: %v", word.ID, err)
+	}
+	resp.SceneText = sceneText
+	return resp
 }
 
 // answerRecord returns the save request of a quiz or drill answer.
@@ -938,6 +923,7 @@ func (h *QuizHandler) Skip(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, models.SkipRevealResponse{
 		ZhText:            zhWord.ZhText,
 		Pinyin:            zhWord.Pinyin,
+		Traditional:       traditionalForms(r.Context(), h.Store, st, req.WordID)[req.WordID],
 		Translations:      translations,
 		TranslationsExtra: extra,
 	})
