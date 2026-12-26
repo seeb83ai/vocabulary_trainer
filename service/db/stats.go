@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"slices"
 	"strings"
 	"vocabulary_trainer/models"
 	"vocabulary_trainer/sm2"
@@ -40,12 +41,11 @@ func addDailyStat(ctx context.Context, q querier, userID int64, correct bool, at
 	inTier := func(bucket string) string {
 		return `COALESCE(SUM(CASE WHEN 1 = 1` + tierFilter(bucket) + ` THEN 1 ELSE 0 END), 0)`
 	}
+	from, poolArgs := wordPool{UserID: userID}.from()
 	var bNew, bStruggling, bLearning, bPracticing, bMastered int
 	if err := q.QueryRowContext(ctx, `
 		SELECT `+inTier("new")+`, `+inTier("0-49")+`, `+inTier("50-69")+`, `+inTier("70-84")+`, `+inTier("85-100")+`
-		FROM sm2_progress p
-		JOIN words w ON w.id = p.word_id
-		WHERE w.user_id = ? AND w.language = 'zh' AND p.first_seen_at IS NOT NULL AND p.is_known = 0`, userID).Scan(
+		`+from+poolSeen, poolArgs...).Scan(
 		&bNew, &bStruggling, &bLearning, &bPracticing, &bMastered,
 	); err != nil {
 		return 0, fmt.Errorf("count buckets: %w", err)
@@ -110,13 +110,9 @@ func (s *Store) EnsureDueTodaySnapshot(ctx context.Context, userID int64) (int, 
 
 	// Count seen words currently due today.
 	var dueCount int
+	from, args := wordPool{UserID: userID}.from()
 	if err := s.db.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM sm2_progress p
-		 JOIN words w ON w.id = p.word_id
-		 WHERE w.language = 'zh' AND w.user_id = ? AND p.first_seen_at IS NOT NULL
-		   AND p.is_known = 0
-		   AND p.due_date <= date('now', '+1 day')`,
-		userID).Scan(&dueCount); err != nil {
+		`SELECT COUNT(*) `+from+poolSeen+dueToday, args...).Scan(&dueCount); err != nil {
 		return 0, fmt.Errorf("count due today: %w", err)
 	}
 
@@ -236,13 +232,10 @@ func accBucketKey(p models.SM2Progress) string {
 // the bucket breakdown alone can be tag-filtered while every other section
 // (hardest, most-practiced) keeps counting all of the user's words.
 func (s *Store) wordAccBucketsForTags(ctx context.Context, userID int64, tags []string) (map[string]int, error) {
-	tagFilter, tagArgs := tagFilterSQL(tags)
+	from, args := wordPool{UserID: userID, Tags: tags}.from()
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT p.total_correct, p.total_attempts, p.streak_bonus, p.learning_new_word
-		FROM sm2_progress p
-		JOIN words w ON w.id = p.word_id
-		WHERE w.language = 'zh' AND w.user_id = ? AND p.first_seen_at IS NOT NULL AND p.is_known = 0`+tagFilter,
-		append([]any{userID}, tagArgs...)...)
+		`+from+poolSeen, args...)
 	if err != nil {
 		return nil, fmt.Errorf("get word acc buckets for tags: %w", err)
 	}
@@ -266,38 +259,19 @@ func (s *Store) wordAccBucketsForTags(ctx context.Context, userID int64, tags []
 	return buckets, nil
 }
 
-// countUnseenWords counts zh words that have never been seen and are not
-// marked known, optionally restricted to words matching the tag filter (see tagFilterSQL).
-func (s *Store) countUnseenWords(ctx context.Context, userID int64, tags []string) (int, error) {
-	query := `
-		SELECT COUNT(*)
-		FROM sm2_progress p
-		JOIN words w ON w.id = p.word_id
-		WHERE w.language = 'zh' AND w.user_id = ? AND p.first_seen_at IS NULL AND p.is_known = 0`
-	tagFilter, tagArgs := tagFilterSQL(tags)
-	query += tagFilter
-	args := append([]any{userID}, tagArgs...)
-	var n int
-	if err := s.db.QueryRowContext(ctx, query, args...).Scan(&n); err != nil {
-		return 0, fmt.Errorf("count unseen words: %w", err)
-	}
-	return n, nil
-}
-
 // GetWordStats returns aggregate statistics for all words seen at least once.
 // When tags is non-empty, the accuracy-bucket breakdown (AccBuckets) is
 // restricted to words matching the tag filter (tagFilterSQL); every other
 // section (Hardest, MostPract, TotalSeen) still covers all of the user's words.
 func (s *Store) GetWordStats(ctx context.Context, userID int64, tags []string) (*models.WordStatsResponse, error) {
 	// Fetch per-word stats for all seen zh words in a single query.
+	from, args := wordPool{UserID: userID}.from()
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT w.id, w.text, w.pinyin,
 		       p.total_correct, p.total_attempts, p.streak_bonus, p.easiness,
 		       p.learning_new_word
-		FROM sm2_progress p
-		JOIN words w ON w.id = p.word_id
-		WHERE w.language = 'zh' AND w.user_id = ? AND p.first_seen_at IS NOT NULL AND p.is_known = 0
-		ORDER BY p.total_attempts DESC`, userID)
+		`+from+poolSeen+`
+		ORDER BY p.total_attempts DESC`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("get word stats: %w", err)
 	}
@@ -359,7 +333,7 @@ func (s *Store) GetWordStats(ctx context.Context, userID int64, tags []string) (
 		}
 	}
 
-	unseen, err := s.countUnseenWords(ctx, userID, tags)
+	unseen, err := s.CountUnseenZhWords(ctx, userID, tags)
 	if err != nil {
 		return nil, err
 	}
@@ -486,13 +460,9 @@ func (s *Store) GetTodaySessionInfo(ctx context.Context, userID int64) (attempts
 		err = fmt.Errorf("get today session info: %w", err)
 		return
 	}
-	err = s.db.QueryRowContext(ctx, `
-		SELECT COUNT(*) FROM sm2_progress p
-		JOIN words w ON w.id = p.word_id
-		WHERE w.language = 'zh' AND w.user_id = ?
-		  AND p.first_seen_at IS NOT NULL
-		  AND p.is_known = 0
-		  AND p.due_date > CURRENT_TIMESTAMP`, userID).Scan(&availableToAdvance)
+	from, args := wordPool{UserID: userID}.from()
+	err = s.db.QueryRowContext(ctx,
+		`SELECT COUNT(*) `+from+poolSeen+` AND p.due_date > CURRENT_TIMESTAMP`, args...).Scan(&availableToAdvance)
 	if err != nil {
 		err = fmt.Errorf("count available to advance: %w", err)
 	}
@@ -502,20 +472,16 @@ func (s *Store) GetTodaySessionInfo(ctx context.Context, userID int64) (attempts
 // AdvanceDueDates pulls forward the due dates of exactly n seen zh words so
 // they become due now. It selects the n earliest future-due words by ID and
 // sets only those to due-now, leaving all other words' due dates untouched.
-// Returns the total number of zh words due after the operation.
+// Returns the total number of training words due after the operation.
 func (s *Store) AdvanceDueDates(ctx context.Context, userID int64, n int) (int, error) {
 	// Collect the IDs of the n earliest future-due zh words before updating,
 	// per the single-connection SQLite rule (rows must be closed before the
 	// next write on the same connection).
+	from, poolArgs := wordPool{UserID: userID}.from()
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT p.word_id FROM sm2_progress p
-		JOIN words w ON w.id = p.word_id
-		WHERE w.language = 'zh' AND w.user_id = ?
-		  AND p.first_seen_at IS NOT NULL
-		  AND p.is_known = 0
-		  AND p.due_date > CURRENT_TIMESTAMP
+		SELECT p.word_id `+from+poolSeen+` AND p.due_date > CURRENT_TIMESTAMP
 		ORDER BY p.due_date ASC
-		LIMIT ?`, userID, n)
+		LIMIT ?`, append(slices.Clone(poolArgs), n)...)
 	if err != nil {
 		return 0, fmt.Errorf("find next n words: %w", err)
 	}
@@ -550,12 +516,8 @@ func (s *Store) AdvanceDueDates(ctx context.Context, userID int64, n int) (int, 
 	}
 
 	var nowDue int
-	if err := s.db.QueryRowContext(ctx, `
-		SELECT COUNT(*) FROM sm2_progress p
-		JOIN words w ON w.id = p.word_id
-		WHERE w.language = 'zh' AND w.user_id = ?
-		  AND p.first_seen_at IS NOT NULL
-		  AND p.due_date <= CURRENT_TIMESTAMP`, userID).Scan(&nowDue); err != nil {
+	if err := s.db.QueryRowContext(ctx,
+		`SELECT COUNT(*) `+from+poolSeen+dueNow, poolArgs...).Scan(&nowDue); err != nil {
 		return 0, fmt.Errorf("count now due: %w", err)
 	}
 	return nowDue, nil

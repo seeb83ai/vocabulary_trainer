@@ -63,8 +63,10 @@ type knownWord struct {
 }
 
 // knownWords returns the user's zh words that have been reviewed at least once
-// (total_attempts > 0), excluding sentence-tagged rows, restricted to the tag
-// selection (see tagFilterSQL; nil means all).
+// (total_attempts > 0) or that the user marked as known, excluding
+// sentence-tagged rows, restricted to the tag selection (see tagFilterSQL; nil
+// means all). A word marked as known before its first training has no attempts
+// and no first_seen_at.
 func (s *Store) knownWords(ctx context.Context, userID int64, tags []string) ([]knownWord, error) {
 	tagSQL, tagArgs := tagFilterSQL(tags)
 	args := append([]any{userID}, tagArgs...)
@@ -72,7 +74,7 @@ func (s *Store) knownWords(ctx context.Context, userID int64, tags []string) ([]
 		SELECT w.id, w.text, w.pinyin, p.total_correct + p.streak_bonus, p.total_attempts, p.easiness, COALESCE(f.rank, 0), COALESCE(p.first_seen_at, '') FROM words w
 		JOIN sm2_progress p ON p.word_id = w.id
 		LEFT JOIN word_frequency_lang f ON f.word = w.text AND f.lang = 'zh'
-		WHERE w.user_id = ? AND w.language = 'zh' AND p.total_attempts > 0
+		WHERE w.user_id = ? AND w.language = 'zh' AND (p.total_attempts > 0 OR p.is_known = 1)
 		  AND NOT EXISTS (
 		    SELECT 1 FROM word_tags wt JOIN tags tg ON tg.id = wt.tag_id
 		    WHERE wt.word_id = w.id AND tg.name LIKE '`+sentenceTagLike+`
@@ -110,8 +112,8 @@ func (s *Store) GetKnownVocab(ctx context.Context, userID int64) (*SentenceVocab
 	return v, nil
 }
 
-// GetSentenceVocab returns the user's known zh words (reviewed at least once,
-// sentences excluded) as Allowed, and the known words that match the tag
+// GetSentenceVocab returns the user's known zh words (reviewed at least once or
+// marked as known, sentences excluded) as Allowed, and the known words that match the tag
 // selection (tag groups, see tagFilterSQL) as Focus, at most maxFocus, in the
 // order of the focus option (SentenceFocus*; ties in random order). With even,
 // words that occur least often in the user's existing sentences come first and

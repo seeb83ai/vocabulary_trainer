@@ -15,6 +15,9 @@ The non-Chinese side of a vocabulary entry. Currently English (EN) and German (D
 **SM-2 progress**
 Per-user, per-entry scheduling state that drives spaced repetition. Governs the next due date, ease factor, and repetition interval for each entry. Based on the SM-2 algorithm with fixed calibrated parameters (`QualityCorrect = 4`, `QualityWrong = 0`) — these values must not be adjusted speculatively.
 
+**Training pool**
+The zh vocabulary entries of a user that training may use: not marked as known, and matching the tag and tier filters. Every query that serves a word card or counts due, new or drill words uses the same pool (`wordPool` in `service/db/training_pool.go`), so the cards and the counts agree. An unseen entry has no tier, so a tier filter excludes it. Entries marked as known stay outside the pool, but they still count in the vocabulary list, the total word count and the mix-up detection.
+
 **Learning phase**
 The initial drill period for a newly introduced vocabulary entry. Cards in the learning phase appear at short retry intervals (minutes, not days). A card graduates from the learning phase after 3 correct answers in a row; wrong answers reset the streak. Tracked by the `learning_new_word` flag on `sm2_progress`.
 

@@ -108,6 +108,8 @@ test.describe('Reading texts', () => {
     await page.goto('/texts');
 
     await expect(page.locator('#texts-empty')).toBeVisible();
+    await expect(page.locator('#texts-empty')).toContainText('It uses only words you know.');
+    await captureForPR(page, 'texts-empty');
     await page.locator('#texts-generate-btn').click();
     const sheet = page.locator('#tx-gen-sheet');
     await expect(sheet).toBeVisible();

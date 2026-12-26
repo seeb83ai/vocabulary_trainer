@@ -324,3 +324,68 @@ func TestGetKnownVocab_SegmentsWithTheKnownWordsOnly(t *testing.T) {
 		t.Errorf("Segments =\n%+v\nwant\n%+v", got, want)
 	}
 }
+
+// TestKnownVocab_CountsWordsMarkedAsKnownBeforeTraining covers issue #714: a
+// word marked as known before its first training counts as known in generated
+// sentences, reading texts and sentence cards. It has no answers, so the
+// focus options must handle 0 attempts and an empty first_seen_at.
+func TestKnownVocab_CountsWordsMarkedAsKnownBeforeTraining(t *testing.T) {
+	s := openTestDB(t)
+	ctx := context.Background()
+	reviewed := seedWord(t, s, "米饭", "mǐ fàn", []string{"rice"})
+	setDifficulty(t, s, reviewed, 1, 10, 2.5)
+	if _, err := s.db.Exec(`UPDATE sm2_progress SET first_seen_at = CURRENT_TIMESTAMP WHERE word_id = ?`, reviewed); err != nil {
+		t.Fatal(err)
+	}
+	marked := seedWord(t, s, "吃", "chī", []string{"eat"})
+	mustSetKnown(t, s, marked)
+	seedWord(t, s, "喝", "hē", []string{"drink"}) // unseen and not known
+
+	v, err := s.GetKnownVocab(ctx, testUserID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(v.Allowed)
+	if want := []string{"吃", "米饭"}; !slices.Equal(v.Allowed, want) {
+		t.Errorf("allowed = %v, want %v", v.Allowed, want)
+	}
+	segs := v.Segments("吃米饭", nil)
+	if len(segs) != 2 || segs[0].Kind != models.TextSegmentWord || segs[0].WordID != marked {
+		t.Errorf("segments = %+v, want 吃 as a known word", segs)
+	}
+
+	for focus, want := range map[string][]string{
+		SentenceFocusHardest: {"米饭", "吃"}, // words with fewer than 3 answers come last
+		SentenceFocusRecent:  {"米饭"},      // 吃 has no first training day
+	} {
+		v, err := s.GetSentenceVocab(ctx, testUserID, nil, focus, false, 30, SentenceUsageSentences)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(v.Focus, want) {
+			t.Errorf("%s: focus = %v, want %v", focus, v.Focus, want)
+		}
+		if pinyin, ok := v.Check("吃米饭。"); !ok || pinyin != "chī mǐ fàn." {
+			t.Errorf("%s: Check(吃米饭。) = %q, %v, want it accepted", focus, pinyin, ok)
+		}
+	}
+}
+
+// TestSentenceCard_AllowsUntrainedKnownWordInSentence checks that a sentence
+// with a word marked as known before its first training is eligible, and that
+// the card asks for another word.
+func TestSentenceCard_AllowsUntrainedKnownWordInSentence(t *testing.T) {
+	s := openTestDB(t)
+	wo, mai, niunai, _ := seedSentenceScenario(t, s)
+	mustSetKnown(t, s, wo)
+	mustSetKnown(t, s, niunai)
+	markReviewed(t, s, mai, 1, 1, time.Now().Add(-time.Hour))
+
+	card, err := s.NextSentenceBlankCard(context.Background(), testUserID, []string{"en"}, nil, "", fixedMode(models.ModeTranslToZh))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if card == nil || card.WordID != mai {
+		t.Errorf("card = %+v, want a card for word %d (买)", card, mai)
+	}
+}

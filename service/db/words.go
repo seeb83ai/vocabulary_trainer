@@ -30,6 +30,8 @@ var validSortExprs = map[string]string{
 // If reviewOnly is true, only words with needs_review = 1 are returned.
 // If hideUnseen is true, only words with at least one quiz attempt are returned.
 // bucket filters by accuracy tier (same rules as tierFilter / wordTier in app.js).
+// The list shows the full vocabulary, so it includes words marked as known on
+// purpose and does not use wordPool.
 func (s *Store) GetWords(ctx context.Context, userID int64, q string, page, perPage int, sortBy, sortDir string, tags []string, reviewOnly bool, hideUnseen bool, bucket string, dueFilter string, missingLang string) ([]models.WordDetail, int, error) {
 	exportAll := perPage <= 0
 	if exportAll {
@@ -1001,23 +1003,22 @@ type unseenCandidate struct {
 //  3. Ties are broken by due_date, preserving prior behavior.
 //
 // Returns (nil, nil, nil) if there are no unseen candidates.
-func (s *Store) nextUnseenCard(ctx context.Context, userID int64, tagFilter string, tagArgs []any) (*models.Word, *models.SM2Progress, error) {
+func (s *Store) nextUnseenCard(ctx context.Context, userID int64, tags []string) (*models.Word, *models.SM2Progress, error) {
+	tagFilter, tagArgs := tagFilterSQL(tags)
 	if err := s.backfillWordsCollidingWithKnownComponents(ctx, userID, tagFilter, tagArgs); err != nil {
 		return nil, nil, err
 	}
 
+	where, args := wordPool{UserID: userID, Tags: tags}.where()
 	candQuery := `
 		SELECT w.id, w.text, w.language, w.pinyin, w.created_at,
 		       p.repetitions, p.easiness, p.interval_days, p.due_date,
 		       p.total_correct, p.total_attempts, p.streak_bonus, p.learning_new_word,
 		       wf.rank
-		FROM words w
-		JOIN sm2_progress p ON p.word_id = w.id
+		` + wordPoolTables + `
 		LEFT JOIN word_frequency wf ON wf.word = w.text
-		WHERE w.language = 'zh' AND w.user_id = ? AND p.is_known = 0` + tagFilter + `
-		  AND p.first_seen_at IS NULL
+		WHERE ` + where + poolUnseen + `
 		ORDER BY p.due_date ASC`
-	args := append([]any{userID}, tagArgs...)
 	rows, err := s.db.QueryContext(ctx, candQuery, args...)
 	if err != nil {
 		return nil, nil, fmt.Errorf("get unseen candidates: %w", err)
@@ -1058,6 +1059,7 @@ func (s *Store) nextUnseenCard(ctx context.Context, userID int64, tagFilter stri
 
 	// Only bother loading the user's full vocab (for the substring check) when
 	// at least one candidate is a multi-character word that could be a compound.
+	// A word marked as known counts as introduced: it never gets an introduction.
 	needsVocab := false
 	for _, c := range candidates {
 		if len([]rune(c.word.Text)) > 1 {
@@ -1067,7 +1069,7 @@ func (s *Store) nextUnseenCard(ctx context.Context, userID int64, tagFilter stri
 	}
 	if needsVocab {
 		vocabRows, err := s.db.QueryContext(ctx,
-			`SELECT w.text, p.first_seen_at IS NOT NULL FROM words w
+			`SELECT w.text, p.first_seen_at IS NOT NULL OR p.is_known = 1 FROM words w
 			 JOIN sm2_progress p ON p.word_id = w.id
 			 WHERE w.language = 'zh' AND w.user_id = ?`, userID)
 		if err != nil {
@@ -1251,7 +1253,8 @@ func tierFilter(bucket string) string {
 // GetNextCard returns the most-overdue card. Falls back to nearest upcoming if none are due.
 // Returns (word, progress, extended, nil) or (nil, nil, false, nil) if no words exist.
 // allowNew says if an unseen word (first_seen_at IS NULL) may be returned; the
-// caller decides it with NewWordPacing.
+// caller decides it with NewWordPacing. With a tier filter (bucket) no unseen
+// word is returned.
 // allowSessionExtension controls whether GetNextCard may widen the search beyond
 // today's due-date bound to avoid immediately repeating an excluded (recently
 // answered) word — see the excludeFilter-only fallback below. When false, only
@@ -1260,13 +1263,13 @@ func tierFilter(bucket string) string {
 // i.e. it is not actually due today; callers should reflect this in any due-today
 // count shown to the user.
 func (s *Store) GetNextCard(ctx context.Context, userID int64, tags []string, bucket string, allowNew bool, excludeIDs []int64, allowSessionExtension bool) (*models.Word, *models.SM2Progress, bool, error) {
-	// Build optional tag filter
-	tagFilter, tagArgs := tagFilterSQL(tags)
-	bucketSQL := tierFilter(bucket)
+	// An unseen word has no tier, so a tier filter means no new words.
+	allowNew = allowNew && bucket == ""
+	from, args := wordPool{UserID: userID, Tags: tags, Bucket: bucket}.from()
 
 	newWordFilter := ""
 	if !allowNew {
-		newWordFilter = " AND p.first_seen_at IS NOT NULL"
+		newWordFilter = poolSeen
 	}
 
 	// Only quiz on zh words — they are the canonical unit; en words are just
@@ -1275,14 +1278,11 @@ func (s *Store) GetNextCard(ctx context.Context, userID int64, tags []string, bu
 		SELECT w.id, w.text, w.language, w.pinyin, w.created_at,
 		       p.repetitions, p.easiness, p.interval_days, p.due_date,
 		       p.total_correct, p.total_attempts, p.streak_bonus, p.learning_new_word, p.known_correct_count
-		FROM words w
-		JOIN sm2_progress p ON p.word_id = w.id
-		WHERE w.language = 'zh' AND w.user_id = ? AND p.is_known = 0` + tagFilter + newWordFilter + bucketSQL + ` %s
+		` + from + newWordFilter + ` %s
 		ORDER BY p.due_date ASC
 		LIMIT 1`
 
 	tryQuery := func(extra string) (*models.Word, *models.SM2Progress, error) {
-		args := append([]any{userID}, tagArgs...)
 		row := s.db.QueryRowContext(ctx, fmt.Sprintf(query, extra), args...)
 		var w models.Word
 		var p models.SM2Progress
@@ -1306,29 +1306,19 @@ func (s *Store) GetNextCard(ctx context.Context, userID int64, tags []string, bu
 		return &w, &p, nil
 	}
 
-	// Only consider cards due by end of today so we don't pull in future
-	// cards and inflate the session beyond what due_today reports.
-	todayBound := "AND p.due_date < date('now', '+1 day')"
-
 	// When new words are allowed, prefer unseen words — but only when
 	// there are no learning_new_word=1 cards currently due. Advanced seen words
 	// may have due_dates shifted far into the past (larger interval = larger
 	// shift), so ORDER BY due_date alone would pick them ahead of unseen words.
 	if allowNew {
 		var learningDue int
-		learningDueArgs := append([]any{userID}, tagArgs...)
 		if err := s.db.QueryRowContext(ctx,
-			`SELECT COUNT(*) FROM sm2_progress p
-			 JOIN words w ON w.id = p.word_id
-			 WHERE w.language = 'zh' AND w.user_id = ?
-			   AND p.learning_new_word = 1
-			   AND p.first_seen_at IS NOT NULL
-			   AND p.due_date <= CURRENT_TIMESTAMP`+tagFilter,
-			learningDueArgs...).Scan(&learningDue); err != nil {
+			`SELECT COUNT(*) `+from+poolSeen+dueNow+` AND p.learning_new_word = 1`,
+			args...).Scan(&learningDue); err != nil {
 			return nil, nil, false, fmt.Errorf("count learning due: %w", err)
 		}
 		if learningDue == 0 {
-			uw, up, err := s.nextUnseenCard(ctx, userID, tagFilter, tagArgs)
+			uw, up, err := s.nextUnseenCard(ctx, userID, tags)
 			if err != nil {
 				return nil, nil, false, err
 			}
@@ -1350,37 +1340,30 @@ func (s *Store) GetNextCard(ctx context.Context, userID int64, tags []string, bu
 		excludeFilter = " AND w.id NOT IN (" + strings.Join(parts, ",") + ")"
 	}
 
-	w, p, err := tryQuery("AND p.due_date <= CURRENT_TIMESTAMP" + excludeFilter)
-	if err != nil || w != nil {
-		return w, p, false, err
-	}
-	// No overdue cards — prefer cards outside the wrong-retry window so a
-	// recently failed card is not immediately repeated.
-	w, p, err = tryQuery(fmt.Sprintf("AND p.due_date > datetime('now', '+%d seconds') %s", int(sm2.WrongRetryDelay.Seconds()), todayBound) + excludeFilter)
-	if err != nil || w != nil {
-		return w, p, false, err
-	}
-	// All remaining cards are within the retry window; try with exclusion first.
-	w, p, err = tryQuery(todayBound + excludeFilter)
-	if err != nil || w != nil {
-		return w, p, false, err
+	// The ladder only has cards due by end of today, so we don't pull in future
+	// cards and inflate the session beyond what due_today reports.
+	for _, due := range dueLadder("p") {
+		w, p, err := tryQuery(due + excludeFilter)
+		if err != nil || w != nil {
+			return w, p, false, err
+		}
 	}
 	// No eligible card within today's bound — widen the search to any due date
 	// (still honoring exclusion) before resorting to repeating a recent word.
 	// Otherwise a non-excluded word due further out (e.g. after a long SM2
 	// interval from a correct answer) would be skipped in favor of an
-	// excluded one just because todayBound ruled it out. This is the "session
+	// excluded one just because dueToday ruled it out. This is the "session
 	// extension" fallback: the returned card is not actually due today, so
 	// callers must report it as such (extended=true) — see allowSessionExtension.
 	if excludeFilter != "" && allowSessionExtension {
-		w, p, err = tryQuery(excludeFilter)
+		w, p, err := tryQuery(excludeFilter)
 		if err != nil || w != nil {
 			return w, p, w != nil, err
 		}
 	}
 	// Absolute fallback: ignore excludeIDs when no other cards are available.
-	// Still bounded by todayBound, so this never serves a future (not-yet-due)
+	// Still bounded by dueToday, so this never serves a future (not-yet-due)
 	// card — at worst it repeats a recently answered word.
-	w, p, err = tryQuery(todayBound)
+	w, p, err := tryQuery(dueToday)
 	return w, p, false, err
 }
