@@ -159,29 +159,7 @@ func (h *PinyinQuizHandler) Answer(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	quality := sm2.QualityWrong
-	if correct {
-		quality = sm2.QualityCorrect
-	}
-
-	var updated models.SM2Progress
-	var graduated bool
-	if progress.LearningNewWord {
-		updated, graduated = sm2.UpdateLearning(*progress, quality)
-		if !graduated {
-			updated.TotalAttempts++
-			if correct {
-				updated.TotalCorrect++
-			}
-		}
-	} else {
-		updated = sm2.Update(*progress, quality)
-		updated.TotalAttempts++
-		if correct {
-			updated.TotalCorrect++
-		}
-	}
-	updated.StreakBonus = sm2.CalcStreakBonus(updated.StreakBonus, updated.Repetitions, updated.TotalCorrect, updated.TotalAttempts)
+	updated := sm2.ProcessAnswer(*progress, correct)
 
 	if err := h.Store.UpdatePinyinProgress(r.Context(), UserIDFromContext(r.Context()), updated); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -204,7 +182,7 @@ func (h *PinyinQuizHandler) Answer(w http.ResponseWriter, r *http.Request) {
 		Repetitions:   updated.Repetitions,
 		GraduateReps:  sm2.LearningGraduateReps,
 		Learning:      updated.LearningNewWord,
-		Graduated:     graduated,
+		Graduated:     progress.LearningNewWord && !updated.LearningNewWord,
 	}
 
 	if !correct && req.Mode == models.PinyinModeTypeAnswer {
