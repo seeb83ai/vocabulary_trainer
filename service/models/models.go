@@ -706,7 +706,6 @@ type HMMSceneContext struct {
 	Decomposition string            `json:"decomposition,omitempty"`
 	Radicals      []string          `json:"radicals"`
 	RadicalDefs   map[string]string `json:"radical_defs"`
-	RadicalDeDefs map[string]string `json:"radical_de_defs,omitempty"`
 	Actor         *HMMActor         `json:"actor"`
 	Location      *HMMLocation      `json:"location"`
 	ToneRoom      *HMMToneRoom      `json:"tone_room"`

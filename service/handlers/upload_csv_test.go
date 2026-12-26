@@ -12,8 +12,6 @@ import (
 	"vocabulary_trainer/db"
 	"vocabulary_trainer/handlers"
 	"vocabulary_trainer/models"
-
-	"github.com/go-chi/chi/v5"
 )
 
 func doMultipart(t *testing.T, r http.Handler, path string, fields map[string]string, fileContent string) *httptest.ResponseRecorder {
@@ -42,15 +40,13 @@ func doMultipart(t *testing.T, r http.Handler, path string, fields map[string]st
 	return rec
 }
 
-// uploadRouterWithLimits builds a minimal authenticated router whose CSV handler
+// uploadRouterWithLimits builds an authenticated router whose CSV handler
 // uses the given DoS limits, so the body-size and row caps can be exercised
 // without constructing multi-megabyte payloads.
 func uploadRouterWithLimits(s *db.Store, maxBytes int64, maxRows int) http.Handler {
-	h := &handlers.UploadCSVHandler{Store: s, MaxBytes: maxBytes, MaxRows: maxRows}
-	r := chi.NewRouter()
-	r.Use(handlers.WithUserID(2))
-	r.Post("/api/words/upload-csv", h.UploadCSV)
-	return r
+	api := newTestAPI(s)
+	api.UploadCSV.MaxBytes, api.UploadCSV.MaxRows = maxBytes, maxRows
+	return newAPIRouter(api, handlers.WithUserID(2))
 }
 
 func TestUploadCSV_NoFile(t *testing.T) {
@@ -437,10 +433,7 @@ func TestUploadCSV_ExistingWordGetsSourceOfTheRow(t *testing.T) {
 
 func TestUploadCSV_LibraryUserIsRejected(t *testing.T) {
 	s := openTestDB(t)
-	h := &handlers.UploadCSVHandler{Store: s, MaxBytes: 1 << 20, MaxRows: 100}
-	r := chi.NewRouter()
-	r.Use(handlers.WithUserID(db.LibraryUserID))
-	r.Post("/api/words/upload-csv", h.UploadCSV)
+	r := newRouterWithUserID(s, db.LibraryUserID)
 	rec := doMultipart(t, r, "/api/words/upload-csv", map[string]string{"tags": "test"}, "chinese,pinyin,en\n我,wǒ,I")
 	if rec.Code != http.StatusForbidden {
 		t.Errorf("want 403, got %d: %s", rec.Code, rec.Body.String())

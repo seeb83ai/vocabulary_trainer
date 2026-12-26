@@ -3,12 +3,11 @@ package handlers_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
-
-	"github.com/go-chi/chi/v5"
 
 	"vocabulary_trainer/handlers"
 )
@@ -142,18 +141,9 @@ func TestTranslate_TargetLangNotSwapped(t *testing.T) {
 	defer mock.Close()
 
 	s := openTestDB(t)
-	authH, _ := handlers.NewAuthHandlerWithEnv(s, nil, "http://localhost:8080", "", "dev")
-	settingsH := handlers.NewSettingsHandler(s, authH.Secret())
-	translateH := &handlers.TranslateHandler{
-		Store:           s,
-		APIKey:          "test-key",
-		TargetLang:      "EN",
-		SettingsHandler: settingsH,
-		BaseURL:         mock.URL,
-	}
-	r := chi.NewRouter()
-	r.Use(handlers.WithUserID(2)) // user 2 is plus (see router_test.go)
-	r.Post("/api/translate", translateH.Translate)
+	api := newTestAPI(s)
+	api.Translate.BaseURL = mock.URL
+	r := newAPIRouter(api, handlers.WithUserID(2)) // user 2 is plus (see router_test.go)
 
 	enRec := do(t, r, http.MethodPost, "/api/translate", map[string]string{"zh_text": "工具", "target_lang": "EN"})
 	if enRec.Code != http.StatusOK {
@@ -239,5 +229,63 @@ func TestChineseForms_ConvertsEitherScript(t *testing.T) {
 	}
 	if rec := do(t, r, http.MethodPost, "/api/chinese-forms", map[string]string{"zh_text": " "}); rec.Code != http.StatusBadRequest {
 		t.Errorf("empty text: status %d, want 400", rec.Code)
+	}
+}
+
+// Every request that uses DeepL or the LLM needs a plus account or a personal
+// key, and /api/config says the same.
+func TestPaidServices_NeedPlusOrPersonalKey(t *testing.T) {
+	for _, tc := range []struct {
+		role        string
+		personalKey bool
+		want        bool
+	}{
+		{"free", false, false},
+		{"free", true, true},
+		{"plus", false, true},
+		{"admin", false, true},
+	} {
+		t.Run(fmt.Sprintf("%s own key=%v", tc.role, tc.personalKey), func(t *testing.T) {
+			s := openTestDB(t)
+			api := newTestAPI(s)
+			r := newAPIRouter(api, api.Auth.Middleware)
+			d, uid := registerFreeDevice(t, r, s, "paid@example.com")
+			if _, err := s.ExecForTest(`UPDATE users SET role = ? WHERE id = ?`, tc.role, uid); err != nil {
+				t.Fatal(err)
+			}
+			if tc.personalKey {
+				body := `{"deepl_key":"own","llm_provider":"openai","llm_key":"own"}`
+				if rec := d.do(t, r, http.MethodPut, "/api/settings/api-keys", body); rec.Code != http.StatusOK {
+					t.Fatalf("save keys: %d %s", rec.Code, rec.Body)
+				}
+			}
+			id := seedWordForUser(t, s, uid, "好", "hǎo", []string{"good"})
+
+			var cfg map[string]bool
+			decodeJSON(t, d.do(t, r, http.MethodGet, "/api/config", ""), &cfg)
+			for _, name := range []string{"deepl_available", "llm_available"} {
+				if cfg[name] != tc.want {
+					t.Errorf("%s = %v, want %v", name, cfg[name], tc.want)
+				}
+			}
+
+			// With a personal key, the requests would go to the real services.
+			if tc.personalKey {
+				return
+			}
+			scene := `{"actor":"Jackie Chan","location":"library","room":"study","props":["sword"]}`
+			for _, req := range []struct{ path, body string }{
+				{"/api/translate", `{"source_text":"zebra"}`},
+				{fmt.Sprintf("/api/words/%d/hmm/generate-scene", id), scene},
+				{"/api/components/好/hmm/generate-scene", scene},
+				{"/api/sentences/generate", `{"tags":[],"count":1}`},
+				{"/api/texts", `{"format":"story","length":"short","focus":"all"}`},
+			} {
+				rec := d.do(t, r, http.MethodPost, req.path, req.body)
+				if (rec.Code != http.StatusForbidden) != tc.want {
+					t.Errorf("%s: got %d %s, allowed = %v", req.path, rec.Code, rec.Body, tc.want)
+				}
+			}
+		})
 	}
 }

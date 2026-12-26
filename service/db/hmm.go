@@ -41,7 +41,7 @@ func (s *Store) UpdateHMMActor(ctx context.Context, userID int64, initial, actor
 	if n, _ := res.RowsAffected(); n == 0 {
 		return fmt.Errorf("hmm actor %q not found", initial)
 	}
-	return s.ensureHMMProgressRow(ctx, userID, "actor", initial, actorName)
+	return ensureHMMProgressRow(ctx, s.db, userID, "actor", initial, actorName)
 }
 
 func (s *Store) GetHMMLocations(ctx context.Context, userID int64) ([]models.HMMLocation, error) {
@@ -72,7 +72,7 @@ func (s *Store) UpdateHMMLocation(ctx context.Context, userID int64, finalKey, l
 	if n, _ := res.RowsAffected(); n == 0 {
 		return fmt.Errorf("hmm location %q not found", finalKey)
 	}
-	return s.ensureHMMProgressRow(ctx, userID, "location", finalKey, locationName)
+	return ensureHMMProgressRow(ctx, s.db, userID, "location", finalKey, locationName)
 }
 
 func (s *Store) GetHMMToneRooms(ctx context.Context, userID int64) ([]models.HMMToneRoom, error) {
@@ -103,7 +103,7 @@ func (s *Store) UpdateHMMToneRoom(ctx context.Context, userID int64, tone int, r
 	if n, _ := res.RowsAffected(); n == 0 {
 		return fmt.Errorf("hmm tone room %d not found", tone)
 	}
-	return s.ensureHMMProgressRow(ctx, userID, "tone_room", strconv.Itoa(tone), roomName)
+	return ensureHMMProgressRow(ctx, s.db, userID, "tone_room", strconv.Itoa(tone), roomName)
 }
 
 func (s *Store) GetHMMProps(ctx context.Context, userID int64) ([]models.HMMProp, error) {
@@ -133,7 +133,7 @@ func (s *Store) UpsertHMMProp(ctx context.Context, userID int64, radical, propNa
 	if err != nil {
 		return fmt.Errorf("upsert hmm prop: %w", err)
 	}
-	return s.ensureHMMProgressRow(ctx, userID, "prop", radical, propName)
+	return ensureHMMProgressRow(ctx, s.db, userID, "prop", radical, propName)
 }
 
 func (s *Store) DeleteHMMProp(ctx context.Context, userID int64, radical string) error {
@@ -267,39 +267,52 @@ func (s *Store) GetHMMPropsByRadicals(ctx context.Context, userID int64, radical
 }
 
 func (s *Store) SaveHMMSceneWithLibrary(ctx context.Context, userID, wordID int64, initial, finalKey string, tone int, req models.HMMSaveSceneRequest) error {
+	return s.saveScene(ctx, userID, initial, finalKey, tone, req,
+		`INSERT INTO hmm_scenes (word_id, scene_text) VALUES (?, ?)
+		 ON CONFLICT(word_id) DO UPDATE SET scene_text = excluded.scene_text`,
+		wordID, req.SceneText)
+}
+
+// saveScene saves a mnemonic scene of a word or a component (upsertScene with
+// its args) and the names of the scene in the user's library. Each name that is
+// stored also gets its hmm_progress row, so that the quiz asks for it.
+func (s *Store) saveScene(ctx context.Context, userID int64, initial, finalKey string, tone int, req models.HMMSaveSceneRequest, upsertScene string, args ...any) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin tx: %w", err)
 	}
 	defer tx.Rollback()
 
-	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO hmm_scenes (word_id, scene_text) VALUES (?, ?)
-		 ON CONFLICT(word_id) DO UPDATE SET scene_text = excluded.scene_text`,
-		wordID, req.SceneText); err != nil {
+	if _, err := tx.ExecContext(ctx, upsertScene, args...); err != nil {
 		return fmt.Errorf("upsert scene: %w", err)
 	}
 
-	if req.ActorName != "" && initial != "" {
-		if _, err := tx.ExecContext(ctx,
-			`UPDATE hmm_actors SET actor_name = ? WHERE user_id = ? AND initial = ?`,
-			req.ActorName, userID, initial); err != nil {
-			return fmt.Errorf("update actor: %w", err)
+	// setName updates one library entry. An entry that does not exist stays
+	// missing and gets no progress row.
+	setName := func(entityType, entityKey, name, update string) error {
+		if name == "" {
+			return nil
 		}
+		res, err := tx.ExecContext(ctx, update, name, userID, entityKey)
+		if err != nil {
+			return fmt.Errorf("update %s: %w", entityType, err)
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return nil
+		}
+		return ensureHMMProgressRow(ctx, tx, userID, entityType, entityKey, name)
 	}
-	if req.LocationName != "" && finalKey != "" {
-		if _, err := tx.ExecContext(ctx,
-			`UPDATE hmm_locations SET location_name = ? WHERE user_id = ? AND final_key = ?`,
-			req.LocationName, userID, finalKey); err != nil {
-			return fmt.Errorf("update location: %w", err)
-		}
+	if err := setName("actor", initial, req.ActorName,
+		`UPDATE hmm_actors SET actor_name = ? WHERE user_id = ? AND initial = ?`); err != nil {
+		return err
 	}
-	if req.RoomName != "" && tone >= 1 && tone <= 5 {
-		if _, err := tx.ExecContext(ctx,
-			`UPDATE hmm_tone_rooms SET room_name = ? WHERE user_id = ? AND tone = ?`,
-			req.RoomName, userID, tone); err != nil {
-			return fmt.Errorf("update tone room: %w", err)
-		}
+	if err := setName("location", finalKey, req.LocationName,
+		`UPDATE hmm_locations SET location_name = ? WHERE user_id = ? AND final_key = ?`); err != nil {
+		return err
+	}
+	if err := setName("tone_room", strconv.Itoa(tone), req.RoomName,
+		`UPDATE hmm_tone_rooms SET room_name = ? WHERE user_id = ? AND tone = ?`); err != nil {
+		return err
 	}
 	for _, p := range req.Props {
 		if p.Radical == "" {
@@ -310,6 +323,9 @@ func (s *Store) SaveHMMSceneWithLibrary(ctx context.Context, userID, wordID int6
 			 ON CONFLICT(user_id, radical) DO UPDATE SET prop_name = excluded.prop_name`,
 			userID, p.Radical, p.PropName); err != nil {
 			return fmt.Errorf("upsert prop %s: %w", p.Radical, err)
+		}
+		if err := ensureHMMProgressRow(ctx, tx, userID, "prop", p.Radical, p.PropName); err != nil {
+			return err
 		}
 	}
 

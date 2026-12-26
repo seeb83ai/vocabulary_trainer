@@ -1,8 +1,8 @@
 package handlers
 
 import (
+	"context"
 	"encoding/json"
-	"log"
 	"net/http"
 	"strconv"
 	"strings"
@@ -14,8 +14,8 @@ import (
 )
 
 type HMMHandler struct {
-	Store       *db.Store
-	DeepLAPIKey string // optional; when set, missing translations are fetched and cached
+	Store     *db.Store
+	Translate *TranslateHandler // fetches missing translations for users who may use DeepL
 }
 
 // ── Library endpoints ───────────────────────────────────────────────────
@@ -150,193 +150,23 @@ func (h *HMMHandler) DeleteProp(w http.ResponseWriter, r *http.Request) {
 // ── Scene endpoints ─────────────────────────────────────────────────────
 
 func (h *HMMHandler) GetSceneContext(w http.ResponseWriter, r *http.Request) {
-	id, err := parseID(r)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid word id")
+	subj, ok := wordSubject(w, r, h.Store)
+	if !ok {
 		return
 	}
-	word, err := h.Store.GetWordByID(r.Context(), UserIDFromContext(r.Context()), id)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to fetch word")
-		return
-	}
-	if word == nil {
-		writeError(w, http.StatusNotFound, "word not found")
-		return
-	}
-
-	// Parse pinyin (parsePinyin already handles multi-syllable by taking the first)
-	var initial, final string
-	var tone int
-	if word.Pinyin != nil && *word.Pinyin != "" {
-		initial, final, tone = parsePinyin(*word.Pinyin)
-	}
-
-	runes := []rune(word.ZhText)
-	isMultiChar := len(runes) > 1
-
-	var radicals []string
-	radicalDefs := map[string]string{}
-	var decompositionStr string
-
-	radicalDeDefs := map[string]string{}
-
-	if isMultiChar {
-		// For multi-character words each character becomes a prop.
-		for _, ru := range runes {
-			radicals = append(radicals, string(ru))
-		}
-
-		// 1. Use hanzi_decomposition definitions where available — no word storage
-		//    or DeepL call needed for these characters.
-		hanziDefs := map[string]string{}
-		if decomps, _ := h.Store.GetHanziDecomposition(r.Context(), runes); len(decomps) > 0 {
-			for _, d := range decomps {
-				if d.Character != "" && d.Definition != "" {
-					hanziDefs[d.Character] = d.Definition
-				}
-			}
-		}
-
-		// Split radicals into those covered by hanzi_decomposition and those that need
-		// translation lookup / DeepL.
-		var needTranslation []string
-		for _, ch := range radicals {
-			if def := hanziDefs[ch]; def != "" {
-				radicalDefs[ch] = def
-			} else {
-				needTranslation = append(needTranslation, ch)
-			}
-		}
-
-		// 2. For the remainder, load cached EN and DE translations from the DB.
-		if len(needTranslation) > 0 {
-			if enDefs, _ := h.Store.GetTranslationsByZhTexts(r.Context(), needTranslation, "en"); enDefs != nil {
-				for ch, v := range enDefs {
-					radicalDefs[ch] = v
-				}
-			}
-			if deDefs, _ := h.Store.GetTranslationsByZhTexts(r.Context(), needTranslation, "de"); deDefs != nil {
-				radicalDeDefs = deDefs
-			}
-
-			// 3. Fetch from DeepL for any still-missing translations.
-			if h.DeepLAPIKey != "" {
-				var missingEN, missingDE []string
-				for _, ch := range needTranslation {
-					if radicalDefs[ch] == "" {
-						missingEN = append(missingEN, ch)
-					}
-					if radicalDeDefs[ch] == "" {
-						missingDE = append(missingDE, ch)
-					}
-				}
-				if len(missingEN) > 0 {
-					if translated, err := deeplTranslate(r.Context(), "", missingEN, "EN", "ZH", h.DeepLAPIKey, nil); err == nil {
-						for i, ch := range missingEN {
-							if translated[i] != "" {
-								radicalDefs[ch] = translated[i]
-								_ = h.Store.StoreTranslationForZhChar(r.Context(), ch, translated[i], "en")
-							}
-						}
-					}
-				}
-				if len(missingDE) > 0 {
-					if translated, err := deeplTranslate(r.Context(), "", missingDE, "DE", "ZH", h.DeepLAPIKey, nil); err == nil {
-						for i, ch := range missingDE {
-							if translated[i] != "" {
-								radicalDeDefs[ch] = translated[i]
-								_ = h.Store.StoreTranslationForZhChar(r.Context(), ch, translated[i], "de")
-							}
-						}
-					}
-				}
-			}
-		}
-	} else {
-		// Single character: decompose into components.
-		decomps, _ := h.Store.GetHanziDecomposition(r.Context(), runes)
-		if len(decomps) > 0 {
-			radicals = collectRadicals(decomps[0])
-			radicalDefs = collectRadicalDefs(decomps[0])
-			decompositionStr = decomps[0].Decomposition
+	var translate translateFunc
+	if key, _ := h.Translate.deepLKey(r); key != "" {
+		translate = func(ctx context.Context, texts []string, lang string) ([]string, error) {
+			return deeplTranslate(ctx, h.Translate.BaseURL, texts, strings.ToUpper(lang), "ZH", key, nil)
 		}
 	}
-
-	ctx := r.Context()
-
-	resp := models.HMMSceneContext{
-		Initial:       initial,
-		Final:         final,
-		Tone:          tone,
-		Decomposition: decompositionStr,
-		Radicals:      radicals,
-		RadicalDefs:   radicalDefs,
-		RadicalDeDefs: radicalDeDefs,
-		MultiChar:     isMultiChar,
-	}
-
-	if initial != "" {
-		resp.Actor, _ = h.Store.GetHMMActorByInitial(ctx, UserIDFromContext(ctx), initial)
-	}
-	if final != "" {
-		resp.Location, _ = h.Store.GetHMMLocationByFinal(ctx, UserIDFromContext(ctx), final)
-	}
-	if tone >= 1 && tone <= 5 {
-		resp.ToneRoom, _ = h.Store.GetHMMToneRoom(ctx, UserIDFromContext(ctx), tone)
-	}
-	if len(radicals) > 0 {
-		resp.Props, _ = h.Store.GetHMMPropsByRadicals(ctx, UserIDFromContext(ctx), radicals)
-	}
-	if resp.Props == nil {
-		resp.Props = []models.HMMProp{}
-	}
-	if resp.Radicals == nil {
-		resp.Radicals = []string{}
-	}
-
-	scene, _ := h.Store.GetHMMScene(ctx, id)
-	resp.Scene = scene
-
-	writeJSON(w, http.StatusOK, resp)
+	writeSceneContext(w, r, h.Store, subj, translate)
 }
 
 func (h *HMMHandler) SaveScene(w http.ResponseWriter, r *http.Request) {
-	id, err := parseID(r)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid word id")
-		return
+	if subj, ok := wordSubject(w, r, h.Store); ok {
+		saveScene(w, r, h.Store, subj)
 	}
-	word, err := h.Store.GetWordByID(r.Context(), UserIDFromContext(r.Context()), id)
-	if err != nil || word == nil {
-		writeError(w, http.StatusNotFound, "word not found")
-		return
-	}
-
-	var req models.HMMSaveSceneRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid JSON")
-		return
-	}
-
-	// Parse pinyin to determine initial/final/tone for library updates
-	var initial, final string
-	var tone int
-	if word.Pinyin != nil && *word.Pinyin != "" {
-		initial, final, tone = parsePinyin(*word.Pinyin)
-	}
-
-	if err := h.Store.SaveHMMSceneWithLibrary(r.Context(), UserIDFromContext(r.Context()), id, initial, final, tone, req); err != nil {
-		log.Printf("Error: failed to save scene: %s\n", err)
-		writeError(w, http.StatusInternalServerError, "failed to save scene")
-		return
-	}
-
-	if req.Decomposition != "" {
-		_ = h.Store.UpsertHanziDecomposition(r.Context(), word.ZhText, req.Decomposition)
-	}
-
-	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
 func (h *HMMHandler) DeleteScene(w http.ResponseWriter, r *http.Request) {

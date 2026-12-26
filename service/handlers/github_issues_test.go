@@ -11,8 +11,6 @@ import (
 
 	"vocabulary_trainer/db"
 	"vocabulary_trainer/handlers"
-
-	"github.com/go-chi/chi/v5"
 )
 
 // mockGitHub returns an httptest server that mimics the GitHub endpoints the
@@ -189,11 +187,9 @@ func TestGitHubIssue_InvalidCategory(t *testing.T) {
 func TestGitHubIssue_NotConfigured(t *testing.T) {
 	s := openTestDB(t)
 	// Unconfigured handler (no token) must report disabled and reject submissions.
-	ghH := &handlers.GitHubHandler{Store: s}
-	r := chi.NewRouter()
-	r.Use(handlers.WithUserID(2))
-	r.Post("/api/github/issues", ghH.Create)
-	r.Get("/api/github/config", ghH.ConfigFlag)
+	api := newTestAPI(s)
+	api.GitHub = &handlers.GitHubHandler{Store: s}
+	r := newAPIRouter(api, handlers.WithUserID(2))
 
 	rec := do(t, r, http.MethodPost, "/api/github/issues", map[string]any{
 		"category": "bug", "title": "x", "description": "y",

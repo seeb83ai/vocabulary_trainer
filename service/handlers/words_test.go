@@ -800,7 +800,7 @@ func TestSetKnown_UnknownWordIs404(t *testing.T) {
 func TestWords_LibraryUserCannotChangeWords(t *testing.T) {
 	s := openTestDB(t)
 	id := seedWordForUser(t, s, 1, "你好", "nǐ hǎo", []string{"hello"})
-	r := newRouterForUser(s, 1)
+	r := newRouterWithUserID(s, 1)
 
 	for _, c := range []struct {
 		method, path string
