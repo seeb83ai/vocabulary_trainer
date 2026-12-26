@@ -210,7 +210,7 @@ individual rows in `schema_migrations` on first run after the upgrade.
 | Path | Purpose |
 |---|---|
 | `service/main.go` | Router setup, embed directive, env var configuration |
-| `service/models/models.go` | All shared structs, mode constants, `IsAnswerMode` and `IsZhAnswerMode` |
+| `service/models/models.go` | All shared structs and mode constants |
 | `service/sm2/sm2.go` | SM-2 algorithm, `CheckAnswer`, `expandVariants`, `normalize` |
 | `service/sm2/pinyin.go` | Pinyin tone mark conversion, answer parsing (`NumberedToToneMark`, `CheckPinyinAnswer`) |
 | `service/sm2/bucket.go` | `AnswerBuckets` — answer buckets (`zh_only`, `pinyin`, `voice`, `voice_only`, `to_zh`) from the mode and the client's `pinyin_seen`/`audio_played` flags; `HelpBuckets` — pinyin reveal / play offered and used (`play_pressed`) |
