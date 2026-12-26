@@ -170,3 +170,30 @@ test.describe('Mnemonics – scene builder of a word and of a component', () => 
     await expect(page.locator('#hmm-scene-text')).toHaveValue('Scene of the component', { timeout: 10_000 });
   });
 });
+
+test.describe('Mnemonics – scene generation button', () => {
+  const button = '#hmm-llm-generate-btn';
+  for (const { name, config, state } of [
+    { name: 'own key, no LLM on the server', config: { llm_configured: false, llm_available: true }, state: 'enabled' },
+    { name: 'no plus account and no own key', config: { llm_configured: true, llm_available: false }, state: 'disabled' },
+    { name: 'no LLM', config: { llm_configured: false, llm_available: false }, state: 'hidden' },
+  ]) {
+    test(`${name}: ${state}`, async ({ page }) => {
+      const wordRes = await page.request.post('/api/words', {
+        data: { zh_text: '雷', pinyin: 'léi', translations: { en: ['thunder'] }, tags: [], start_training: true },
+      });
+      expect([201, 409]).toContain(wordRes.status());
+      await page.route('**/api/config', r => r.fulfill({ json: config }));
+
+      await page.goto('/vocab');
+      await page.locator('#words-tbody .vb-row', { hasText: '雷' }).first().click();
+      const configRead = page.waitForResponse('**/api/config');
+      await page.locator('#hmm-builder-toggle').click();
+      await expect(page.locator('#hmm-llm-prompt-btn')).toBeVisible({ timeout: 10_000 });
+      await configRead;
+      await expect(page.locator(button)).toBeVisible({ visible: state !== 'hidden' });
+      if (state === 'enabled') await expect(page.locator(button)).toBeEnabled();
+      if (state === 'disabled') await expect(page.locator(button)).toBeDisabled();
+    });
+  }
+});
