@@ -177,10 +177,7 @@ func TestGetNextCard_KnownComponentWordDoesNotBlockCompound(t *testing.T) {
 func TestGetHMMBreakdown_DueTodayEndsAtMidnight(t *testing.T) {
 	s := openTestDB(t)
 	ctx := context.Background()
-	seedHMMLibrary(t, s.db)
-	if err := s.EnsureHMMProgress(ctx, testUserID); err != nil {
-		t.Fatal(err)
-	}
+	seedHMMLibrary(t, s)
 	for _, c := range []struct {
 		due  string
 		want int
@@ -294,10 +291,7 @@ func TestNextCard_SearchOrder(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	seedHMMLibrary(t, s.db)
-	if err := s.EnsureHMMProgress(ctx, 2); err != nil {
-		t.Fatal(err)
-	}
+	seedHMMLibrary(t, s)
 	seedPinyinSounds(t, s)
 
 	quizzes := []struct {
