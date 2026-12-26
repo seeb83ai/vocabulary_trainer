@@ -103,9 +103,9 @@ func TestLLM_LocalWithoutOwnURLIsNotAPersonalKey(t *testing.T) {
 		t.Errorf("free user, local without own URL: want 403, got %d: %s", rec.Code, rec.Body)
 	}
 	var cfg map[string]bool
-	decodeJSON(t, d.do(t, r, http.MethodGet, "/api/translate/config", ""), &cfg)
+	decodeJSON(t, d.do(t, r, http.MethodGet, "/api/config", ""), &cfg)
 	if cfg["llm_available"] || cfg["user_llm_key_set"] {
-		t.Errorf("translate config must not report a personal LLM: %v", cfg)
+		t.Errorf("config must not report a personal LLM: %v", cfg)
 	}
 }
 

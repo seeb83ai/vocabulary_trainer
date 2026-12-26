@@ -4,13 +4,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 	"vocabulary_trainer/db"
 	"vocabulary_trainer/llm"
-
-	"github.com/go-chi/chi/v5"
 )
 
 type LLMHandler struct {
@@ -32,105 +32,45 @@ type llmGenerateResponse struct {
 
 const llmSystemPrompt = `You are a creative writing assistant for the Hanzi Movie Method, a mnemonic system for memorizing Chinese characters. Your task is to write exactly one short, vivid scene. Respond with only the scene text — no preamble, no numbering, no labels, no explanation.`
 
+// GenerateScene writes a mnemonic scene for a word with the LLM.
 func (h *LLMHandler) GenerateScene(w http.ResponseWriter, r *http.Request) {
 	client, ok := h.clientFor(w, r)
 	if !ok {
 		return
 	}
+	if subj, ok := wordSubject(w, r, h.Store); ok {
+		h.generateScene(w, r, client, subj)
+	}
+}
 
-	id, err := parseID(r)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid word id")
+// GenerateCompScene writes a mnemonic scene for a component character with the LLM.
+func (h *LLMHandler) GenerateCompScene(w http.ResponseWriter, r *http.Request) {
+	client, ok := h.clientFor(w, r)
+	if !ok {
 		return
 	}
-
-	word, err := h.Store.GetWordByID(r.Context(), UserIDFromContext(r.Context()), id)
-	if err != nil {
-		internalError(w, err)
+	subj, ok := componentSubject(w, r, h.Store)
+	if !ok {
 		return
 	}
-	if word == nil {
-		writeError(w, http.StatusNotFound, "word not found")
+	if len(subj.meanings) == 0 {
+		writeError(w, http.StatusNotFound, "component not found")
 		return
 	}
+	h.generateScene(w, r, client, subj)
+}
 
+func (h *LLMHandler) generateScene(w http.ResponseWriter, r *http.Request, client llm.Client, subj sceneSubject) {
 	var req llmGenerateRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid JSON")
 		return
 	}
-
-	// Determine initial/final/tone from the word's pinyin — not from the request.
-	var initial, final string
-	var tone int
-	if word.Pinyin != nil && *word.Pinyin != "" {
-		initial, final, tone = parsePinyin(*word.Pinyin)
-	}
-	initialDisplay := initial
-	if initial == "null" || initial == "" {
-		initialDisplay = "Ø"
-	}
-	finalDisplay := final
-	if final == "null" || final == "" {
-		finalDisplay = "Ø"
-	}
-
-	// Sanitize user-controlled fields before interpolating into the prompt.
-	actor := sanitizeLLMField(req.Actor)
-	location := sanitizeLLMField(req.Location)
-	room := sanitizeLLMField(req.Room)
-	props := make([]string, 0, len(req.Props))
-	for _, p := range req.Props {
-		if s := sanitizeLLMField(p); s != "" {
-			props = append(props, s)
-		}
-	}
-	propsStr := "(none)"
-	if len(props) > 0 {
-		propsStr = strings.Join(props, ", ")
-	}
-
-	// zh_text and translations come from the DB — not from the request.
-	// Sanitize to strip control characters (including newlines) that could
-	// break the prompt structure, matching what sentences.go does for DB content.
-	zhText := sanitizeLLMField(word.ZhText)
-	var allTranslTexts []string
-	for _, texts := range word.Translations {
-		for _, t := range texts {
-			allTranslTexts = append(allTranslTexts, sanitizeLLMField(t))
-		}
-	}
-	enTexts := strings.Join(allTranslTexts, ", ")
-	if enTexts == "" {
-		enTexts = "unknown"
-	}
-
-	// User message: trusted template with untrusted values inside XML tags.
-	// XML tags make it clear to the LLM which parts are data vs instructions,
-	// reducing the risk of injected content hijacking the task.
-	// TODO: response should be written in language as defined by user
-	userMsg := fmt.Sprintf(
-		"Chinese word: <word>%s</word>\n"+
-			"Meaning: <meaning>%s</meaning>\n"+
-			"Actor: <actor>%s</actor> (initial consonant: <initial>%s</initial>)\n"+
-			"Location: <location>%s</location> (final sound: <final>%s</final>)\n"+
-			"Room: <room>%s</room> (tone: <tone>%d</tone>)\n"+
-			"Props: <props>%s</props>\n\n"+
-			"Answer in German\n"+
-			"Write one vivid, memorable movie scene where the actor is in the location, "+
-			"in the room, interacting with the props in a way that encodes the word's meaning. "+
-			"Be concrete, visual, and strange enough to be memorable.",
-		zhText, enTexts,
-		actor, initialDisplay,
-		location, finalDisplay,
-		room, tone,
-		propsStr,
-	)
-
+	prompt := scenePrompt(subj, req, primaryLang(r.Context(), h.Store, UserIDFromContext(r.Context())))
 	writeLLMJSON(w, func() (any, error) {
 		text, err := client.Generate(r.Context(), llm.Request{
 			System: llmSystemPrompt,
-			User:   userMsg,
+			User:   prompt,
 		})
 		if err != nil {
 			return nil, err
@@ -140,102 +80,58 @@ func (h *LLMHandler) GenerateScene(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// GenerateCompScene generates an HMM mnemonic scene for a component character.
-// Mirrors GenerateScene but resolves the character text and meaning from the
-// component definition instead of a word record.
-func (h *LLMHandler) GenerateCompScene(w http.ResponseWriter, r *http.Request) {
-	client, ok := h.clientFor(w, r)
-	if !ok {
-		return
-	}
-
-	char := chi.URLParam(r, "char")
-	if char == "" {
-		writeError(w, http.StatusBadRequest, "character is required")
-		return
-	}
-
-	defs, err := h.Store.GetComponentDefinitions(r.Context(), UserIDFromContext(r.Context()), char, []string{"en", "de"})
-	if err != nil || len(defs) == 0 {
-		writeError(w, http.StatusNotFound, "component not found")
-		return
-	}
-
-	var req llmGenerateRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid JSON")
-		return
-	}
-
-	pinyin := h.Store.GetComponentPinyin(r.Context(), char)
-	var initial, final string
-	var tone int
-	if pinyin != "" {
-		initial, final, tone = parsePinyin(pinyin)
-	}
-	initialDisplay := initial
+// scenePrompt builds the user message for generateScene. The text, meanings
+// and pinyin come from the DB, not from the request. All values are sanitized
+// and sit inside XML tags so the LLM treats them as data. The LLM answers in
+// lang, and the meanings in lang come first.
+func scenePrompt(subj sceneSubject, req llmGenerateRequest, lang string) string {
+	initial, final, tone := subj.syllable()
 	if initial == "null" || initial == "" {
-		initialDisplay = "Ø"
+		initial = "Ø"
 	}
-	finalDisplay := final
 	if final == "null" || final == "" {
-		finalDisplay = "Ø"
+		final = "Ø"
 	}
-
-	actor := sanitizeLLMField(req.Actor)
-	location := sanitizeLLMField(req.Location)
-	room := sanitizeLLMField(req.Room)
-	props := make([]string, 0, len(req.Props))
-	for _, p := range req.Props {
-		if s := sanitizeLLMField(p); s != "" {
-			props = append(props, s)
+	list := func(values []string, empty string) string {
+		var out []string
+		for _, v := range values {
+			if v = sanitizeLLMField(v); v != "" {
+				out = append(out, v)
+			}
+		}
+		if len(out) == 0 {
+			return empty
+		}
+		return strings.Join(out, ", ")
+	}
+	meanings := slices.Clone(subj.meanings[lang])
+	for _, l := range slices.Sorted(maps.Keys(subj.meanings)) {
+		if l != lang {
+			meanings = append(meanings, subj.meanings[l]...)
 		}
 	}
-	propsStr := "(none)"
-	if len(props) > 0 {
-		propsStr = strings.Join(props, ", ")
+	langName := sentenceLangNames[lang]
+	if langName == "" {
+		langName = lang
 	}
-
-	var defParts []string
-	for _, v := range defs {
-		if s := sanitizeLLMField(v); s != "" {
-			defParts = append(defParts, s)
-		}
-	}
-	meaning := strings.Join(defParts, ", ")
-	if meaning == "" {
-		meaning = "unknown"
-	}
-
-	userMsg := fmt.Sprintf(
-		"Chinese character: <word>%s</word>\n"+
-			"Meaning: <meaning>%s</meaning>\n"+
-			"Actor: <actor>%s</actor> (initial consonant: <initial>%s</initial>)\n"+
-			"Location: <location>%s</location> (final sound: <final>%s</final>)\n"+
-			"Room: <room>%s</room> (tone: <tone>%d</tone>)\n"+
-			"Props: <props>%s</props>\n\n"+
-			"Answer in German\n"+
+	return fmt.Sprintf(
+		"Chinese %[1]s: <word>%[2]s</word>\n"+
+			"Meaning: <meaning>%[3]s</meaning>\n"+
+			"Actor: <actor>%[4]s</actor> (initial consonant: <initial>%[5]s</initial>)\n"+
+			"Location: <location>%[6]s</location> (final sound: <final>%[7]s</final>)\n"+
+			"Room: <room>%[8]s</room> (tone: <tone>%[9]d</tone>)\n"+
+			"Props: <props>%[10]s</props>\n\n"+
+			"Answer in %[11]s\n"+
 			"Write one vivid, memorable movie scene where the actor is in the location, "+
-			"in the room, interacting with the props in a way that encodes the character's meaning. "+
+			"in the room, interacting with the props in a way that encodes the %[1]s's meaning. "+
 			"Be concrete, visual, and strange enough to be memorable.",
-		char, meaning,
-		actor, initialDisplay,
-		location, finalDisplay,
-		room, tone,
-		propsStr,
+		subj.kind, sanitizeLLMField(subj.text), list(meanings, "unknown"),
+		sanitizeLLMField(req.Actor), initial,
+		sanitizeLLMField(req.Location), final,
+		sanitizeLLMField(req.Room), tone,
+		list(req.Props, "(none)"),
+		langName,
 	)
-
-	writeLLMJSON(w, func() (any, error) {
-		text, err := client.Generate(r.Context(), llm.Request{
-			System: llmSystemPrompt,
-			User:   userMsg,
-		})
-		if err != nil {
-			return nil, err
-		}
-		log.Printf("LLM response: %v\n", text)
-		return llmGenerateResponse{Text: text}, nil
-	})
 }
 
 // clientFor resolves the LLM client for the request's user — a personal key
