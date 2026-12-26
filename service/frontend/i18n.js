@@ -620,6 +620,9 @@ const I18N = {
     'landing.hero.tryDemo': 'Try five cards first →',
     'landing.hero.footnote': 'Free · Open source · HSK 2.0 & 3.0 word lists included',
 
+    'landing.video.title': 'See how it works',
+    'landing.video.info': '2 min',
+    'landing.video.close': 'Close',
     'landing.demo.title': 'Try it — no account needed',
     'landing.demo.subtitle': 'Translate five Chinese words to see how the trainer works.',
     'landing.demo.placeholder': 'Type the English meaning…',
@@ -1859,6 +1862,9 @@ const I18N = {
     'landing.hero.tryDemo': '先试玩五张卡片 →',
     'landing.hero.footnote': '免费 · 开源 · 内置 HSK 2.0 和 3.0 词表',
 
+    'landing.video.title': '看看怎么用',
+    'landing.video.info': '2 分钟 · 英语',
+    'landing.video.close': '关闭',
     'landing.demo.title': '立即试玩——无需注册',
     'landing.demo.subtitle': '翻译五个中文词，看看这个训练工具如何运作。',
     'landing.demo.placeholder': '输入英文释义…',
@@ -3098,6 +3104,9 @@ const I18N = {
     'landing.hero.tryDemo': 'Erst mal fünf Karten testen →',
     'landing.hero.footnote': 'Kostenlos · Open Source · HSK-2.0- und -3.0-Wortlisten dabei',
 
+    'landing.video.title': 'So funktioniert es',
+    'landing.video.info': '2 Min. · auf Englisch',
+    'landing.video.close': 'Schließen',
     'landing.demo.title': 'Ausprobieren — kein Konto nötig',
     'landing.demo.subtitle': 'Übersetz fünf chinesische Wörter und schau, wie der Trainer funktioniert.',
     'landing.demo.placeholder': 'Tipp die englische Bedeutung…',

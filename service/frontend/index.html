@@ -22,7 +22,7 @@
       </div>
       <nav class="hidden sm:flex items-center gap-5 ml-2">
         <a href="#features" class="text-sm font-semibold text-gray-600 hover:text-gray-900 py-3" data-i18n="landing.nav.features">Features</a>
-        <a href="#demo" class="text-sm font-semibold text-gray-600 hover:text-gray-900 py-3" data-i18n="landing.nav.demo">Try the demo</a>
+        <a href="#demo-section" class="text-sm font-semibold text-gray-600 hover:text-gray-900 py-3" data-i18n="landing.nav.demo">Try the demo</a>
       </nav>
       <div class="flex items-center gap-2 ml-auto">
         <select id="lang-select" class="text-sm border border-gray-200 rounded-lg px-2 py-1 bg-white text-gray-600 cursor-pointer focus:outline-none focus:ring-2 focus:ring-blue-500">
@@ -65,12 +65,27 @@
           <button type="button" id="hero-cta" data-show-tab="register"
             class="bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white font-bold px-7 py-4 rounded-2xl shadow-lg shadow-blue-600/30 transition"
             data-i18n="landing.createAccount">Create free account</button>
-          <a href="#demo" class="text-sm font-semibold text-blue-600 hover:underline px-2 py-4" data-i18n="landing.hero.tryDemo">Try five cards first →</a>
+          <a href="#demo-section" class="text-sm font-semibold text-blue-600 hover:underline px-2 py-4" data-i18n="landing.hero.tryDemo">Try five cards first →</a>
         </div>
         <p class="mt-4 text-sm text-gray-500" data-i18n="landing.hero.footnote">Free · Open source · HSK 2.0 &amp; 3.0 word lists included</p>
       </div>
 
-      <div id="demo" class="min-w-0">
+      <div class="min-w-0">
+        <button type="button" id="intro-video-open" aria-haspopup="dialog"
+          class="group relative block w-full max-w-md mx-auto mb-6 rounded-3xl overflow-hidden shadow-2xl focus:outline-none focus-visible:ring-4 focus-visible:ring-blue-500">
+          <img src="/landing/video/intro-poster.jpg" alt="" width="896" height="504" class="block w-full h-auto">
+          <span class="absolute inset-0 bg-gradient-to-t from-gray-900/80 via-transparent to-transparent"></span>
+          <span class="absolute inset-0 flex items-center justify-center" aria-hidden="true">
+            <span class="w-16 h-16 rounded-full bg-blue-600 group-hover:bg-blue-700 group-hover:scale-105 text-white flex items-center justify-center shadow-xl transition">
+              <svg viewBox="0 0 24 24" class="w-8 h-8 ml-1" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
+            </span>
+          </span>
+          <span class="absolute left-5 right-5 bottom-4 flex items-baseline justify-between gap-3 text-white">
+            <span class="font-extrabold text-lg" data-i18n="landing.video.title">See how it works</span>
+            <span class="text-sm text-gray-200" data-i18n="landing.video.info">2 min</span>
+          </span>
+        </button>
+
         <div id="demo-section-wrap" class="w-full max-w-md mx-auto">
           <div id="demo-section" class="bg-gray-900 rounded-3xl p-5 sm:p-6 shadow-2xl">
             <h2 class="text-white font-extrabold text-lg mb-1" data-i18n="landing.demo.title">Try it — no account needed</h2>
@@ -445,6 +460,16 @@
     </div>
   </footer>
 
+  <!-- Intro video -->
+  <dialog id="intro-video-dialog" class="m-auto p-0 max-w-none max-h-none bg-transparent backdrop:bg-gray-900/80">
+    <div class="flex justify-end mb-2">
+      <button type="button" id="intro-video-close" aria-label="Close" data-i18n-aria-label="landing.video.close"
+        class="w-9 h-9 rounded-full bg-white/90 hover:bg-white text-gray-700 text-lg leading-none">✕</button>
+    </div>
+    <video id="intro-video-player" controls playsinline
+      class="block bg-black rounded-2xl aspect-video w-[min(94vw,1280px,142vh)] max-sm:portrait:aspect-[9/16] max-sm:portrait:w-[min(94vw,48vh)]"></video>
+  </dialog>
+
   <!-- Sign in / Create account modal -->
   <div id="auth-modal" class="hidden fixed inset-0 z-50 bg-gray-900/60 backdrop-blur-sm flex items-center justify-center p-4">
     <div id="auth-modal-panel" class="w-full max-w-md bg-white rounded-3xl p-6 sm:p-8 shadow-2xl max-h-[90vh] overflow-y-auto">
@@ -553,5 +578,6 @@
   <script src="index.js"></script>
   <script src="carousel.js"></script>
   <script src="demo.js"></script>
+  <script src="intro-video.js"></script>
 </body>
 </html>

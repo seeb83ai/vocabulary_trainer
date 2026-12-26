@@ -302,6 +302,7 @@ individual rows in `schema_migrations` on first run after the upgrade.
 | `service/frontend/app.js` | `apiFetch` (15 s timeout, `timeoutMs` option, caller `signal`), request guards (`latestRequest`, `withBusyButton`, `timeoutSignal`, `isAbortError`, `isTimeoutError`), `escHtml`, DOM helpers (`$`, `show`, `hide`, `setText`), app shell (More sheet, fullscreen), UI-language sync (`changeUILang`, `syncUILang`), report-issue dialog (with the last client error from `recordClientError`), audio (`playAudio`, `playComponentAudio`, `stopAudio` — one clip at a time), tag groups (`tagGroupKey`, `groupTags`, `renderTagGroups`, ⓘ `.tag-help` pop) |
 | `service/frontend/i18n.js` | Internationalisation helpers |
 | `service/frontend/demo.js` | Landing-page demo quiz widget |
+| `service/frontend/intro-video.js` | Landing-page intro video: preview → dialog, landscape or portrait file from `service/frontend/landing/video/` |
 | `service/frontend/credits.html`, `service/frontend/credits.js` | Public `/credits` page (sources and licenses, EN/DE/ZH); license texts in `service/frontend/licenses/` (served at `/licenses/`, checked by `TestCreditsLicenseLinksAreEmbedded`). Keep it and `THIRD_PARTY_NOTICES.md` up to date when you add a data source, font or library |
 | `service/frontend/train-answer.js` | Answer-checking/normalization helpers |
 | `service/frontend/train-audio.js` | Autoplay/audio playback logic |
@@ -354,6 +355,7 @@ individual rows in `schema_migrations` on first run after the upgrade.
 | `e2e/helpers/api.js` | `seedWord()`, `parseSetCookieHeaders()` helpers for setup scripts |
 | `e2e/helpers/db.js` | Direct-SQLite seeding the REST API can't do (`seedYesterdayBucketSnapshot`, `seedReviewWord`, `getWordProgress`, `getTodayAnswerBuckets`, `makeWordDueNow`, `getWordDueDate`, `setWordDue`, `seedYesterdayAnswers`, `seedDueComponent`) |
 | `e2e/auth.spec.js` | Browser tests: login page, registration, wrong password, auth redirect |
+| `e2e/intro-video.spec.js` | Browser tests: landing-page intro video — preview above the demo box, portrait file on upright phones, close and stop, texts in EN/DE/ZH, playback and seeking |
 | `e2e/pwned-password.spec.js` | Browser tests: leaked password blocked on registration and password change (browser and server check), login warning with *Change password* / *Continue* |
 | `e2e/vocab.spec.js` | Browser tests: word list, add word, delete word |
 | `e2e/quiz.spec.js` | Browser tests: quiz card display, answer submission, next card |
