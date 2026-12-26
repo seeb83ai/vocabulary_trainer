@@ -187,7 +187,7 @@ func TestStaticFileServer_NoDirectoryListing(t *testing.T) {
 		t.Fatal(err)
 	}
 	srv := http.FileServer(http.FS(noDirListingFS{sub}))
-	for _, p := range []string{"/landing/", "/landing/teasers/", "/landing/teasers", "/landing/teasers/010-training/", "/licenses/"} {
+	for _, p := range []string{"/landing/", "/landing/teasers/", "/landing/teasers", "/landing/teasers/010-training/", "/landing/video/", "/licenses/"} {
 		rec := httptest.NewRecorder()
 		srv.ServeHTTP(rec, httptest.NewRequest("GET", p, nil))
 		if rec.Code != http.StatusNotFound {
