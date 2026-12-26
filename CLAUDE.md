@@ -195,7 +195,7 @@ individual rows in `schema_migrations` on first run after the upgrade.
 
 - SM-2 progress is always tracked on the **zh word** (canonical unit). `word_id` in quiz responses is always the zh word ID.
 - `GetNextCard` must filter `WHERE w.language = 'zh'` — EN words must never be returned as quiz prompts.
-- `sm2_progress.is_known = 1` ("known" words) must never reach a quiz prompt: `nextUnseenCard`, `GetNextCard` and the drill queries filter `p.is_known = 0`. Known words still count in confusion/mismatch detection and as distractors.
+- `sm2_progress.is_known = 1` ("known" words) must never reach a quiz prompt. `wordPool` in `service/db/training_pool.go` is the only place with this rule: build every query that serves or counts training words on it. Known words still count in confusion/mismatch detection, as distractors, in the vocabulary list and in the total word count.
 - Answer normalisation lives in `service/sm2/sm2.go` (`normalize`, `expandVariants`, `CheckAnswer`).
   Rules applied in order: lowercase + trim whitespace → strip trailing sentence punctuation (`。.！!？?`) →
   strip optional parenthesised segments → split on `/` or `,` for alternatives.
@@ -227,6 +227,7 @@ individual rows in `schema_migrations` on first run after the upgrade.
 | `service/db/sessions.go` | Server-side sessions (`CreateSession`, `GetSessionUserID`, `DeleteSession`); stores only the SHA-256 of the token; `UpdateUserPassword` deletes all sessions of the user |
 | `service/db/words.go` | Word CRUD, translation links, `GetNextCard`, `tierFilter`, `tagFilterSQL` (tag groups: OR in a group, AND between groups), `validSortExprs` |
 | `service/db/tags.go` | Tag management — `GetAllTags`, `GetTagDetails`, `UpsertTagMeta`, `GetImportableSourceTags` |
+| `service/db/training_pool.go` | `wordPool` — the words that training may use (not known, tags, tier) for all queries that serve or count words, `dueNow`/`dueToday`, `dueLadder` (search order for due words, components, mnemonics and pinyin) |
 | `service/db/pacing.go` | `NewWordPacing` — decides if the user may get a new word now (daily cap, cap reset, baseline gates, cooldown), `ResetNewWordCap` (per user, in memory). `Next`, `Stats` and `AcknowledgeRandom` use it |
 | `service/db/quiz.go` | Core SM-2 progress — `GetSM2Progress`, `UpdateSM2Progress`, `GetStats`, prev-state, `SharesTranslation` |
 | `service/db/record_answer.go` | The only place that saves a word answer: `RecordAnswer` (quiz, drill, match game) and `AcceptAnswer` (accept as correct), each in one transaction. `answerWritesBySource` lists which writes each source makes. Helpers inside the transaction take a `querier`, never `s.db` |
@@ -373,6 +374,7 @@ individual rows in `schema_migrations` on first run after the upgrade.
 | `e2e/sentences.spec.js` | Browser tests: Vocabulary → Generate sentences (tag selection, focus words and even coverage, pick and add with a `_s` tag, no-LLM hint, phone layout); LLM endpoint mocked |
 | `e2e/texts.spec.js` | Browser tests: Reading page — generate sheet and list states, failed text retry/delete, no-LLM hint and daily limit, reader subtitles (on/off/tap) and word popup, player (skip missing audio, slow speed), phone layout; `/api/texts` mocked |
 | `e2e/client-errors.spec.js` | Browser tests: a result screen that fails to draw shows the error and loads the next card; the report dialog offers the last error (message, failed API call or stack) |
+| `e2e/training-pool.spec.js` | Browser tests: a word marked as known leaves the difficult-words drill and its counter, a level filter introduces no new word (issue #714) |
 | `e2e/session-progress.spec.js` | Browser tests: Train session bar "X of Y today" counts component and mnemonic scene answers; *Accept as correct* counts a word or component card once |
 | `e2e/audio-stop.spec.js` | Browser tests: audio that still loads does not play on the next card; a second tap on play while the clip loads plays it only once (issue #620) |
 | `e2e/answer-audio.spec.js` | Browser tests: 🔊 button next to a wrong Chinese answer that is not a vocabulary word (`/api/audio/text`), no button for a Latin answer (issue #638) |

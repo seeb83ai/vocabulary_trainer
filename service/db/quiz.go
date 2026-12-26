@@ -154,11 +154,9 @@ func (s *Store) AcknowledgeWord(ctx context.Context, userID, wordID int64) error
 // review (consecutive_lapses >= 1). It drives the lapsed-words baseline.
 func (s *Store) CountLapsedWords(ctx context.Context, userID int64) (int, error) {
 	var n int
+	from, args := wordPool{UserID: userID}.from()
 	if err := s.db.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM sm2_progress p
-		 JOIN words w ON w.id = p.word_id
-		 WHERE w.language = 'zh' AND w.user_id = ? AND p.is_known = 0 AND p.consecutive_lapses >= 1`,
-		userID).Scan(&n); err != nil {
+		`SELECT COUNT(*) `+from+` AND p.consecutive_lapses >= 1`, args...).Scan(&n); err != nil {
 		return 0, fmt.Errorf("count lapsed words: %w", err)
 	}
 	return n, nil
@@ -262,10 +260,12 @@ func (s *Store) AcknowledgeRandomWords(ctx context.Context, userID int64, n int)
 
 // GetStats returns due-today count, total word count (zh words only), and the number of
 // new words introduced today (globally, not filtered by tag).
-func (s *Store) GetStats(ctx context.Context, userID int64, tags []string, bucket string) (dueToday, total, newToday int, err error) {
+func (s *Store) GetStats(ctx context.Context, userID int64, tags []string, bucket string) (due, total, newToday int, err error) {
 	tagFilter, tagArgs := tagFilterSQL(tags)
 	bucketSQL := tierFilter(bucket)
 
+	// The total includes words marked as known on purpose: it is the size of the
+	// vocabulary, not of the training pool.
 	// When a bucket filter is active the total count must join sm2_progress.
 	totalArgs := append([]any{userID}, tagArgs...)
 	if bucket != "" {
@@ -279,16 +279,11 @@ func (s *Store) GetStats(ctx context.Context, userID int64, tags []string, bucke
 	if err != nil {
 		return
 	}
-	dueArgs := append([]any{userID}, tagArgs...)
+	from, dueArgs := wordPool{UserID: userID, Tags: tags, Bucket: bucket}.from()
 	// Count all words due by end of today (midnight) so the user sees the
 	// full day's workload and the "done" screen only appears once every
 	// card due today has been reviewed.
-	err = s.db.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM sm2_progress p
-		 JOIN words w ON w.id = p.word_id
-		 WHERE w.language = 'zh' AND w.user_id = ? AND p.first_seen_at IS NOT NULL
-		   AND p.is_known = 0
-		   AND p.due_date < date('now', '+1 day')`+tagFilter+bucketSQL, dueArgs...).Scan(&dueToday)
+	err = s.db.QueryRowContext(ctx, `SELECT COUNT(*) `+from+poolSeen+dueToday, dueArgs...).Scan(&due)
 	if err != nil {
 		return
 	}
@@ -299,17 +294,12 @@ func (s *Store) GetStats(ctx context.Context, userID int64, tags []string, bucke
 	return
 }
 
-// CountUnseenZhWords returns the number of zh words that have never been presented
-// (first_seen_at IS NULL), optionally filtered by tags.
+// CountUnseenZhWords returns the number of zh words in the training pool that
+// have never been presented (first_seen_at IS NULL), optionally filtered by tags.
 func (s *Store) CountUnseenZhWords(ctx context.Context, userID int64, tags []string) (int, error) {
-	tagFilter, tagArgs := tagFilterSQL(tags)
-	args := append([]any{userID}, tagArgs...)
+	from, args := wordPool{UserID: userID, Tags: tags}.from()
 	var count int
-	err := s.db.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM sm2_progress p
-		 JOIN words w ON w.id = p.word_id
-		 WHERE w.language = 'zh' AND w.user_id = ? AND p.first_seen_at IS NULL`+tagFilter,
-		args...).Scan(&count)
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) `+from+poolUnseen, args...).Scan(&count)
 	if err != nil {
 		return 0, fmt.Errorf("count unseen zh words: %w", err)
 	}
@@ -337,21 +327,14 @@ func (s *Store) CountLearningNewWords(ctx context.Context, userID int64, tags []
 // covering overdue words (grouped as today), today, and the next 30 days.
 // Unseen words (first_seen_at IS NULL) are excluded.
 func (s *Store) GetWordCountByDueDate(ctx context.Context, userID int64, tags []string) ([]models.DueDateCount, error) {
-	tagFilter, tagArgs := tagFilterSQL(tags)
-	args := append([]any{userID}, tagArgs...)
+	from, args := wordPool{UserID: userID, Tags: tags}.from()
 	query := `SELECT
 		CASE
 			WHEN date(p.due_date) <= date('now') THEN date('now')
 			ELSE date(p.due_date)
 		END AS bucket_date,
 		COUNT(*) AS cnt
-	FROM sm2_progress p
-	JOIN words w ON w.id = p.word_id
-	WHERE w.language = 'zh'
-	  AND w.user_id = ?
-	  AND p.first_seen_at IS NOT NULL
-	  AND p.is_known = 0
-	  AND date(p.due_date) <= date('now', '+30 days')` + tagFilter + `
+	` + from + poolSeen + ` AND date(p.due_date) <= date('now', '+30 days')
 	GROUP BY bucket_date
 	ORDER BY bucket_date`
 	rows, err := s.db.QueryContext(ctx, query, args...)
@@ -548,24 +531,22 @@ func (s *Store) SharedTranslation(ctx context.Context, wordID1, wordID2 int64, l
 	return "", nil
 }
 
-// wrongTodayFilter selects the user's zh words that are not known and have a
-// wrong answer on the current (UTC) day, the same day daily_stats uses.
+// wrongTodayFrom selects the user's training words that have a wrong answer on
+// the current (UTC) day, the same day daily_stats uses.
 // Words already retrained ("Train them again now") are left out until their
 // next wrong answer clears wrong_retrained.
-const wrongTodayFilter = `
-	FROM sm2_progress p
-	JOIN words w ON w.id = p.word_id
-	WHERE w.language = 'zh' AND w.user_id = ?
-	  AND p.is_known = 0
-	  AND p.wrong_retrained = 0
-	  AND p.last_wrong_at >= date('now')`
+func wrongTodayFrom(userID int64) (string, []any) {
+	from, args := wordPool{UserID: userID}.from()
+	return from + ` AND p.wrong_retrained = 0 AND p.last_wrong_at >= date('now')`, args
+}
 
 // GetWordsWrongToday returns the words answered wrong today, most recent
 // mistake first, with their translations in langs (issue #537).
 func (s *Store) GetWordsWrongToday(ctx context.Context, userID int64, langs []string) ([]models.WrongTodayWord, error) {
+	from, args := wrongTodayFrom(userID)
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT w.id, w.text, COALESCE(w.pinyin, '')`+wrongTodayFilter+`
-		ORDER BY p.last_wrong_at DESC, w.id ASC`, userID)
+		SELECT w.id, w.text, COALESCE(w.pinyin, '') `+from+`
+		ORDER BY p.last_wrong_at DESC, w.id ASC`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("get words wrong today: %w", err)
 	}
@@ -603,9 +584,10 @@ func (s *Store) GetWordsWrongToday(ctx context.Context, userID int64, langs []st
 // they come back in the training queue at once, and flags them as retrained.
 // SM-2 values stay as they are. It returns how many words it changed (issue #537).
 func (s *Store) MakeWordsWrongTodayDue(ctx context.Context, userID int64) (int, error) {
+	from, args := wrongTodayFrom(userID)
 	res, err := s.db.ExecContext(ctx, `
 		UPDATE sm2_progress SET due_date = CURRENT_TIMESTAMP, wrong_retrained = 1
-		WHERE word_id IN (SELECT p.word_id`+wrongTodayFilter+`)`, userID)
+		WHERE word_id IN (SELECT p.word_id `+from+`)`, args...)
 	if err != nil {
 		return 0, fmt.Errorf("make words wrong today due: %w", err)
 	}

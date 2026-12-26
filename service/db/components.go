@@ -371,8 +371,6 @@ func (s *Store) GetNextComponentCard(ctx context.Context, userID int64, langs []
 		return &c, nil
 	}
 
-	todayBound := "AND cp.due_date < date('now', '+1 day')"
-
 	excludeFilter := ""
 	excludeArgs := make([]any, len(excludeChars))
 	if len(excludeChars) > 0 {
@@ -384,23 +382,16 @@ func (s *Store) GetNextComponentCard(ctx context.Context, userID int64, langs []
 		excludeFilter = " AND cp.character NOT IN (" + strings.Join(placeholders, ",") + ")"
 	}
 
-	c, err := tryQuery("AND cp.due_date <= CURRENT_TIMESTAMP"+excludeFilter, excludeArgs...)
-	if err != nil || c != nil {
-		return c, err
-	}
-	// No overdue cards — prefer components outside the wrong-retry window so a
-	// recently failed component is not immediately repeated.
-	c, err = tryQuery(fmt.Sprintf("AND cp.due_date > datetime('now', '+%d seconds') %s%s", int(sm2.WrongRetryDelay.Seconds()), todayBound, excludeFilter), excludeArgs...)
-	if err != nil || c != nil {
-		return c, err
-	}
-	c, err = tryQuery(todayBound+excludeFilter, excludeArgs...)
-	if err != nil || c != nil {
-		return c, err
+	ladder := dueLadder("cp")
+	for _, due := range ladder {
+		c, err := tryQuery(due+excludeFilter, excludeArgs...)
+		if err != nil || c != nil {
+			return c, err
+		}
 	}
 	// No non-excluded component due today — fall back to repeating an
 	// excluded (recently answered) one rather than showing nothing.
-	return tryQuery(todayBound)
+	return tryQuery(ladder[len(ladder)-1])
 }
 
 // GetComponentDefinitions returns definitions for a character keyed by lowercase lang code.

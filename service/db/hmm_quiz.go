@@ -123,17 +123,13 @@ LIMIT 1`
 		return &card, &prog, nil
 	}
 
-	todayBound := "AND p.due_date < date('now', '+1 day')"
-
-	card, prog, err := tryQuery("AND p.due_date <= CURRENT_TIMESTAMP")
-	if err != nil || card != nil {
-		return card, prog, err
+	for _, due := range dueLadder("p") {
+		card, prog, err := tryQuery(due)
+		if err != nil || card != nil {
+			return card, prog, err
+		}
 	}
-	card, prog, err = tryQuery(fmt.Sprintf("AND p.due_date > datetime('now', '+%d seconds') %s", 180, todayBound))
-	if err != nil || card != nil {
-		return card, prog, err
-	}
-	return tryQuery(todayBound)
+	return nil, nil, nil
 }
 
 // GetHMMProgress loads the progress record for a specific entity and user.
@@ -245,7 +241,7 @@ WHERE p.user_id = ? AND ` + hmmNameFilter + typeFilter
 
 	dueArgs := append([]any{userID}, typeArgs...)
 	if err := s.db.QueryRowContext(ctx,
-		`SELECT COUNT(*) `+baseQuery+` AND p.due_date < date('now', '+1 day')`,
+		`SELECT COUNT(*) `+baseQuery+dueToday,
 		dueArgs...).Scan(&stats.DueToday); err != nil {
 		return stats, fmt.Errorf("count hmm due: %w", err)
 	}
@@ -268,7 +264,7 @@ func (s *Store) GetHMMBreakdown(ctx context.Context, userID int64) ([]HMMEntityB
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT p.entity_type,
 		       COUNT(*) AS total,
-		       SUM(CASE WHEN p.due_date < datetime('now', '+1 day') THEN 1 ELSE 0 END) AS due_today,
+		       SUM(CASE WHEN 1 = 1`+dueToday+` THEN 1 ELSE 0 END) AS due_today,
 		       SUM(p.total_correct)  AS total_correct,
 		       SUM(p.total_attempts) AS total_attempts
 		FROM hmm_progress p`+hmmBaseJoins+`
