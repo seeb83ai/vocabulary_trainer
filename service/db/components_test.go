@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"os"
 	"slices"
 	"strings"
@@ -941,28 +942,145 @@ func TestGetNextComponentCard_SkipsComponentThatIsAlsoAWord(t *testing.T) {
 	}
 }
 
-func TestRecordComponentAnswer_UpdatesProgress(t *testing.T) {
-	s := openTestDB(t)
-	seedHanziDef(t, s, "女", "woman")
-	// Insert directly — this test is about RecordComponentAnswer, not InitComponentsForWord.
-	s.InsertComponentProgressForTest(context.Background(), int64(2), "女", time.Now().Add(-time.Hour))
+// answerCtx ends after 5 seconds. A function that uses s.db in its own
+// transaction waits for the only connection until then, and the test fails.
+func answerCtx(t *testing.T) context.Context {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	t.Cleanup(cancel)
+	return ctx
+}
 
-	p, _, err := s.RecordComponentAnswer(context.Background(), int64(2), "女", true)
+// todayStats reads the correct and wrong answers of today from component_stats
+// or hmm_stats.
+func todayStats(t *testing.T, s *Store, table string) (correct, wrong int) {
+	t.Helper()
+	if err := s.db.QueryRow(`SELECT COALESCE(SUM(correct), 0), COALESCE(SUM(wrong), 0) FROM `+table+
+		` WHERE user_id = 2 AND date = date('now')`).Scan(&correct, &wrong); err != nil {
+		t.Fatal(err)
+	}
+	return correct, wrong
+}
+
+// A component answer saves the progress, the first seen date and the
+// statistics.
+func TestRecordComponentAnswer_SavesAnswer(t *testing.T) {
+	s := openTestDB(t)
+	ctx := answerCtx(t)
+	// Insert directly — this test is about RecordComponentAnswer, not InitComponentsForWord.
+	s.InsertComponentProgressForTest(ctx, int64(2), "女", time.Now().Add(-time.Hour))
+	seenToday := func() bool {
+		t.Helper()
+		var today bool
+		if err := s.db.QueryRow(`SELECT first_seen_date IS date('now') FROM component_progress`).Scan(&today); err != nil {
+			t.Fatal(err)
+		}
+		return today
+	}
+
+	prev, updated, err := s.RecordComponentAnswer(ctx, int64(2), "女", true)
 	if err != nil {
 		t.Fatalf("RecordComponentAnswer: %v", err)
 	}
-	if p.TotalCorrect != 1 {
-		t.Errorf("want TotalCorrect=1, got %d", p.TotalCorrect)
+	if prev.TotalAttempts != 0 || updated.TotalAttempts != 1 || updated.TotalCorrect != 1 || updated.IntervalDays != 1 {
+		t.Errorf("correct answer: got %+v -> %+v", prev, updated)
 	}
-	if p.TotalAttempts != 1 {
-		t.Errorf("want TotalAttempts=1, got %d", p.TotalAttempts)
+	if !seenToday() {
+		t.Error("the first answer did not set first_seen_date")
+	}
+
+	// The next answers keep the first seen date.
+	if _, err := s.db.Exec(`UPDATE component_progress SET first_seen_date = '2026-01-02'`); err != nil {
+		t.Fatal(err)
+	}
+	prev, updated, err = s.RecordComponentAnswer(ctx, int64(2), "女", false)
+	if err != nil {
+		t.Fatalf("RecordComponentAnswer: %v", err)
+	}
+	if prev.TotalAttempts != 1 || updated.TotalAttempts != 2 || updated.TotalCorrect != 1 || updated.Repetitions != 0 {
+		t.Errorf("wrong answer: got %+v -> %+v", prev, updated)
+	}
+	if seenToday() {
+		t.Error("the second answer changed first_seen_date")
+	}
+	if correct, wrong := todayStats(t, s, "component_stats"); correct != 1 || wrong != 1 {
+		t.Errorf("statistics = %d correct, %d wrong, want 1 and 1", correct, wrong)
+	}
+}
+
+// Without a progress row there is nothing to save, also not in the statistics.
+func TestRecordComponentAnswer_NoProgress(t *testing.T) {
+	s := openTestDB(t)
+	if _, _, err := s.RecordComponentAnswer(answerCtx(t), int64(2), "女", true); !errors.Is(err, sql.ErrNoRows) {
+		t.Errorf("err = %v, want sql.ErrNoRows", err)
+	}
+	if correct, wrong := todayStats(t, s, "component_stats"); correct != 0 || wrong != 0 {
+		t.Errorf("statistics = %d correct, %d wrong, want none", correct, wrong)
+	}
+}
+
+// Components do not store a streak bonus, so the result has none. Else the
+// response shows a better tier than the vocabulary list.
+func TestRecordComponentAnswer_NoStreakBonus(t *testing.T) {
+	s := openTestDB(t)
+	ctx := answerCtx(t)
+	s.InsertComponentProgressForTest(ctx, int64(2), "女", time.Now().Add(-time.Hour))
+	if _, err := s.db.Exec(`UPDATE component_progress SET repetitions = 8, total_correct = 5, total_attempts = 20`); err != nil {
+		t.Fatal(err)
+	}
+	if _, updated, err := s.RecordComponentAnswer(ctx, int64(2), "女", true); err != nil || updated.StreakBonus != 0 {
+		t.Errorf("answer: streak bonus = %d, err = %v, want 0", updated.StreakBonus, err)
+	}
+	if _, _, err := s.RecordComponentAnswer(ctx, int64(2), "女", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, updated, err := s.AcceptComponentAnswer(ctx, int64(2), "女"); err != nil || updated.StreakBonus != 0 {
+		t.Errorf("accept: streak bonus = %d, err = %v, want 0", updated.StreakBonus, err)
+	}
+}
+
+// "Accept as correct" starts from the progress before the wrong answer and
+// moves the wrong answer to correct in the statistics.
+func TestAcceptComponentAnswer(t *testing.T) {
+	s := openTestDB(t)
+	ctx := answerCtx(t)
+	s.InsertComponentProgressForTest(ctx, int64(2), "女", time.Now().Add(-time.Hour))
+	for _, correct := range []bool{true, false} {
+		if _, _, err := s.RecordComponentAnswer(ctx, int64(2), "女", correct); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	prev, updated, err := s.AcceptComponentAnswer(ctx, int64(2), "女")
+	if err != nil {
+		t.Fatalf("AcceptComponentAnswer: %v", err)
+	}
+	if prev.TotalAttempts != 1 || updated.TotalAttempts != 2 || updated.TotalCorrect != 2 || updated.IntervalDays != 6 {
+		t.Errorf("got %+v -> %+v", prev, updated)
+	}
+	saved, _, err := s.GetComponentProgressForTest(ctx, int64(2), "女")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.TotalAttempts != 2 || saved.TotalCorrect != 2 || saved.IntervalDays != 6 || saved.Repetitions != 2 {
+		t.Errorf("saved %+v", saved)
+	}
+
+	if _, _, err := s.AcceptComponentAnswer(ctx, int64(2), "女"); !errors.Is(err, sql.ErrNoRows) {
+		t.Errorf("second accept: err = %v, want sql.ErrNoRows", err)
+	}
+	if _, _, err := s.AcceptComponentAnswer(ctx, int64(2), "水"); !errors.Is(err, sql.ErrNoRows) {
+		t.Errorf("accept without progress: err = %v, want sql.ErrNoRows", err)
+	}
+	if correct, wrong := todayStats(t, s, "component_stats"); correct != 2 || wrong != 0 {
+		t.Errorf("statistics = %d correct, %d wrong, want 2 and 0", correct, wrong)
 	}
 }
 
 func TestRecordComponentStat_IncreasesCount(t *testing.T) {
 	s := openTestDB(t)
-	if err := s.RecordComponentStat(context.Background(), int64(2), true); err != nil {
-		t.Fatalf("RecordComponentStat: %v", err)
+	if err := recordComponentStat(context.Background(), s.db, int64(2), true); err != nil {
+		t.Fatalf("recordComponentStat: %v", err)
 	}
 	var correct int
 	s.db.QueryRow(`SELECT correct FROM component_stats WHERE user_id = 2 AND date = date('now')`).Scan(&correct)
@@ -976,11 +1094,11 @@ func TestRecordComponentStat_IncreasesCount(t *testing.T) {
 func TestAcceptComponentStat_MovesWrongToCorrect(t *testing.T) {
 	s := openTestDB(t)
 	ctx := context.Background()
-	if err := s.RecordComponentStat(ctx, int64(2), false); err != nil {
-		t.Fatalf("RecordComponentStat: %v", err)
+	if err := recordComponentStat(ctx, s.db, int64(2), false); err != nil {
+		t.Fatalf("recordComponentStat: %v", err)
 	}
-	if err := s.AcceptComponentStat(ctx, int64(2)); err != nil {
-		t.Fatalf("AcceptComponentStat: %v", err)
+	if err := acceptComponentStat(ctx, s.db, int64(2)); err != nil {
+		t.Fatalf("acceptComponentStat: %v", err)
 	}
 	var correct, wrong int
 	s.db.QueryRow(`SELECT correct, wrong FROM component_stats WHERE user_id = 2 AND date = date('now')`).Scan(&correct, &wrong)
@@ -993,8 +1111,8 @@ func TestAcceptComponentStat_MovesWrongToCorrect(t *testing.T) {
 // counts as one correct answer today.
 func TestAcceptComponentStat_NoWrongToday(t *testing.T) {
 	s := openTestDB(t)
-	if err := s.AcceptComponentStat(context.Background(), int64(2)); err != nil {
-		t.Fatalf("AcceptComponentStat: %v", err)
+	if err := acceptComponentStat(context.Background(), s.db, int64(2)); err != nil {
+		t.Fatalf("acceptComponentStat: %v", err)
 	}
 	var correct, wrong int
 	s.db.QueryRow(`SELECT correct, wrong FROM component_stats WHERE user_id = 2 AND date = date('now')`).Scan(&correct, &wrong)
@@ -1794,87 +1912,42 @@ func TestGetComponentList_ReviewOnlyFalse(t *testing.T) {
 	}
 }
 
-func TestComponentPrevState_RoundTrip(t *testing.T) {
+// Only a wrong answer leaves a state to go back to. It holds the progress
+// before that answer.
+func TestComponentPrevState(t *testing.T) {
 	s := openTestDB(t)
-	ctx := context.Background()
-	if err := s.SeedHanziDecompositionForTest(ctx, "女", "woman"); err != nil {
-		t.Fatalf("seed: %v", err)
-	}
+	ctx := answerCtx(t)
 	s.InsertComponentProgressForTest(ctx, 2, "女", time.Now().Add(-time.Hour))
+	if _, err := s.db.Exec(`UPDATE component_progress SET repetitions = 3, easiness = 2.4, interval_days = 6,
+		total_correct = 3, total_attempts = 4`); err != nil {
+		t.Fatal(err)
+	}
+	prevState := func() *models.SM2Progress {
+		t.Helper()
+		prev, err := s.GetComponentPrevState(ctx, 2, "女")
+		if err != nil {
+			t.Fatalf("GetComponentPrevState: %v", err)
+		}
+		return prev
+	}
+	answer := func(correct bool) {
+		t.Helper()
+		if _, _, err := s.RecordComponentAnswer(ctx, 2, "女", correct); err != nil {
+			t.Fatal(err)
+		}
+	}
 
-	p := models.ComponentProgress{
-		Repetitions:   3,
-		Easiness:      2.5,
-		IntervalDays:  6,
-		TotalCorrect:  3,
-		TotalAttempts: 4,
+	if got := prevState(); got != nil {
+		t.Errorf("before the first answer: got %+v, want nil", got)
 	}
-	if err := s.SaveComponentPrevState(ctx, 2, "女", p); err != nil {
-		t.Fatalf("SaveComponentPrevState: %v", err)
+	answer(false)
+	want := models.SM2Progress{Repetitions: 3, Easiness: 2.4, IntervalDays: 6, TotalCorrect: 3, TotalAttempts: 4}
+	if got := prevState(); got == nil || *got != want {
+		t.Errorf("after a wrong answer: got %+v, want %+v", got, want)
 	}
-
-	got, err := s.GetComponentPrevState(ctx, 2, "女")
-	if err != nil {
-		t.Fatalf("GetComponentPrevState: %v", err)
-	}
-	if got == nil {
-		t.Fatal("expected non-nil prev state")
-	}
-	if got.Repetitions != p.Repetitions {
-		t.Errorf("Repetitions: want %d, got %d", p.Repetitions, got.Repetitions)
-	}
-	if got.Easiness != p.Easiness {
-		t.Errorf("Easiness: want %f, got %f", p.Easiness, got.Easiness)
-	}
-	if got.IntervalDays != p.IntervalDays {
-		t.Errorf("IntervalDays: want %d, got %d", p.IntervalDays, got.IntervalDays)
-	}
-	if got.TotalCorrect != p.TotalCorrect {
-		t.Errorf("TotalCorrect: want %d, got %d", p.TotalCorrect, got.TotalCorrect)
-	}
-	if got.TotalAttempts != p.TotalAttempts {
-		t.Errorf("TotalAttempts: want %d, got %d", p.TotalAttempts, got.TotalAttempts)
-	}
-}
-
-func TestComponentPrevState_NilWhenAbsent(t *testing.T) {
-	s := openTestDB(t)
-	ctx := context.Background()
-	if err := s.SeedHanziDecompositionForTest(ctx, "女", "woman"); err != nil {
-		t.Fatalf("seed: %v", err)
-	}
-	s.InsertComponentProgressForTest(ctx, 2, "女", time.Now().Add(-time.Hour))
-
-	got, err := s.GetComponentPrevState(ctx, 2, "女")
-	if err != nil {
-		t.Fatalf("GetComponentPrevState: %v", err)
-	}
-	if got != nil {
-		t.Errorf("expected nil for fresh component, got %+v", got)
-	}
-}
-
-func TestComponentPrevState_ClearAfterAccept(t *testing.T) {
-	s := openTestDB(t)
-	ctx := context.Background()
-	if err := s.SeedHanziDecompositionForTest(ctx, "女", "woman"); err != nil {
-		t.Fatalf("seed: %v", err)
-	}
-	s.InsertComponentProgressForTest(ctx, 2, "女", time.Now().Add(-time.Hour))
-
-	p := models.ComponentProgress{Repetitions: 1, Easiness: 2.5, IntervalDays: 1}
-	if err := s.SaveComponentPrevState(ctx, 2, "女", p); err != nil {
-		t.Fatalf("SaveComponentPrevState: %v", err)
-	}
-	if err := s.ClearComponentPrevState(ctx, 2, "女"); err != nil {
-		t.Fatalf("ClearComponentPrevState: %v", err)
-	}
-	got, err := s.GetComponentPrevState(ctx, 2, "女")
-	if err != nil {
-		t.Fatalf("GetComponentPrevState after clear: %v", err)
-	}
-	if got != nil {
-		t.Errorf("expected nil after clear, got %+v", got)
+	answer(true)
+	if got := prevState(); got != nil {
+		t.Errorf("after a correct answer: got %+v, want nil", got)
 	}
 }
 

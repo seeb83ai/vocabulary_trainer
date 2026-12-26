@@ -133,3 +133,17 @@ func TestComponentAndMnemonicAnswer_FailedWriteSavesNothing(t *testing.T) {
 		})
 	}
 }
+
+// A named mnemonic entry without a progress row gives a 404.
+func TestHMMQuizAnswer_NoProgress(t *testing.T) {
+	s := openTestDB(t)
+	seedComponentAndMnemonic(t, s)
+	if _, err := s.ExecForTest(`DELETE FROM hmm_progress`); err != nil {
+		t.Fatal(err)
+	}
+	rec := do(t, newRouter(s), "POST", "/api/hmm-quiz/answer", models.HMMAnswerRequest{
+		EntityType: models.HMMEntityActor, EntityKey: "b", Answer: "Bruce Lee"})
+	if rec.Code != http.StatusNotFound {
+		t.Errorf("status = %d, want 404 (body: %s)", rec.Code, rec.Body)
+	}
+}

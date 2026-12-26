@@ -570,95 +570,113 @@ func (s *Store) GetComponentProgress(ctx context.Context, userID int64, characte
 	return &p, nil
 }
 
-// RecordComponentAnswer updates SM-2 state for a component after an answer.
-// Returns the updated progress and the next due time.Time (for JSON responses).
-func (s *Store) RecordComponentAnswer(ctx context.Context, userID int64, character string, correct bool) (models.ComponentProgress, time.Time, error) {
-	var p models.ComponentProgress
-	var dueDateStr string
-	var firstSeenDate sql.NullString
+// RecordComponentAnswer saves an answer to a component, completely or not at
+// all: the progress, prev_state for "Accept as correct" and the statistics. It
+// returns the progress before and after the answer, or sql.ErrNoRows if the
+// component has no progress.
+func (s *Store) RecordComponentAnswer(ctx context.Context, userID int64, character string, correct bool) (prev, updated models.SM2Progress, err error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return prev, updated, fmt.Errorf("record component answer: %w", err)
+	}
+	defer tx.Rollback()
 
-	err := s.db.QueryRowContext(ctx,
-		`SELECT repetitions, easiness, interval_days, due_date, total_correct, total_attempts, first_seen_date
+	var dueDate string
+	if err := tx.QueryRowContext(ctx,
+		`SELECT repetitions, easiness, interval_days, due_date, total_correct, total_attempts
 		 FROM component_progress WHERE user_id = ? AND character = ?`,
 		userID, character,
-	).Scan(&p.Repetitions, &p.Easiness, &p.IntervalDays, &dueDateStr,
-		&p.TotalCorrect, &p.TotalAttempts, &firstSeenDate)
-	if err == sql.ErrNoRows {
-		return p, time.Time{}, fmt.Errorf("component progress not found for %q", character)
+	).Scan(&prev.Repetitions, &prev.Easiness, &prev.IntervalDays, &dueDate,
+		&prev.TotalCorrect, &prev.TotalAttempts); err != nil {
+		return prev, updated, fmt.Errorf("get progress of component %q: %w", character, err)
 	}
-	if err != nil {
-		return p, time.Time{}, fmt.Errorf("get component progress: %w", err)
-	}
-	if firstSeenDate.Valid {
-		p.FirstSeenDate = &firstSeenDate.String
-	}
+	prev.DueDate = parseDateTime(dueDate)
 
-	sm2p := models.SM2Progress{
-		Repetitions:   p.Repetitions,
-		Easiness:      p.Easiness,
-		IntervalDays:  p.IntervalDays,
-		DueDate:       parseDateTime(dueDateStr),
-		TotalCorrect:  p.TotalCorrect,
-		TotalAttempts: p.TotalAttempts,
-	}
-	updated := sm2.ProcessAnswer(sm2p, correct)
-
-	newDue := updated.DueDate.UTC().Format("2006-01-02 15:04:05")
-
-	// Save pre-answer state before applying wrong result so AcceptCorrect can restore it.
-	var prevStateJSON sql.NullString
+	var prevState sql.NullString
 	if !correct {
-		blob, merr := json.Marshal(componentPrevState{
-			Repetitions:   p.Repetitions,
-			Easiness:      p.Easiness,
-			IntervalDays:  p.IntervalDays,
-			TotalCorrect:  p.TotalCorrect,
-			TotalAttempts: p.TotalAttempts,
+		blob, err := json.Marshal(componentPrevState{
+			Repetitions:   prev.Repetitions,
+			Easiness:      prev.Easiness,
+			IntervalDays:  prev.IntervalDays,
+			TotalCorrect:  prev.TotalCorrect,
+			TotalAttempts: prev.TotalAttempts,
 		})
-		if merr == nil {
-			prevStateJSON = sql.NullString{String: string(blob), Valid: true}
+		if err != nil {
+			return prev, updated, fmt.Errorf("marshal component prev state: %w", err)
 		}
+		prevState = sql.NullString{String: string(blob), Valid: true}
 	}
+	updated = processComponentAnswer(prev, correct)
+	if err := updateComponentProgress(ctx, tx, userID, character, updated, prevState); err != nil {
+		return prev, updated, err
+	}
+	if err := recordComponentStat(ctx, tx, userID, correct); err != nil {
+		return prev, updated, err
+	}
+	if err := tx.Commit(); err != nil {
+		return prev, updated, fmt.Errorf("record component answer: %w", err)
+	}
+	return prev, updated, nil
+}
 
-	if correct {
-		_, err = s.db.ExecContext(ctx,
-			`UPDATE component_progress
-			 SET repetitions = ?, easiness = ?, interval_days = ?, due_date = ?,
-			     total_correct = ?, total_attempts = ?,
-			     first_seen_date = COALESCE(first_seen_date, date('now')),
-			     prev_state = NULL
-			 WHERE user_id = ? AND character = ?`,
-			updated.Repetitions, updated.Easiness, updated.IntervalDays, newDue,
-			updated.TotalCorrect, updated.TotalAttempts,
-			userID, character,
-		)
-	} else {
-		_, err = s.db.ExecContext(ctx,
-			`UPDATE component_progress
-			 SET repetitions = ?, easiness = ?, interval_days = ?, due_date = ?,
-			     total_correct = ?, total_attempts = ?,
-			     first_seen_date = COALESCE(first_seen_date, date('now')),
-			     prev_state = ?
-			 WHERE user_id = ? AND character = ?`,
-			updated.Repetitions, updated.Easiness, updated.IntervalDays, newDue,
-			updated.TotalCorrect, updated.TotalAttempts,
-			prevStateJSON,
-			userID, character,
-		)
-	}
+// AcceptComponentAnswer turns the last wrong answer to a component into a
+// correct one ("Accept as correct"), completely or not at all. It starts from
+// the progress before that answer and corrects the statistics. It returns that
+// progress and the new one, or sql.ErrNoRows if there is no wrong answer to
+// accept.
+func (s *Store) AcceptComponentAnswer(ctx context.Context, userID int64, character string) (prev, updated models.SM2Progress, err error) {
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return p, time.Time{}, fmt.Errorf("update component progress: %w", err)
+		return prev, updated, fmt.Errorf("accept component answer: %w", err)
 	}
+	defer tx.Rollback()
 
-	p.UserID = userID
-	p.Character = character
-	p.Repetitions = updated.Repetitions
-	p.Easiness = updated.Easiness
-	p.IntervalDays = updated.IntervalDays
-	p.DueDate = newDue
-	p.TotalCorrect = updated.TotalCorrect
-	p.TotalAttempts = updated.TotalAttempts
-	return p, updated.DueDate, nil
+	pending, err := getComponentPrevState(ctx, tx, userID, character)
+	if err != nil {
+		return prev, updated, err
+	}
+	if pending == nil {
+		return prev, updated, sql.ErrNoRows
+	}
+	prev = *pending
+	updated = processComponentAnswer(prev, true)
+	if err := updateComponentProgress(ctx, tx, userID, character, updated, sql.NullString{}); err != nil {
+		return prev, updated, err
+	}
+	if err := acceptComponentStat(ctx, tx, userID); err != nil {
+		return prev, updated, err
+	}
+	if err := tx.Commit(); err != nil {
+		return prev, updated, fmt.Errorf("accept component answer: %w", err)
+	}
+	return prev, updated, nil
+}
+
+// processComponentAnswer is the SM-2 step of a component. component_progress
+// has no streak bonus, so the bonus must not reach the tier in a response.
+func processComponentAnswer(p models.SM2Progress, correct bool) models.SM2Progress {
+	updated := sm2.ProcessAnswer(p, correct)
+	updated.StreakBonus = 0
+	return updated
+}
+
+// updateComponentProgress saves the progress after an answer and the state to
+// go back to. The first answer also marks the component as seen.
+func updateComponentProgress(ctx context.Context, q querier, userID int64, character string, p models.SM2Progress, prevState sql.NullString) error {
+	if _, err := q.ExecContext(ctx,
+		`UPDATE component_progress
+		 SET repetitions = ?, easiness = ?, interval_days = ?, due_date = ?,
+		     total_correct = ?, total_attempts = ?,
+		     first_seen_date = COALESCE(first_seen_date, date('now')),
+		     prev_state = ?
+		 WHERE user_id = ? AND character = ?`,
+		p.Repetitions, p.Easiness, p.IntervalDays, p.DueDate.UTC().Format("2006-01-02 15:04:05"),
+		p.TotalCorrect, p.TotalAttempts, prevState,
+		userID, character,
+	); err != nil {
+		return fmt.Errorf("update component progress: %w", err)
+	}
+	return nil
 }
 
 // componentPrevState is the JSON-serialisable snapshot stored in component_progress.prev_state.
@@ -670,20 +688,37 @@ type componentPrevState struct {
 	TotalAttempts int     `json:"ta"`
 }
 
-// UpdateComponentProgress writes an SM-2 update to component_progress and clears
-// prev_state. Used by AcceptCorrect after applying a correct-quality update.
-func (s *Store) UpdateComponentProgress(ctx context.Context, userID int64, character string, p models.SM2Progress) error {
-	newDue := p.DueDate.UTC().Format("2006-01-02 15:04:05")
-	_, err := s.db.ExecContext(ctx,
-		`UPDATE component_progress
-		 SET repetitions = ?, easiness = ?, interval_days = ?, due_date = ?,
-		     total_correct = ?, total_attempts = ?, prev_state = NULL
-		 WHERE user_id = ? AND character = ?`,
-		p.Repetitions, p.Easiness, p.IntervalDays, newDue,
-		p.TotalCorrect, p.TotalAttempts,
-		userID, character,
-	)
-	return err
+// GetComponentPrevState reads the stored pre-answer state for a component.
+// Returns nil, nil when no previous state is stored.
+func (s *Store) GetComponentPrevState(ctx context.Context, userID int64, character string) (*models.SM2Progress, error) {
+	return getComponentPrevState(ctx, s.db, userID, character)
+}
+
+func getComponentPrevState(ctx context.Context, q querier, userID int64, character string) (*models.SM2Progress, error) {
+	var raw sql.NullString
+	err := q.QueryRowContext(ctx,
+		`SELECT prev_state FROM component_progress WHERE user_id = ? AND character = ?`,
+		userID, character).Scan(&raw)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get component prev state: %w", err)
+	}
+	if !raw.Valid || raw.String == "" {
+		return nil, nil
+	}
+	var prev componentPrevState
+	if err := json.Unmarshal([]byte(raw.String), &prev); err != nil {
+		return nil, fmt.Errorf("unmarshal component prev state: %w", err)
+	}
+	return &models.SM2Progress{
+		Repetitions:   prev.Repetitions,
+		Easiness:      prev.Easiness,
+		IntervalDays:  prev.IntervalDays,
+		TotalCorrect:  prev.TotalCorrect,
+		TotalAttempts: prev.TotalAttempts,
+	}, nil
 }
 
 // ComponentListItem is one row in the component list view.

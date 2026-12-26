@@ -2,9 +2,6 @@ package db
 
 import (
 	"context"
-	"database/sql"
-	"encoding/json"
-	"fmt"
 	"strings"
 	"time"
 	"vocabulary_trainer/models"
@@ -116,66 +113,6 @@ func (s *Store) GetComponentProgressForTest(ctx context.Context, userID int64, c
 		return p, time.Time{}, err
 	}
 	return p, parseDateTime(dueDateStr), nil
-}
-
-// SaveComponentPrevState serialises p to JSON and stores it in the prev_state column
-// of component_progress. Called before applying a wrong answer so AcceptCorrect can
-// restore the pre-answer state without trusting client data.
-func (s *Store) SaveComponentPrevState(ctx context.Context, userID int64, character string, p models.ComponentProgress) error {
-	blob, err := json.Marshal(componentPrevState{
-		Repetitions:   p.Repetitions,
-		Easiness:      p.Easiness,
-		IntervalDays:  p.IntervalDays,
-		TotalCorrect:  p.TotalCorrect,
-		TotalAttempts: p.TotalAttempts,
-	})
-	if err != nil {
-		return fmt.Errorf("marshal component prev state: %w", err)
-	}
-	_, err = s.db.ExecContext(ctx,
-		`UPDATE component_progress SET prev_state = ? WHERE user_id = ? AND character = ?`,
-		string(blob), userID, character)
-	return err
-}
-
-// GetComponentPrevState reads the stored pre-answer state for a component.
-// Returns nil, nil when no previous state is stored.
-func (s *Store) GetComponentPrevState(ctx context.Context, userID int64, character string) (*models.ComponentProgress, error) {
-	var raw sql.NullString
-	err := s.db.QueryRowContext(ctx,
-		`SELECT prev_state FROM component_progress WHERE user_id = ? AND character = ?`,
-		userID, character).Scan(&raw)
-	if err == sql.ErrNoRows {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("get component prev state: %w", err)
-	}
-	if !raw.Valid || raw.String == "" {
-		return nil, nil
-	}
-	var prev componentPrevState
-	if err := json.Unmarshal([]byte(raw.String), &prev); err != nil {
-		return nil, fmt.Errorf("unmarshal component prev state: %w", err)
-	}
-	return &models.ComponentProgress{
-		UserID:        userID,
-		Character:     character,
-		Repetitions:   prev.Repetitions,
-		Easiness:      prev.Easiness,
-		IntervalDays:  prev.IntervalDays,
-		TotalCorrect:  prev.TotalCorrect,
-		TotalAttempts: prev.TotalAttempts,
-	}, nil
-}
-
-// ClearComponentPrevState sets prev_state = NULL for the given component.
-// Called after a correct answer or after AcceptCorrect.
-func (s *Store) ClearComponentPrevState(ctx context.Context, userID int64, character string) error {
-	_, err := s.db.ExecContext(ctx,
-		`UPDATE component_progress SET prev_state = NULL WHERE user_id = ? AND character = ?`,
-		userID, character)
-	return err
 }
 
 // SeedDailyStatBucketsForTest inserts (or overwrites) a daily_stats row's

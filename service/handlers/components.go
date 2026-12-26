@@ -33,19 +33,6 @@ type ComponentHandler struct {
 	Store *db.Store
 }
 
-// componentToSM2 adapts a ComponentProgress (which has no streak-bonus or
-// learning-phase concept) onto SM2Progress for use with sm2.ClassifyTier.
-func componentToSM2(p models.ComponentProgress) models.SM2Progress {
-	return models.SM2Progress{
-		TotalCorrect:  p.TotalCorrect,
-		TotalAttempts: p.TotalAttempts,
-	}
-}
-
-func componentTier(p models.ComponentProgress) string {
-	return sm2.ClassifyTier(componentToSM2(p)).String()
-}
-
 // Answer processes a component quiz answer.
 // componentLangs returns the requested definition languages, or the user's
 // primary language when none were requested.
@@ -94,23 +81,15 @@ func (h *ComponentHandler) Answer(w http.ResponseWriter, r *http.Request) {
 
 	userID := UserIDFromContext(r.Context())
 
-	prevTier := ""
-	needsReview := false
-	if prevProgress, err := h.Store.GetComponentProgress(r.Context(), userID, req.Character); err != nil {
-		internalError(w, err)
-		return
-	} else if prevProgress != nil {
-		prevTier = componentTier(*prevProgress)
-		needsReview = prevProgress.NeedsReview
-	}
-
-	progress, nextDue, err := h.Store.RecordComponentAnswer(r.Context(), userID, req.Character, correct)
+	progress, err := h.Store.GetComponentProgress(r.Context(), userID, req.Character)
 	if err != nil {
 		internalError(w, err)
 		return
 	}
+	needsReview := progress != nil && progress.NeedsReview
 
-	if err := h.Store.RecordComponentStat(r.Context(), userID, correct); err != nil {
+	prev, updated, err := h.Store.RecordComponentAnswer(r.Context(), userID, req.Character, correct)
+	if err != nil {
 		internalError(w, err)
 		return
 	}
@@ -120,16 +99,16 @@ func (h *ComponentHandler) Answer(w http.ResponseWriter, r *http.Request) {
 		Correct:        correct,
 		YourAnswer:     req.Answer,
 		CorrectAnswers: defs,
-		NextDue:        nextDue,
-		IntervalDays:   progress.IntervalDays,
-		TotalCorrect:   progress.TotalCorrect,
-		TotalAttempts:  progress.TotalAttempts,
-		Repetitions:    progress.Repetitions,
+		NextDue:        updated.DueDate,
+		IntervalDays:   updated.IntervalDays,
+		TotalCorrect:   updated.TotalCorrect,
+		TotalAttempts:  updated.TotalAttempts,
+		Repetitions:    updated.Repetitions,
 		SceneText:      sceneText,
 		NeedsReview:    needsReview,
+		Tier:           sm2.ClassifyTier(updated).String(),
 	}
-	resp.Tier = componentTier(progress)
-	if prevTier != "" && prevTier != resp.Tier {
+	if prevTier := sm2.ClassifyTier(prev).String(); prevTier != "" && prevTier != resp.Tier {
 		resp.PrevTier = prevTier
 	}
 
@@ -168,39 +147,17 @@ func (h *ComponentHandler) AcceptCorrect(w http.ResponseWriter, r *http.Request)
 	ctx := r.Context()
 	userID := UserIDFromContext(ctx)
 
-	prev, err := h.Store.GetComponentPrevState(ctx, userID, req.Character)
-	if err != nil {
-		internalError(w, err)
-		return
-	}
-	if prev == nil {
+	prev, updated, err := h.Store.AcceptComponentAnswer(ctx, userID, req.Character)
+	if errors.Is(err, sql.ErrNoRows) {
 		writeError(w, http.StatusNotFound, "no pending accept-correct for this component")
 		return
 	}
-
-	prevTier := componentTier(*prev)
-
-	sm2p := models.SM2Progress{
-		Repetitions:   prev.Repetitions,
-		Easiness:      prev.Easiness,
-		IntervalDays:  prev.IntervalDays,
-		TotalCorrect:  prev.TotalCorrect,
-		TotalAttempts: prev.TotalAttempts,
-	}
-	updated := sm2.ProcessAnswer(sm2p, true)
-
-	if err := h.Store.UpdateComponentProgress(ctx, userID, req.Character, updated); err != nil {
-		internalError(w, err)
-		return
-	}
-
-	if err := h.Store.AcceptComponentStat(ctx, userID); err != nil {
+	if err != nil {
 		internalError(w, err)
 		return
 	}
 
 	sceneText, _ := h.Store.GetComponentHMMSceneText(ctx, userID, req.Character)
-	tier := componentTier(models.ComponentProgress{TotalCorrect: updated.TotalCorrect, TotalAttempts: updated.TotalAttempts})
 	resp := models.ComponentAnswerResponse{
 		Correct:       true,
 		IntervalDays:  updated.IntervalDays,
@@ -208,9 +165,9 @@ func (h *ComponentHandler) AcceptCorrect(w http.ResponseWriter, r *http.Request)
 		TotalAttempts: updated.TotalAttempts,
 		Repetitions:   updated.Repetitions,
 		SceneText:     sceneText,
-		Tier:          tier,
+		Tier:          sm2.ClassifyTier(updated).String(),
 	}
-	if prevTier != "" && prevTier != tier {
+	if prevTier := sm2.ClassifyTier(prev).String(); prevTier != "" && prevTier != resp.Tier {
 		resp.PrevTier = prevTier
 	}
 	writeJSON(w, http.StatusOK, resp)
