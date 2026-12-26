@@ -238,3 +238,23 @@ export function seedCedictEntry(simplified, lang, pinyin, definition) {
     db.close();
   }
 }
+
+/**
+ * Give the user blank mnemonic library rows for one syllable (actor, location,
+ * tone room). The migrations create these rows only for user 2.
+ * @param {string} email
+ * @param {{initial: string, category: string, final: string, tone: number}} syllable
+ */
+export function seedBlankMnemonicLibrary(email, { initial, category, final, tone }) {
+  const db = new DatabaseSync(getDbPath());
+  try {
+    db.exec('PRAGMA busy_timeout = 5000');
+    const userRow = db.prepare('SELECT id FROM users WHERE email = ?').get(email);
+    if (!userRow) throw new Error(`seedBlankMnemonicLibrary: no user found for email ${email}`);
+    db.prepare('INSERT INTO hmm_actors (user_id, initial, category) VALUES (?, ?, ?)').run(userRow.id, initial, category);
+    db.prepare('INSERT INTO hmm_locations (user_id, final_key) VALUES (?, ?)').run(userRow.id, final);
+    db.prepare('INSERT INTO hmm_tone_rooms (user_id, tone) VALUES (?, ?)').run(userRow.id, tone);
+  } finally {
+    db.close();
+  }
+}

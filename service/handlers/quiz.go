@@ -150,8 +150,8 @@ func (h *QuizHandler) Next(w http.ResponseWriter, r *http.Request) {
 
 	// Progress rows for named library entries are now seeded directly by the
 	// HMM library write endpoints (UpdateActor/UpdateLocation/UpdateToneRoom/
-	// UpsertProp) the moment an entry is named, so this no longer needs an
-	// EnsureHMMProgress sweep on every card fetch.
+	// UpsertProp) and by the scene saves the moment an entry is named, so this
+	// no longer needs an EnsureHMMProgress sweep on every card fetch.
 
 	// Fetch HMM mnemonic candidate.
 	var hmmCard *models.HMMQuizCard

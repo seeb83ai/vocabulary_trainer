@@ -178,6 +178,7 @@ func newRouterWithUserID(s *db.Store, userID int64) http.Handler {
 			r.Post("/reset", wordsH.ResetProgress)
 			r.Get("/library-diff", wordsH.LibraryDiff)
 			r.Post("/reset-library", wordsH.ResetToLibrary)
+			r.Put("/hmm", hmmH.SaveScene)
 		})
 	})
 	uploadCSVH := &handlers.UploadCSVHandler{Store: s}
