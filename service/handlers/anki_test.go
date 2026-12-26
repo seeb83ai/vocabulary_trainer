@@ -12,8 +12,6 @@ import (
 	"vocabulary_trainer/db"
 	"vocabulary_trainer/handlers"
 	"vocabulary_trainer/models"
-
-	"github.com/go-chi/chi/v5"
 )
 
 type ankiParseResponse struct {
@@ -166,11 +164,9 @@ func TestAnkiParse_GuessesTraditionalFieldFromDictionary(t *testing.T) {
 }
 
 func ankiRouterWithLimits(s *db.Store, maxBytes int64, maxRows int) http.Handler {
-	h := &handlers.AnkiHandler{Store: s, MaxBytes: maxBytes, MaxRows: maxRows}
-	r := chi.NewRouter()
-	r.Use(handlers.WithUserID(2))
-	r.Post("/api/words/anki/parse", h.Parse)
-	return r
+	api := newTestAPI(s)
+	api.Anki.MaxBytes, api.Anki.MaxRows = maxBytes, maxRows
+	return newAPIRouter(api, handlers.WithUserID(2))
 }
 
 func TestAnkiParse_Errors(t *testing.T) {

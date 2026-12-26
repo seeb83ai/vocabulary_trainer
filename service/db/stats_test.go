@@ -301,10 +301,10 @@ func TestGetTodaySessionInfo_CountsComponentAnswers(t *testing.T) {
 	if _, err := recordDailyStat(ctx, s.db, int64(2), true); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.RecordComponentStat(ctx, int64(2), true); err != nil {
+	if err := recordComponentStat(ctx, s.db, int64(2), true); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.RecordComponentStat(ctx, int64(2), false); err != nil {
+	if err := recordComponentStat(ctx, s.db, int64(2), false); err != nil {
 		t.Fatal(err)
 	}
 
@@ -322,13 +322,13 @@ func TestGetTodaySessionInfo_CountsMnemonicAnswers(t *testing.T) {
 	s := openTestDB(t)
 	ctx := context.Background()
 
-	if err := s.RecordHMMStat(ctx, int64(2), true); err != nil {
+	if err := recordHMMStat(ctx, s.db, int64(2), true); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.RecordHMMStat(ctx, int64(2), false); err != nil {
+	if err := recordHMMStat(ctx, s.db, int64(2), false); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.RecordHMMStat(ctx, int64(2), false); err != nil {
+	if err := recordHMMStat(ctx, s.db, int64(2), false); err != nil {
 		t.Fatal(err)
 	}
 

@@ -127,6 +127,18 @@ const wordGameShownJoin = `(SELECT word_id, MAX(last_shown_in_game) AS last_show
 const wordGameShownEligible = `(g.last_shown_in_game IS NULL
 	   OR (p.last_wrong_at IS NOT NULL AND p.last_wrong_at > g.last_shown_in_game))`
 
+// gamePool selects the ids of up to limit training words that match filter
+// (" AND ..." conditions on p and w) and wordGameShownEligible, in the given order.
+func (s *Store) gamePool(ctx context.Context, userID int64, filter, order string, limit int) (*sql.Rows, error) {
+	where, args := wordPool{UserID: userID}.where()
+	return s.db.QueryContext(ctx, `
+		SELECT w.id `+wordPoolTables+`
+		LEFT JOIN `+wordGameShownJoin+` ON g.word_id = w.id
+		WHERE `+where+filter+` AND `+wordGameShownEligible+`
+		ORDER BY `+order+`
+		LIMIT ?`, append(append([]any{userID}, args...), limit)...)
+}
+
 // newestWordsGamePoolSize is how many of the user's most-recently-created zh
 // words form the eligible pool for the "newest words" game mode.
 const newestWordsGamePoolSize = 30
@@ -137,16 +149,7 @@ const newestWordsGamePoolSize = 30
 // any game mode more recently than its most recent wrong answer (issues #350,
 // #558).
 func (s *Store) GetNewestWordsForGame(ctx context.Context, userID int64, count int) ([]models.MatchGameWord, error) {
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT w.id FROM words w
-		LEFT JOIN sm2_progress p ON p.word_id = w.id
-		LEFT JOIN `+wordGameShownJoin+` ON g.word_id = w.id
-		WHERE w.language = 'zh' AND w.user_id = ?
-		  AND p.first_seen_at IS NOT NULL
-		  AND p.is_known = 0
-		  AND `+wordGameShownEligible+`
-		ORDER BY w.created_at DESC, w.id DESC
-		LIMIT ?`, userID, userID, newestWordsGamePoolSize)
+	rows, err := s.gamePool(ctx, userID, poolSeen, `w.created_at DESC, w.id DESC`, newestWordsGamePoolSize)
 	if err != nil {
 		return nil, fmt.Errorf("get newest words pool: %w", err)
 	}
@@ -213,19 +216,8 @@ func weightedSampleWithoutReplacement(ids []int64, n int) []int64 {
 // (mirrors FlagDifficultWords' accuracy formula), excluding any word shown in
 // any game mode more recently than its most recent wrong answer (issue #558).
 func (s *Store) GetHardestWordsForGame(ctx context.Context, userID int64, count int) ([]models.MatchGameWord, error) {
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT p.word_id
-		FROM sm2_progress p
-		JOIN words w ON w.id = p.word_id
-		LEFT JOIN `+wordGameShownJoin+` ON g.word_id = p.word_id
-		WHERE w.language = 'zh' AND w.user_id = ?
-		  AND p.first_seen_at IS NOT NULL
-		  AND p.is_known = 0
-		  AND p.learning_new_word = 0
-		  AND p.total_attempts >= 3
-		  AND `+wordGameShownEligible+`
-		ORDER BY `+difficultCandidateAccuracy+` ASC, p.word_id ASC
-		LIMIT ?`, userID, userID, count)
+	rows, err := s.gamePool(ctx, userID, poolSeen+` AND p.learning_new_word = 0 AND p.total_attempts >= 3`,
+		difficultCandidateAccuracy+` ASC, p.word_id ASC`, count)
 	if err != nil {
 		return nil, fmt.Errorf("get hardest words for game: %w", err)
 	}
@@ -242,17 +234,7 @@ func (s *Store) GetHardestWordsForGame(ctx context.Context, userID int64, count 
 // than its most recent wrong answer — a correct re-attempt alone does not
 // resurface the word (issue #558).
 func (s *Store) GetLastMistakesForGame(ctx context.Context, userID int64, count int) ([]models.MatchGameWord, error) {
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT p.word_id
-		FROM sm2_progress p
-		JOIN words w ON w.id = p.word_id
-		LEFT JOIN `+wordGameShownJoin+` ON g.word_id = p.word_id
-		WHERE w.language = 'zh' AND w.user_id = ?
-		  AND p.is_known = 0
-		  AND p.last_wrong_at IS NOT NULL
-		  AND `+wordGameShownEligible+`
-		ORDER BY p.last_wrong_at DESC, p.word_id ASC
-		LIMIT ?`, userID, userID, count)
+	rows, err := s.gamePool(ctx, userID, ` AND p.last_wrong_at IS NOT NULL`, `p.last_wrong_at DESC, p.word_id ASC`, count)
 	if err != nil {
 		return nil, fmt.Errorf("get last mistakes for game: %w", err)
 	}

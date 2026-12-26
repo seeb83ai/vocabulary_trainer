@@ -97,9 +97,9 @@ func TestSessionCookie_SecureInProduction(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := chi.NewRouter()
-	r.Use(authH.Middleware)
-	r.Post("/api/register", authH.Register)
+	api := newTestAPI(s)
+	api.Auth = authH
+	r := newAPIRouter(api, authH.Middleware)
 	rec := do(t, r, "POST", "/api/register", map[string]string{
 		"email": "sec@example.com", "password": "securepass1",
 	})
@@ -533,9 +533,9 @@ func TestRegister_AutoVerifyWhenNoSMTP(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			r := chi.NewRouter()
-			r.Use(authH.Middleware)
-			r.Post("/api/register", authH.Register)
+			api := newTestAPI(s)
+			api.Auth = authH
+			r := newAPIRouter(api, authH.Middleware)
 
 			rec := do(t, r, "POST", "/api/register", map[string]string{
 				"email":    "user@example.com",
