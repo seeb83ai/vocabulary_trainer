@@ -129,7 +129,7 @@ function openEditForm(word) {
   hide('components-edit-toggle');
   if (word.id) {
     show('edit-extras');
-    loadHMMBuilder('hmm-builder-container', word.id, { zh: word.zh_text, en: (word.translations || {})['en'] || [] });
+    loadHMMBuilder('hmm-builder-container', `/api/words/${word.id}`, { zh: word.zh_text, en: (word.translations || {})['en'] || [] });
   } else {
     hide('edit-extras');
     hmmContainer.innerHTML = '';

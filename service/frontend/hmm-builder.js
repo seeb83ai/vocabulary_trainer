@@ -1,8 +1,9 @@
 // HMM Scene Builder — reusable component for vocab edit and training result pages.
 //
 // Usage:
-//   loadHMMBuilder('container-id', wordId)              — editable builder
-//   loadHMMBuilder('container-id', wordId, {readOnly:true}) — read-only display
+//   loadHMMBuilder('container-id', apiPath)                  — editable builder
+//   loadHMMBuilder('container-id', apiPath, {readOnly:true}) — read-only display
+//     apiPath is the subject of the scene: /api/words/{id} or /api/components/{char}
 //   renderHMMSceneReadOnly('container-id', sceneText)  — static scene text display
 
 // IDS operators with label keys (U+2FF0–U+2FFB)
@@ -56,19 +57,24 @@ function buildPromptLine(actor, location, room, props) {
   return parts.join('');
 }
 
-async function loadHMMBuilder(containerId, wordId, opts = {}) {
+// loadHMMBuilder shows the scene builder of the word or component at apiPath.
+// opts.preloadedCtx — scene context that the caller already has (no request)
+// opts.kind         — 'word' (default) or 'character', for the copied AI prompt
+async function loadHMMBuilder(containerId, apiPath, opts = {}) {
   const container = document.getElementById(containerId);
   if (!container) return;
   const readOnly = opts.readOnly || false;
 
   container.innerHTML = `<div class="text-sm text-gray-400">${t('hmm.loadingData')}</div>`;
 
-  let ctx;
-  try {
-    ctx = await apiFetch(`/api/words/${wordId}/hmm/context`);
-  } catch (e) {
-    container.innerHTML = '';
-    return;
+  let ctx = opts.preloadedCtx;
+  if (!ctx) {
+    try {
+      ctx = await apiFetch(`${apiPath}/hmm/context`);
+    } catch (e) {
+      container.innerHTML = '';
+      return;
+    }
   }
 
   // Build a global radical→prop_name lookup for autofill on new rows.
@@ -83,7 +89,7 @@ async function loadHMMBuilder(containerId, wordId, opts = {}) {
   if (readOnly) {
     renderReadOnlyBuilder(container, ctx);
   } else {
-    renderEditableBuilder(container, wordId, ctx, propsLookup, opts);
+    renderEditableBuilder(container, apiPath, ctx, propsLookup, opts);
   }
 }
 
@@ -116,7 +122,7 @@ function renderReadOnlyBuilder(container, ctx) {
   `;
 }
 
-function renderEditableBuilder(container, wordId, ctx, propsLookup = {}, opts = {}) {
+function renderEditableBuilder(container, apiPath, ctx, propsLookup = {}, opts = {}) {
   const actorName = ctx.actor?.actor_name || '';
   const actorHint = ctx.actor?.hint || '';
   const actorCat = ctx.actor?.category || 'male';
@@ -298,7 +304,7 @@ function renderEditableBuilder(container, wordId, ctx, propsLookup = {}, opts = 
     const zhWord   = opts.zh  || '';
     const enTexts  = (opts.en || []).join(', ') || Object.values(opts.translations || {}).flat().join(', ') || '???';
     const propsStr = propNames.length ? propNames.join(', ') : '(none)';
-    const wordLabel = opts.compChar ? 'character' : 'word';
+    const wordLabel = opts.kind || 'word';
 
     const prompt =
 `I'm building a Hanzi Movie Method mnemonic for the Chinese ${wordLabel} "${zhWord}".
@@ -337,10 +343,7 @@ Please suggest 3 vivid, memorable movie scene examples where ${actor} is in ${lo
       label.textContent = 'Generating…';
       try {
         // Send only structured data — the backend builds the prompt server-side.
-        const generateUrl = opts.compChar
-          ? `/api/components/${encodeURIComponent(opts.compChar)}/hmm/generate-scene`
-          : `/api/words/${wordId}/hmm/generate-scene`;
-        const result = await apiFetch(generateUrl, {
+        const result = await apiFetch(`${apiPath}/hmm/generate-scene`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -448,10 +451,7 @@ Please suggest 3 vivid, memorable movie scene examples where ${actor} is in ${lo
         return { radical, prop_name };
       }).filter(p => p.radical);
 
-      const saveUrl = opts.compChar
-        ? `/api/components/${encodeURIComponent(opts.compChar)}/hmm`
-        : `/api/words/${wordId}/hmm`;
-      await apiFetch(saveUrl, {
+      await apiFetch(`${apiPath}/hmm`, {
         method: 'PUT',
         body: JSON.stringify({
           scene_text: document.getElementById('hmm-scene-text').value,
@@ -471,36 +471,6 @@ Please suggest 3 vivid, memorable movie scene examples where ${actor} is in ${lo
       btn.disabled = false;
     }
   });
-}
-
-// loadCompHMMBuilder — same as loadHMMBuilder but keyed by component character.
-// Uses GET /api/components/{char}/hmm/context and PUT /api/components/{char}/hmm.
-// opts.preloadedCtx — if provided, skips the context fetch (avoids duplicate request).
-async function loadCompHMMBuilder(containerId, char, opts = {}) {
-  const container = document.getElementById(containerId);
-  if (!container) return;
-
-  container.innerHTML = `<div class="text-sm text-gray-400">${t('hmm.loadingData')}</div>`;
-
-  let ctx = opts.preloadedCtx;
-  if (!ctx) {
-    try {
-      ctx = await apiFetch(`/api/components/${encodeURIComponent(char)}/hmm/context`);
-    } catch (e) {
-      container.innerHTML = '';
-      return;
-    }
-  }
-
-  const propsLookup = {};
-  try {
-    const allProps = await apiFetch('/api/hmm/props');
-    for (const p of allProps) {
-      if (p.radical && p.prop_name) propsLookup[p.radical] = p.prop_name;
-    }
-  } catch (e) { /* non-fatal */ }
-
-  renderEditableBuilder(container, null, ctx, propsLookup, { ...opts, compChar: char });
 }
 
 function renderHMMSceneReadOnly(containerId, sceneText) {

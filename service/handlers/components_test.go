@@ -864,89 +864,6 @@ func TestComponentGetTranslations_EmptyForUnknown(t *testing.T) {
 	}
 }
 
-func TestComponentGetHMMScene_ReturnsSceneText(t *testing.T) {
-	s := openTestDB(t)
-	ctx := context.Background()
-	if err := s.UpsertComponentHMMScene(ctx, int64(2), "木", "A wooden table"); err != nil {
-		t.Fatalf("seed scene: %v", err)
-	}
-	r := newRouter(s)
-	rec := do(t, r, http.MethodGet, "/api/components/木/hmm-scene", nil)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("want 200, got %d: %s", rec.Code, rec.Body.String())
-	}
-	var resp map[string]string
-	decodeJSON(t, rec, &resp)
-	if resp["scene_text"] != "A wooden table" {
-		t.Errorf("want scene_text=%q, got %v", "A wooden table", resp["scene_text"])
-	}
-}
-
-func TestComponentGetHMMScene_EmptyWhenNoScene(t *testing.T) {
-	s := openTestDB(t)
-	r := newRouter(s)
-	rec := do(t, r, http.MethodGet, "/api/components/木/hmm-scene", nil)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("want 200, got %d: %s", rec.Code, rec.Body.String())
-	}
-	var resp map[string]string
-	decodeJSON(t, rec, &resp)
-	if resp["scene_text"] != "" {
-		t.Errorf("want empty scene_text, got %q", resp["scene_text"])
-	}
-}
-
-func TestComponentPutHMMScene_SavesAndReturns204(t *testing.T) {
-	s := openTestDB(t)
-	r := newRouter(s)
-	rec := do(t, r, http.MethodPut, "/api/components/木/hmm-scene", map[string]string{
-		"scene_text": "A wooden table",
-	})
-	if rec.Code != http.StatusNoContent {
-		t.Fatalf("want 204, got %d: %s", rec.Code, rec.Body.String())
-	}
-
-	text, err := s.GetComponentHMMSceneText(context.Background(), int64(2), "木")
-	if err != nil {
-		t.Fatalf("GetComponentHMMSceneText: %v", err)
-	}
-	if text != "A wooden table" {
-		t.Errorf("want %q, got %q", "A wooden table", text)
-	}
-}
-
-func TestComponentPutHMMScene_MissingChar_Returns400(t *testing.T) {
-	s := openTestDB(t)
-	r := newRouter(s)
-	rec := do(t, r, http.MethodPut, "/api/components//hmm-scene", map[string]string{
-		"scene_text": "some text",
-	})
-	if rec.Code == http.StatusNoContent {
-		t.Fatal("want non-204 for empty char path param")
-	}
-}
-
-func TestComponentDeleteHMMScene_Removes(t *testing.T) {
-	s := openTestDB(t)
-	ctx := context.Background()
-	if err := s.UpsertComponentHMMScene(ctx, int64(2), "水", "Water flows"); err != nil {
-		t.Fatalf("seed: %v", err)
-	}
-	r := newRouter(s)
-	rec := do(t, r, http.MethodDelete, "/api/components/水/hmm-scene", nil)
-	if rec.Code != http.StatusNoContent {
-		t.Fatalf("want 204, got %d: %s", rec.Code, rec.Body.String())
-	}
-
-	text, err := s.GetComponentHMMSceneText(ctx, int64(2), "水")
-	if err != nil {
-		t.Fatalf("GetComponentHMMSceneText: %v", err)
-	}
-	if text != "" {
-		t.Errorf("want empty after delete, got %q", text)
-	}
-}
-
 func TestComponentAnswer_IncludesSceneText(t *testing.T) {
 	s := openTestDB(t)
 	ctx := context.Background()
@@ -954,7 +871,7 @@ func TestComponentAnswer_IncludesSceneText(t *testing.T) {
 		t.Fatalf("seed: %v", err)
 	}
 	s.InsertComponentProgressForTest(ctx, int64(2), "女", time.Now().Add(-time.Hour))
-	if err := s.UpsertComponentHMMScene(ctx, int64(2), "女", "A woman in a park"); err != nil {
+	if err := s.SaveComponentHMMSceneWithLibrary(ctx, int64(2), "女", "", "", 0, models.HMMSaveSceneRequest{SceneText: "A woman in a park"}); err != nil {
 		t.Fatalf("seed scene: %v", err)
 	}
 
@@ -1010,7 +927,7 @@ func TestComponentGetHMMContext_ReturnsContext(t *testing.T) {
 	}
 	var resp map[string]any
 	decodeJSON(t, rec, &resp)
-	// Must have the shape expected by loadCompHMMBuilder.
+	// Must have the shape expected by loadHMMBuilder.
 	for _, key := range []string{"initial", "final", "tone", "radicals", "radical_defs", "props"} {
 		if _, ok := resp[key]; !ok {
 			t.Errorf("response missing key %q; got %v", key, resp)
@@ -1032,7 +949,7 @@ func TestComponentGetHMMContext_IncludesExistingScene(t *testing.T) {
 	if err := s.SeedHanziDecompositionForTest(ctx, "水", "water"); err != nil {
 		t.Fatalf("seed: %v", err)
 	}
-	if err := s.UpsertComponentHMMScene(ctx, int64(2), "水", "Water flows down"); err != nil {
+	if err := s.SaveComponentHMMSceneWithLibrary(ctx, int64(2), "水", "", "", 0, models.HMMSaveSceneRequest{SceneText: "Water flows down"}); err != nil {
 		t.Fatalf("seed scene: %v", err)
 	}
 	r := newRouter(s)

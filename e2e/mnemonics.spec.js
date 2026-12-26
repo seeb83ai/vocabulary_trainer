@@ -1,6 +1,7 @@
 // @ts-check
 import { test, expect } from '@playwright/test';
-import { seedBlankMnemonicLibrary, setWordDue } from './helpers/db.js';
+import { seedBlankMnemonicLibrary, seedDueComponent, seedHanzi, setWordDue } from './helpers/db.js';
+import { captureForPR } from './helpers/screenshot.js';
 
 test.use({ storageState: 'e2e/.auth/user.json' });
 
@@ -95,5 +96,77 @@ test.describe('Mnemonics – names from the scene builder', () => {
     await page.locator('#answer-input').fill('Michael Jordan');
     await page.locator('#answer-form button[type="submit"]').click();
     await expect(page.locator('#result-icon')).toHaveText('Correct', { timeout: 8_000 });
+  });
+});
+
+// Issue #715: words and components use the same scene builder.
+test.describe('Mnemonics – scene builder of a word and of a component', () => {
+  test.use({ storageState: { cookies: [], origins: [] } });
+
+  test('radical hints in the primary language, generate and save', async ({ page }) => {
+    const email = `e2e-builder-${Date.now()}-${Math.floor(Math.random() * 1e6)}@test.local`;
+    const regRes = await page.request.post('/api/register', { data: { email, password: 'E2eSceneBuilder123!' } });
+    expect(regRes.ok()).toBeTruthy();
+    const settings = await (await page.request.get('/api/settings')).json();
+    const patchRes = await page.request.patch('/api/settings', {
+      data: { ...settings, primary_lang: 'de', secondary_lang: 'en' },
+    });
+    expect(patchRes.ok()).toBeTruthy();
+    // 雨 has no German gloss, so its hint is in English.
+    seedHanzi('雨', { en: 'rain' });
+    seedHanzi('林', { en: 'forest', de: 'Wald' });
+    seedHanzi('霖', { en: 'long rain', de: 'Dauerregen', pinyin: 'lín', decomposition: '⿱雨林' });
+    const wordRes = await page.request.post('/api/words', {
+      data: { zh_text: '霖', pinyin: 'lín', translations: { de: ['Dauerregen'] }, tags: [], start_training: true },
+    });
+    expect(wordRes.ok()).toBeTruthy();
+    seedDueComponent(email, '霖', 'long rain');
+
+    // The LLM is not configured in the E2E server.
+    await page.route('**/api/config', r => r.fulfill({ json: { llm_configured: true, llm_available: true } }));
+    const generated = [];
+    await page.route('**/hmm/generate-scene', r => {
+      generated.push({ path: decodeURIComponent(new URL(r.request().url()).pathname), body: r.request().postDataJSON() });
+      return r.fulfill({ json: { text: `Szene ${generated.length}` } });
+    });
+
+    const openWord = async () => {
+      await page.goto('/vocab');
+      await page.locator('#words-tbody .vb-row', { hasText: '霖' }).click();
+      await page.locator('#hmm-builder-toggle').click();
+    };
+    const openComponent = async () => {
+      await page.goto('/vocab');
+      await page.locator('#view-components-btn').click();
+      await page.locator('#components-tbody .vb-row', { hasText: '霖' }).click();
+    };
+    const propInput = rad => page.locator(`.hmm-prop-row[data-radical="${rad}"] .hmm-prop-input`);
+
+    for (const [name, open] of [['word', openWord], ['component', openComponent]]) {
+      await open();
+      await expect(propInput('林')).toHaveAttribute('placeholder', 'Wald', { timeout: 10_000 });
+      await expect(propInput('雨')).toHaveAttribute('placeholder', 'rain');
+      await page.locator('#hmm-scene-text').scrollIntoViewIfNeeded();
+      await captureForPR(page, `scene-builder-${name}-de`);
+
+      await page.locator('#hmm-actor').fill(`Actor of the ${name}`);
+      await page.locator('#hmm-llm-generate-btn').click();
+      await expect(page.locator('#hmm-scene-text')).toHaveValue(/^Szene/);
+      await page.locator('#hmm-scene-text').fill(`Scene of the ${name}`);
+      await page.locator('#hmm-save-btn').click();
+      await expect(page.locator('#hmm-save-status')).toBeVisible({ timeout: 8_000 });
+    }
+
+    expect(generated.map(g => g.path)).toEqual([
+      expect.stringMatching(/^\/api\/words\/\d+\/hmm\/generate-scene$/),
+      '/api/components/霖/hmm/generate-scene',
+    ]);
+    expect(generated.map(g => g.body.actor)).toEqual(['Actor of the word', 'Actor of the component']);
+
+    // Each of the two has its own scene.
+    await openWord();
+    await expect(page.locator('#hmm-scene-text')).toHaveValue('Scene of the word', { timeout: 10_000 });
+    await openComponent();
+    await expect(page.locator('#hmm-scene-text')).toHaveValue('Scene of the component', { timeout: 10_000 });
   });
 });

@@ -47,14 +47,11 @@ func hmmPrompt(entityType, entityKey string) string {
 	return entityKey
 }
 
-// ensureHMMProgressRow inserts a single missing hmm_progress row for one
-// named library entry. Every path that names an entry calls it (the library
-// functions UpdateHMMActor/UpdateHMMLocation/UpdateHMMToneRoom/UpsertHMMProp
-// and saveScene), so a new entry gets its progress row the moment it's named,
-// instead of relying on EnsureHMMProgress's full sweep — which used to run on
-// every /api/quiz/next call and re-scan+re-insert every named entry on every
-// card fetch. It takes a querier because saveScene runs in a transaction.
-// A no-op (matching EnsureHMMProgress) when name is blank.
+// ensureHMMProgressRow creates the missing hmm_progress row of one named
+// library entry. Every function that names an entry calls it (UpdateHMMActor,
+// UpdateHMMLocation, UpdateHMMToneRoom, UpsertHMMProp and saveScene), because
+// no other code creates the row later. It does nothing when name is blank. It
+// takes a querier because saveScene runs in a transaction.
 func ensureHMMProgressRow(ctx context.Context, q querier, userID int64, entityType, entityKey, name string) error {
 	if strings.TrimSpace(name) == "" {
 		return nil
@@ -63,50 +60,6 @@ func ensureHMMProgressRow(ctx context.Context, q querier, userID int64, entityTy
 		`INSERT OR IGNORE INTO hmm_progress (user_id, entity_type, entity_key, first_seen_date) VALUES (?, ?, ?, date('now'))`,
 		userID, entityType, entityKey); err != nil {
 		return fmt.Errorf("seed hmm_progress %s/%s: %w", entityType, entityKey, err)
-	}
-	return nil
-}
-
-// EnsureHMMProgress inserts missing progress rows for all library entries that
-// have a non-empty name for the given user. Kept for ImportTemplateWords and
-// test setup; the quiz Next handler no longer calls this on every card fetch —
-// see ensureHMMProgressRow. Safe to call repeatedly (INSERT OR IGNORE).
-func (s *Store) EnsureHMMProgress(ctx context.Context, userID int64) error {
-	type seedQuery struct {
-		typ   string
-		query string
-	}
-	seeds := []seedQuery{
-		{"actor", `SELECT initial FROM hmm_actors WHERE actor_name != '' AND user_id = ?`},
-		{"location", `SELECT final_key FROM hmm_locations WHERE location_name != '' AND user_id = ?`},
-		{"tone_room", `SELECT CAST(tone AS TEXT) FROM hmm_tone_rooms WHERE room_name != '' AND user_id = ?`},
-		{"prop", `SELECT radical FROM hmm_props WHERE prop_name != '' AND user_id = ?`},
-	}
-	for _, s2 := range seeds {
-		rows, err := s.db.QueryContext(ctx, s2.query, userID)
-		if err != nil {
-			return fmt.Errorf("ensure hmm_progress %s: %w", s2.typ, err)
-		}
-		var keys []string
-		for rows.Next() {
-			var k string
-			if err := rows.Scan(&k); err != nil {
-				rows.Close()
-				return fmt.Errorf("scan hmm %s key: %w", s2.typ, err)
-			}
-			keys = append(keys, k)
-		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
-			return fmt.Errorf("iterate hmm %s keys: %w", s2.typ, err)
-		}
-		for _, key := range keys {
-			if _, err := s.db.ExecContext(ctx,
-				`INSERT OR IGNORE INTO hmm_progress (user_id, entity_type, entity_key, first_seen_date) VALUES (?, ?, ?, date('now'))`,
-				userID, s2.typ, key); err != nil {
-				return fmt.Errorf("insert hmm_progress %s/%s: %w", s2.typ, key, err)
-			}
-		}
 	}
 	return nil
 }
