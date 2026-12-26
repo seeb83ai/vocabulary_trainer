@@ -116,6 +116,34 @@ test.describe('Vocabulary redesign – desktop', () => {
     await expect(page.locator('#panel-tags')).toBeVisible();
     await expect(page.locator('#tags-list')).toContainText('greetings');
   });
+
+  test('the description of a tag is private', async ({ page, browser }) => {
+    const openTag = async (p) => {
+      await p.goto('/vocab');
+      await p.locator('#vocab-menu-btn').click();
+      await p.locator('#open-tags-btn').click();
+      return p.locator('#tags-list [data-tag-name="greetings"]');
+    };
+    await registerUser(page);
+    await seed(page, '你好', 'nǐ hǎo', { en: ['hello'] }, ['greetings']);
+    let row = await openTag(page);
+    await row.locator('input[type="text"]').fill('Words for the first day');
+    await row.getByRole('button', { name: 'Save' }).click();
+    await expect(row.getByText('Saved')).toBeVisible();
+    row = await openTag(page);
+    await expect(row.locator('input[type="text"]')).toHaveValue('Words for the first day');
+    // Only the shared library has lists that others can import.
+    await expect(row.locator('input[type="checkbox"]')).toHaveCount(0);
+    await captureForPR(page, 'vocab-tags');
+
+    const context = await browser.newContext({ storageState: { cookies: [], origins: [] } });
+    const other = await context.newPage();
+    await registerUser(other);
+    await seed(other, '你好', 'nǐ hǎo', { en: ['hello'] }, ['greetings']);
+    row = await openTag(other);
+    await expect(row.locator('input[type="text"]')).toHaveValue('');
+    await context.close();
+  });
 });
 
 test.describe('Vocabulary redesign – phone', () => {

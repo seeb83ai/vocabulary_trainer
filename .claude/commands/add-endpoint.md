@@ -16,12 +16,12 @@ Work through these steps **in order**:
    - `parseID(r)` to extract `{id}` from the URL
    - Status codes: `400` bad/missing input · `404` not found · `500` DB/IO failure · `503` feature not configured
 
-5. **Route — main.go** — Register the route in `service/main.go` inside the appropriate router group.
+5. **Route** — Register the route in `API.Register` (`service/handlers/routes.go`). The server and `newRouter()` in the handler tests both use it. Give an expensive route `r.With(expensiveLimit)` and add it to `TestRoutes_RateLimits` in `routes_test.go`. A new handler type also needs a field in `API`, a value in `service/main.go` and a value in `newTestAPI()` (`router_test.go`).
 
-6. **Route — test router** — Register the **same** route in `newRouter()` inside `service/handlers/router_test.go`. Forgetting this is the most common cause of test 404s.
+6. **API docs** — Add one row for the route to the table in `docs/api.md`. `TestRoutes_MatchAPIDocs` fails without it.
 
 7. **Handler test** — Add an integration test in the corresponding `service/handlers/<domain>_test.go` file.
 
 8. **Verify** — Run `cd service && go test ./... -count=1` and confirm all tests pass.
 
-9. **README** — If this endpoint is user-visible, add it to the API reference section in `README.md`.
+9. **Feature docs** — If this endpoint changes user-visible behaviour, update the matching `docs/*.md` file.

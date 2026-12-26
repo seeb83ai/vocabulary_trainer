@@ -12,9 +12,13 @@ import (
 	"strings"
 	"testing"
 	"vocabulary_trainer/handlers"
-
-	"github.com/go-chi/chi/v5"
 )
+
+func newAudioRouter(audioH *handlers.AudioHandler, userID int64) http.Handler {
+	api := newTestAPI(audioH.Store)
+	api.Audio = audioH
+	return newAPIRouter(api, handlers.WithUserID(userID))
+}
 
 // TestAudio_NotImmutable verifies that the audio handler does NOT mark
 // responses as immutable. Marking them so means a regenerated MP3
@@ -30,9 +34,7 @@ func TestAudio_NotImmutable(t *testing.T) {
 		t.Fatalf("seed mp3: %v", err)
 	}
 
-	r := chi.NewRouter()
-	r.Use(handlers.WithUserID(2))
-	r.Get("/api/audio/{id}", audioH.ServeAudio)
+	r := newAudioRouter(audioH, 2)
 
 	req := httptest.NewRequest("GET", fmt.Sprintf("/api/audio/%d", id), nil)
 	rec := httptest.NewRecorder()
@@ -68,9 +70,7 @@ func TestServeAudio_OtherUserForbidden(t *testing.T) {
 		t.Fatalf("seed mp3: %v", err)
 	}
 
-	r := chi.NewRouter()
-	r.Use(handlers.WithUserID(999)) // a different user
-	r.Get("/api/audio/{id}", audioH.ServeAudio)
+	r := newAudioRouter(audioH, 999) // a different user
 
 	req := httptest.NewRequest("GET", fmt.Sprintf("/api/audio/%d", id), nil)
 	rec := httptest.NewRecorder()
@@ -125,9 +125,7 @@ func TestServeAudio_TTSFailureLogged(t *testing.T) {
 		Synth:    func(string) ([]byte, error) { return nil, fmt.Errorf("tts boom") },
 	}
 
-	r := chi.NewRouter()
-	r.Use(handlers.WithUserID(2))
-	r.Get("/api/audio/{id}", audioH.ServeAudio)
+	r := newAudioRouter(audioH, 2)
 
 	req := httptest.NewRequest("GET", fmt.Sprintf("/api/audio/%d", id), nil)
 	rec := httptest.NewRecorder()
@@ -153,9 +151,7 @@ func TestServeComponentAudio_ServesPreCachedFile(t *testing.T) {
 		t.Fatalf("seed mp3: %v", err)
 	}
 
-	r := chi.NewRouter()
-	r.Use(handlers.WithUserID(2))
-	r.Get("/api/audio/component/{char}", audioH.ServeComponentAudio)
+	r := newAudioRouter(audioH, 2)
 
 	req := httptest.NewRequest("GET", "/api/audio/component/"+url.PathEscape("木"), nil)
 	rec := httptest.NewRecorder()
@@ -178,9 +174,7 @@ func TestServeComponentAudio_GeneratesOnDemand(t *testing.T) {
 		Synth:    func(text string) ([]byte, error) { synthCalled = text; return []byte("synth-mp3"), nil },
 	}
 
-	r := chi.NewRouter()
-	r.Use(handlers.WithUserID(2))
-	r.Get("/api/audio/component/{char}", audioH.ServeComponentAudio)
+	r := newAudioRouter(audioH, 2)
 
 	req := httptest.NewRequest("GET", "/api/audio/component/"+url.PathEscape("女"), nil)
 	rec := httptest.NewRecorder()
@@ -201,9 +195,7 @@ func TestServeComponentAudio_GeneratesOnDemand(t *testing.T) {
 func TestServeComponentAudio_InvalidChar(t *testing.T) {
 	audioH := &handlers.AudioHandler{Store: openTestDB(t), AudioDir: t.TempDir()}
 
-	r := chi.NewRouter()
-	r.Use(handlers.WithUserID(2))
-	r.Get("/api/audio/component/{char}", audioH.ServeComponentAudio)
+	r := newAudioRouter(audioH, 2)
 
 	// Multi-character value must be rejected with 400.
 	req := httptest.NewRequest("GET", "/api/audio/component/"+url.PathEscape("木火"), nil)
@@ -253,9 +245,7 @@ func TestServeComponentAudio_RadicalUsesCanonicalFormForTTS(t *testing.T) {
 				Synth:    func(text string) ([]byte, error) { synthGot = text; return []byte("synth-mp3"), nil },
 			}
 
-			r := chi.NewRouter()
-			r.Use(handlers.WithUserID(2))
-			r.Get("/api/audio/component/{char}", audioH.ServeComponentAudio)
+			r := newAudioRouter(audioH, 2)
 
 			req := httptest.NewRequest("GET", "/api/audio/component/"+url.PathEscape(tc.radical), nil)
 			rec := httptest.NewRecorder()
@@ -277,9 +267,7 @@ func TestServeComponentAudio_RadicalUsesCanonicalFormForTTS(t *testing.T) {
 // serveTextAudio sends GET /api/audio/text?zh=<zh> to the handler (issue #638).
 func serveTextAudio(t *testing.T, audioH *handlers.AudioHandler, zh string) *httptest.ResponseRecorder {
 	t.Helper()
-	r := chi.NewRouter()
-	r.Use(handlers.WithUserID(2))
-	r.Get("/api/audio/text", audioH.ServeTextAudio)
+	r := newAudioRouter(audioH, 2)
 	req := httptest.NewRequest("GET", "/api/audio/text?zh="+url.QueryEscape(zh), nil)
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, req)

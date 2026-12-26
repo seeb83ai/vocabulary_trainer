@@ -33,9 +33,8 @@ func TestRenameSentenceTagsToSuffix(t *testing.T) {
 		t.Fatalf("insert settings: %v", err)
 	}
 
-	if err := Migrate(db); err != nil {
-		t.Fatalf("Migrate: %v", err)
-	}
+	// Later migrations move the descriptions of learners (v20261226103000).
+	migrateUpTo(t, db, 20261013203000)
 
 	cases := []struct {
 		wordID int64

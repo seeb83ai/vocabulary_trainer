@@ -15,125 +15,22 @@ import (
 	"github.com/go-chi/chi/v5"
 )
 
-// GetComponentHMMContext returns actor/location/room/props/scene context for a
-// component character. Same JSON shape as GET /api/words/{id}/hmm/context so
-// that loadCompHMMBuilder in hmm-builder.js can share the rendering code.
+// GetComponentHMMContext returns the scene context of a component character.
 func (h *ComponentHandler) GetComponentHMMContext(w http.ResponseWriter, r *http.Request) {
-	char := chi.URLParam(r, "char")
-	if char == "" {
-		writeError(w, http.StatusBadRequest, "character is required")
-		return
+	if subj, ok := componentSubject(w, r, h.Store); ok {
+		writeSceneContext(w, r, h.Store, subj, nil)
 	}
-
-	userID := UserIDFromContext(r.Context())
-	ctx := r.Context()
-
-	pinyin := h.Store.GetComponentPinyin(ctx, char)
-	var initial, final string
-	var tone int
-	if pinyin != "" {
-		initial, final, tone = parsePinyin(pinyin)
-	}
-
-	// Decompose the single character into radicals.
-	runes := []rune(char)
-	var radicals []string
-	radicalDefs := map[string]string{}
-	var decompositionStr string
-	decomps, _ := h.Store.GetHanziDecomposition(ctx, runes)
-	if len(decomps) > 0 {
-		radicals = collectRadicals(decomps[0])
-		radicalDefs = collectRadicalDefs(decomps[0])
-		decompositionStr = decomps[0].Decomposition
-	}
-
-	resp := models.HMMSceneContext{
-		Initial:       initial,
-		Final:         final,
-		Tone:          tone,
-		Pinyin:        pinyin,
-		Decomposition: decompositionStr,
-		Radicals:      radicals,
-		RadicalDefs:   radicalDefs,
-		RadicalDeDefs: map[string]string{},
-	}
-
-	if initial != "" {
-		resp.Actor, _ = h.Store.GetHMMActorByInitial(ctx, userID, initial)
-	}
-	if final != "" {
-		resp.Location, _ = h.Store.GetHMMLocationByFinal(ctx, userID, final)
-	}
-	if tone >= 1 && tone <= 5 {
-		resp.ToneRoom, _ = h.Store.GetHMMToneRoom(ctx, userID, tone)
-	}
-	if len(radicals) > 0 {
-		resp.Props, _ = h.Store.GetHMMPropsByRadicals(ctx, userID, radicals)
-	}
-	if resp.Props == nil {
-		resp.Props = []models.HMMProp{}
-	}
-	if resp.Radicals == nil {
-		resp.Radicals = []string{}
-	}
-
-	resp.Scene, _ = h.Store.GetComponentHMMSceneRecord(ctx, userID, char)
-
-	writeJSON(w, http.StatusOK, resp)
 }
 
 // SaveCompScene saves the mnemonic scene and library entries for a component character.
-// Mirrors PUT /api/words/{id}/hmm used by the word HMM builder.
 func (h *ComponentHandler) SaveCompScene(w http.ResponseWriter, r *http.Request) {
-	char := chi.URLParam(r, "char")
-	if char == "" {
-		writeError(w, http.StatusBadRequest, "character is required")
-		return
+	if subj, ok := componentSubject(w, r, h.Store); ok {
+		saveScene(w, r, h.Store, subj)
 	}
-
-	var req models.HMMSaveSceneRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid JSON")
-		return
-	}
-
-	ctx := r.Context()
-	userID := UserIDFromContext(ctx)
-
-	pinyin := h.Store.GetComponentPinyin(ctx, char)
-	var initial, final string
-	var tone int
-	if pinyin != "" {
-		initial, final, tone = parsePinyin(pinyin)
-	}
-
-	if err := h.Store.SaveComponentHMMSceneWithLibrary(ctx, userID, char, initial, final, tone, req); err != nil {
-		internalError(w, err)
-		return
-	}
-
-	if req.Decomposition != "" {
-		_ = h.Store.UpsertHanziDecomposition(ctx, char, req.Decomposition)
-	}
-
-	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
 type ComponentHandler struct {
 	Store *db.Store
-}
-
-// componentToSM2 adapts a ComponentProgress (which has no streak-bonus or
-// learning-phase concept) onto SM2Progress for use with sm2.ClassifyTier.
-func componentToSM2(p models.ComponentProgress) models.SM2Progress {
-	return models.SM2Progress{
-		TotalCorrect:  p.TotalCorrect,
-		TotalAttempts: p.TotalAttempts,
-	}
-}
-
-func componentTier(p models.ComponentProgress) string {
-	return sm2.ClassifyTier(componentToSM2(p)).String()
 }
 
 // Answer processes a component quiz answer.
@@ -184,23 +81,15 @@ func (h *ComponentHandler) Answer(w http.ResponseWriter, r *http.Request) {
 
 	userID := UserIDFromContext(r.Context())
 
-	prevTier := ""
-	needsReview := false
-	if prevProgress, err := h.Store.GetComponentProgress(r.Context(), userID, req.Character); err != nil {
-		internalError(w, err)
-		return
-	} else if prevProgress != nil {
-		prevTier = componentTier(*prevProgress)
-		needsReview = prevProgress.NeedsReview
-	}
-
-	progress, nextDue, err := h.Store.RecordComponentAnswer(r.Context(), userID, req.Character, correct)
+	progress, err := h.Store.GetComponentProgress(r.Context(), userID, req.Character)
 	if err != nil {
 		internalError(w, err)
 		return
 	}
+	needsReview := progress != nil && progress.NeedsReview
 
-	if err := h.Store.RecordComponentStat(r.Context(), userID, correct); err != nil {
+	prev, updated, err := h.Store.RecordComponentAnswer(r.Context(), userID, req.Character, correct)
+	if err != nil {
 		internalError(w, err)
 		return
 	}
@@ -210,16 +99,16 @@ func (h *ComponentHandler) Answer(w http.ResponseWriter, r *http.Request) {
 		Correct:        correct,
 		YourAnswer:     req.Answer,
 		CorrectAnswers: defs,
-		NextDue:        nextDue,
-		IntervalDays:   progress.IntervalDays,
-		TotalCorrect:   progress.TotalCorrect,
-		TotalAttempts:  progress.TotalAttempts,
-		Repetitions:    progress.Repetitions,
+		NextDue:        updated.DueDate,
+		IntervalDays:   updated.IntervalDays,
+		TotalCorrect:   updated.TotalCorrect,
+		TotalAttempts:  updated.TotalAttempts,
+		Repetitions:    updated.Repetitions,
 		SceneText:      sceneText,
 		NeedsReview:    needsReview,
+		Tier:           sm2.ClassifyTier(updated).String(),
 	}
-	resp.Tier = componentTier(progress)
-	if prevTier != "" && prevTier != resp.Tier {
+	if prevTier := sm2.ClassifyTier(prev).String(); prevTier != "" && prevTier != resp.Tier {
 		resp.PrevTier = prevTier
 	}
 
@@ -258,39 +147,17 @@ func (h *ComponentHandler) AcceptCorrect(w http.ResponseWriter, r *http.Request)
 	ctx := r.Context()
 	userID := UserIDFromContext(ctx)
 
-	prev, err := h.Store.GetComponentPrevState(ctx, userID, req.Character)
-	if err != nil {
-		internalError(w, err)
-		return
-	}
-	if prev == nil {
+	prev, updated, err := h.Store.AcceptComponentAnswer(ctx, userID, req.Character)
+	if errors.Is(err, sql.ErrNoRows) {
 		writeError(w, http.StatusNotFound, "no pending accept-correct for this component")
 		return
 	}
-
-	prevTier := componentTier(*prev)
-
-	sm2p := models.SM2Progress{
-		Repetitions:   prev.Repetitions,
-		Easiness:      prev.Easiness,
-		IntervalDays:  prev.IntervalDays,
-		TotalCorrect:  prev.TotalCorrect,
-		TotalAttempts: prev.TotalAttempts,
-	}
-	updated := sm2.ProcessAnswer(sm2p, true)
-
-	if err := h.Store.UpdateComponentProgress(ctx, userID, req.Character, updated); err != nil {
-		internalError(w, err)
-		return
-	}
-
-	if err := h.Store.AcceptComponentStat(ctx, userID); err != nil {
+	if err != nil {
 		internalError(w, err)
 		return
 	}
 
 	sceneText, _ := h.Store.GetComponentHMMSceneText(ctx, userID, req.Character)
-	tier := componentTier(models.ComponentProgress{TotalCorrect: updated.TotalCorrect, TotalAttempts: updated.TotalAttempts})
 	resp := models.ComponentAnswerResponse{
 		Correct:       true,
 		IntervalDays:  updated.IntervalDays,
@@ -298,9 +165,9 @@ func (h *ComponentHandler) AcceptCorrect(w http.ResponseWriter, r *http.Request)
 		TotalAttempts: updated.TotalAttempts,
 		Repetitions:   updated.Repetitions,
 		SceneText:     sceneText,
-		Tier:          tier,
+		Tier:          sm2.ClassifyTier(updated).String(),
 	}
-	if prevTier != "" && prevTier != tier {
+	if prevTier := sm2.ClassifyTier(prev).String(); prevTier != "" && prevTier != resp.Tier {
 		resp.PrevTier = prevTier
 	}
 	writeJSON(w, http.StatusOK, resp)
@@ -526,56 +393,6 @@ func (h *ComponentHandler) UpdateTranslation(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	if err := h.Store.StoreComponentTranslation(r.Context(), UserIDFromContext(r.Context()), char, req.Lang, req.Definition); err != nil {
-		internalError(w, err)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
-}
-
-// GetHMMScene returns the saved mnemonic scene text for a component character.
-func (h *ComponentHandler) GetHMMScene(w http.ResponseWriter, r *http.Request) {
-	char := chi.URLParam(r, "char")
-	if char == "" {
-		writeError(w, http.StatusBadRequest, "character is required")
-		return
-	}
-	text, err := h.Store.GetComponentHMMSceneText(r.Context(), UserIDFromContext(r.Context()), char)
-	if err != nil {
-		internalError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]string{"scene_text": text})
-}
-
-// PutHMMScene saves (or replaces) a mnemonic scene text for a component character.
-func (h *ComponentHandler) PutHMMScene(w http.ResponseWriter, r *http.Request) {
-	char := chi.URLParam(r, "char")
-	if char == "" {
-		writeError(w, http.StatusBadRequest, "character is required")
-		return
-	}
-	var req struct {
-		SceneText string `json:"scene_text"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid JSON")
-		return
-	}
-	if err := h.Store.UpsertComponentHMMScene(r.Context(), UserIDFromContext(r.Context()), char, req.SceneText); err != nil {
-		internalError(w, err)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
-}
-
-// DeleteHMMScene removes the mnemonic scene for a component character.
-func (h *ComponentHandler) DeleteHMMScene(w http.ResponseWriter, r *http.Request) {
-	char := chi.URLParam(r, "char")
-	if char == "" {
-		writeError(w, http.StatusBadRequest, "character is required")
-		return
-	}
-	if err := h.Store.DeleteComponentHMMScene(r.Context(), UserIDFromContext(r.Context()), char); err != nil {
 		internalError(w, err)
 		return
 	}

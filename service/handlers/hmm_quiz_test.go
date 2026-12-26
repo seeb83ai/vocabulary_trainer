@@ -8,18 +8,12 @@ import (
 	"vocabulary_trainer/handlers"
 	"vocabulary_trainer/models"
 	"vocabulary_trainer/sm2"
-
-	"github.com/go-chi/chi/v5"
 )
 
 func hmmQuizRouter(t *testing.T) (http.Handler, *handlers.HMMQuizHandler) {
 	t.Helper()
 	store := openTestDB(t)
-	h := &handlers.HMMQuizHandler{Store: store}
-	r := chi.NewRouter()
-	r.Use(handlers.WithUserID(2))
-	r.Post("/api/hmm-quiz/answer", h.Answer)
-	return r, h
+	return newRouter(store), &handlers.HMMQuizHandler{Store: store}
 }
 
 // clearAllHMMNames blanks every library entry so no entries qualify as named.
@@ -50,17 +44,14 @@ func clearAllHMMNames(t *testing.T, h *handlers.HMMQuizHandler) {
 	}
 }
 
-// seedHMMActorEntry uses public Store methods to add a named actor and ensure
-// a progress row exists. It also clears tone room names to avoid interference.
+// seedHMMActorEntry names an actor, which also creates its progress row. It
+// also clears tone room names to avoid interference.
 func seedHMMActorEntry(t *testing.T, h *handlers.HMMQuizHandler, initial, name string) {
 	t.Helper()
 	ctx := context.Background()
 	clearAllHMMNames(t, h)
 	if err := h.Store.UpdateHMMActor(ctx, int64(2), initial, name); err != nil {
 		t.Fatalf("UpdateHMMActor: %v", err)
-	}
-	if err := h.Store.EnsureHMMProgress(ctx, int64(2)); err != nil {
-		t.Fatalf("EnsureHMMProgress: %v", err)
 	}
 }
 
@@ -117,11 +108,7 @@ func TestHMMQuizAnswer_Wrong(t *testing.T) {
 // Every scene answer counts in today's session attempts, a wrong one also as
 // a mistake (issue #583).
 func TestHMMQuizAnswer_CountsInTodaySession(t *testing.T) {
-	store := openTestDB(t)
-	h := &handlers.HMMQuizHandler{Store: store}
-	router := chi.NewRouter()
-	router.Use(handlers.WithUserID(2))
-	router.Post("/api/hmm-quiz/answer", h.Answer)
+	router, h := hmmQuizRouter(t)
 	seedHMMActorEntry(t, h, "b", "Bruce Lee")
 
 	for _, answer := range []string{"Bruce Lee", "Jackie Chan"} {
@@ -135,7 +122,7 @@ func TestHMMQuizAnswer_CountsInTodaySession(t *testing.T) {
 		}
 	}
 
-	attempts, mistakes, _, err := store.GetTodaySessionInfo(context.Background(), int64(2))
+	attempts, mistakes, _, err := h.Store.GetTodaySessionInfo(context.Background(), int64(2))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -296,9 +283,6 @@ func TestHMMQuizAnswer_ToneRoomSlashPartsAnyOrder(t *testing.T) {
 	if err := h.Store.UpdateHMMToneRoom(ctx, int64(2), 3, "Schlafzimmer / Wohnzimmer"); err != nil {
 		t.Fatalf("UpdateHMMToneRoom: %v", err)
 	}
-	if err := h.Store.EnsureHMMProgress(ctx, int64(2)); err != nil {
-		t.Fatalf("EnsureHMMProgress: %v", err)
-	}
 
 	rec := do(t, router, "POST", "/api/hmm-quiz/answer", models.HMMAnswerRequest{
 		EntityType: models.HMMEntityToneRoom,
@@ -427,8 +411,10 @@ func TestHMMQuizAnswer_SM2Step(t *testing.T) {
 		{Repetitions: 6, Easiness: 2.6, IntervalDays: 40, TotalCorrect: 9, TotalAttempts: 20, StreakBonus: 5},
 	} {
 		for _, correct := range []bool{true, false} {
-			before.UserID, before.EntityType, before.EntityKey, before.DueDate = 2, models.HMMEntityActor, "b", time.Now()
-			if err := h.Store.UpdateHMMProgress(ctx, before); err != nil {
+			if _, err := h.Store.ExecForTest(`UPDATE hmm_progress SET learning = ?, repetitions = ?, easiness = ?, interval_days = ?,
+				total_correct = ?, total_attempts = ?, streak_bonus = ? WHERE user_id = 2 AND entity_type = 'actor' AND entity_key = 'b'`,
+				before.Learning, before.Repetitions, before.Easiness, before.IntervalDays,
+				before.TotalCorrect, before.TotalAttempts, before.StreakBonus); err != nil {
 				t.Fatal(err)
 			}
 			in := models.SM2Progress{Repetitions: before.Repetitions, Easiness: before.Easiness, IntervalDays: before.IntervalDays,

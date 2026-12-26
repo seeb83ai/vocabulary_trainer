@@ -16,43 +16,6 @@ type HMMQuizHandler struct {
 	Store *db.Store
 }
 
-// hmmTier returns the accuracy bucket label for an HMM progress record.
-func hmmTier(p models.HMMProgress) string {
-	return sm2.ClassifyTier(hmmToSM2(p)).String()
-}
-
-// hmmToSM2 converts an HMMProgress into SM2Progress for use with sm2 functions.
-func hmmToSM2(p models.HMMProgress) models.SM2Progress {
-	return models.SM2Progress{
-		WordID:          0, // unused by sm2 algorithm functions
-		Repetitions:     p.Repetitions,
-		Easiness:        p.Easiness,
-		IntervalDays:    p.IntervalDays,
-		DueDate:         p.DueDate,
-		TotalCorrect:    p.TotalCorrect,
-		TotalAttempts:   p.TotalAttempts,
-		StreakBonus:     p.StreakBonus,
-		LearningNewWord: p.Learning,
-	}
-}
-
-// sm2ToHMM converts an SM2Progress back to HMMProgress.
-func sm2ToHMM(src models.SM2Progress, userID int64, entityType, entityKey string) models.HMMProgress {
-	return models.HMMProgress{
-		UserID:        userID,
-		EntityType:    entityType,
-		EntityKey:     entityKey,
-		Repetitions:   src.Repetitions,
-		Easiness:      src.Easiness,
-		IntervalDays:  src.IntervalDays,
-		DueDate:       src.DueDate,
-		TotalCorrect:  src.TotalCorrect,
-		TotalAttempts: src.TotalAttempts,
-		StreakBonus:   src.StreakBonus,
-		Learning:      src.LearningNewWord,
-	}
-}
-
 // hmmCorrectName looks up the library name a mnemonic card asks for. On
 // failure it returns the HTTP status to answer with.
 func (h *HMMQuizHandler) hmmCorrectName(r *http.Request, entityType, entityKey string) (string, int, error) {
@@ -129,31 +92,12 @@ func (h *HMMQuizHandler) Answer(w http.ResponseWriter, r *http.Request) {
 
 	correct := sm2.CheckHMMAnswer(req.Answer, correctName)
 
-	progress, err := h.Store.GetHMMProgress(r.Context(), UserIDFromContext(r.Context()), req.EntityType, req.EntityKey)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	if progress == nil {
+	prev, updated, err := h.Store.RecordHMMAnswer(r.Context(), UserIDFromContext(r.Context()), req.EntityType, req.EntityKey, correct)
+	if errors.Is(err, sql.ErrNoRows) {
 		writeError(w, http.StatusNotFound, "progress not found")
 		return
 	}
-	prevTier := hmmTier(*progress)
-
-	updatedSM2 := sm2.ProcessAnswer(hmmToSM2(*progress), correct)
-	graduated := progress.Learning && !updatedSM2.LearningNewWord
-	updated := sm2ToHMM(updatedSM2, progress.UserID, req.EntityType, req.EntityKey)
-
-	if err := h.Store.UpdateHMMProgress(r.Context(), updated); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			writeError(w, http.StatusNotFound, "progress not found")
-			return
-		}
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-
-	if err := h.Store.RecordHMMStat(r.Context(), UserIDFromContext(r.Context()), correct); err != nil {
+	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -167,14 +111,14 @@ func (h *HMMQuizHandler) Answer(w http.ResponseWriter, r *http.Request) {
 		TotalAttempts: updated.TotalAttempts,
 		StreakBonus:   updated.StreakBonus,
 		Repetitions:   updated.Repetitions,
-		Learning:      updated.Learning,
-		Graduated:     graduated,
+		Learning:      updated.LearningNewWord,
+		Graduated:     prev.LearningNewWord && !updated.LearningNewWord,
+		Tier:          sm2.ClassifyTier(updated).String(),
 	}
 	if !correct {
 		resp.YourAnswer = req.Answer
 	}
-	resp.Tier = hmmTier(updated)
-	if prevTier != "" && prevTier != resp.Tier {
+	if prevTier := sm2.ClassifyTier(prev).String(); prevTier != "" && prevTier != resp.Tier {
 		resp.PrevTier = prevTier
 	}
 

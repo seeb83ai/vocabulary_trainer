@@ -546,6 +546,7 @@ type TagDetail struct {
 	Name           string   `json:"name"`
 	Description    string   `json:"description"`
 	Importable     bool     `json:"importable"`
+	Library        bool     `json:"library,omitempty"` // a tag of the library user, who can change Importable
 	AvailableLangs []string `json:"available_langs,omitempty"`
 	WordCount      int      `json:"word_count,omitempty"`
 }
@@ -706,7 +707,6 @@ type HMMSceneContext struct {
 	Decomposition string            `json:"decomposition,omitempty"`
 	Radicals      []string          `json:"radicals"`
 	RadicalDefs   map[string]string `json:"radical_defs"`
-	RadicalDeDefs map[string]string `json:"radical_de_defs,omitempty"`
 	Actor         *HMMActor         `json:"actor"`
 	Location      *HMMLocation      `json:"location"`
 	ToneRoom      *HMMToneRoom      `json:"tone_room"`

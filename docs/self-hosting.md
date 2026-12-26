@@ -152,6 +152,23 @@ make import-handedict FILE=/path/to/handedict.u8
 
 The refresh at the end of each run sets the traditional form of the library words and fills the form of the users' own words. Users with library words get the form at once. Until you run the import, words show no traditional form.
 
+## Upgrade to private decompositions
+
+Older versions stored a decomposition typed in the scene builder for all users. From this version on, each user has their own decompositions. The database does not record who typed an old one, so the old ones stay in the shared data and all users still see them. If your users changed decompositions, restore the dataset once.
+
+Import the dataset into a copy and take only the decompositions from it. Do not run `import-hanzi` on the live database, because it deletes component definitions (see [Character decomposition import](data-import.md#character-decomposition-import-makemeahanzi)):
+
+```bash
+sqlite3 data/vocab.db ".backup data/hanzi.db"
+make import-hanzi DB=../data/hanzi.db
+sqlite3 data/vocab.db "ATTACH 'data/hanzi.db' AS new;
+  UPDATE hanzi_decomposition SET decomposition = d.decomposition
+  FROM new.hanzi_decomposition d WHERE d.character = hanzi_decomposition.character;"
+rm data/hanzi.db*
+```
+
+A decomposition of a character that is not in the dataset stays.
+
 ## Usage tracking
 
 The app records every request internally, in the `usage_events` table (`user_id`, `name`, `count`, `last_seen`). This lets admins see which pages and endpoints are actually used. The `name` field holds the HTTP method plus the matched route, for example `GET /train` or `POST /api/quiz/answer`. Hits for the same user and route aggregate into one row, with an incrementing `count` and a refreshed `last_seen`. The app records anonymous requests with `user_id = 0`. It excludes static asset requests and audio-streaming routes (`/api/audio/*`, `/api/pinyin-quiz/audio/*`) as noise.
