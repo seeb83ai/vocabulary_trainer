@@ -237,10 +237,10 @@ individual rows in `schema_migrations` on first run after the upgrade.
 | `service/db/match_game.go` | Match-game candidate word queries |
 | `service/db/stats.go` | `recordDailyStat`, `acceptDailyStat`, `GetTodaySessionInfo` (today's answers over words, components and mnemonic scenes), `GetDailyStatsHistory`, `GetWordStats`, `AdvanceDueDates` |
 | `service/db/hanzi.go` | Hanzi decomposition queries (`hanziRows` is the only place that puts the decomposition a user typed over the shared dataset, `SaveUserHanziDecomposition`), zh-text translation lookups, `StoreTranslationForZhChar` |
-| `service/db/components.go` | Component (hanzi) core CRUD/progress, `GetNextComponentCard`, `GetComponentList` |
+| `service/db/components.go` | Component (hanzi) core CRUD/progress, `GetNextComponentCard`, `GetComponentList`. The only place that saves a component answer: `RecordComponentAnswer` (quiz, match game) and `AcceptComponentAnswer` (accept as correct), each in one transaction |
 | `service/db/components_hmm.go` | Component HMM mnemonic scene storage |
 | `service/db/components_confusion.go` | Component confusion detection |
-| `service/db/components_stats.go` | Component stats history and coverage |
+| `service/db/components_stats.go` | Component stats history and coverage, `recordComponentStat`, `acceptComponentStat` |
 | `service/db/components_test_helpers.go` | Test-only seed/set helpers for component tests |
 | `service/db/cedict.go` | CC-CEDICT/HanDeDict segmentation (`segmentZhText`), `CreateSubwordsForWord`, `LookupDictionary`, `LookupPinyin`, `ImportDictionaryEntries` (replace/append a dictionary version) |
 | `service/db/traditional.go` | Traditional form of zh words: `HasTraditionalData`, `TraditionalOf` (forms by word id), `ToSimplified` (typed traditional answer → simplified, hint picks an ambiguous char), `traditionalForms` (word-level dictionary forms, else char by char), `setLibraryTraditional`, `fillOwnTraditional` (NULL only), `traditionalExpr` (reference inherits the library form), `setTraditional` (override) |
@@ -250,6 +250,7 @@ individual rows in `schema_migrations` on first run after the upgrade.
 | `service/db/library.go` | Shared library (user 1) and library references: `RefreshLibrary`, `LibraryNeedsPrefill`, `ensureLibraryWords` (on-demand), `CreateReferences`, `setReferenceGlosses` (overrides), `ImportedLists`, `LibraryDiff`/`ResetToLibrary` — see ADR-0005 |
 | `service/db/import_jobs.go` | Import job queue — `CreateImportJob`, `GetImportJob`, `ListActiveImportJobs`, `ListRunnableImportJobs`, progress and finish updates |
 | `service/db/hmm.go` | HMM actors/locations/scenes/props, `saveScene` (scene of a word or a component, library names and their progress rows) |
+| `service/db/hmm_quiz.go` | Mnemonic cards and progress: `GetNextDueHMMCard`, `SkipHMM`, `GetHMMStats`, `RecordHMMAnswer` (the only place that saves a mnemonic answer, in one transaction) |
 | `service/db/pinyin.go` | Pinyin listening SQL — `GetNextPinyinCard`, distractors, progress, confusions |
 | `service/db/sentence_generation.go` | `GetSentenceVocab` — focus words (known words of the tags, ordered by a `SentenceFocus*` option — all/hardest/mix-ups/frequent/recent — and, with even coverage, least used in sentences or texts first), mix-up pairs and allowed words for LLM sentence generation; `SentenceVocab.Check` (known words only, not a duplicate, builds pinyin), `SentenceVocab.Segments` (text segments for reading texts) |
 | `service/db/texts.go` | Reading texts: `CreateText`, `GetText` (deleted words become unknown), `ListTexts`, `DeleteText`, `SaveTextResult`, `RetryText`, `MarkTextRead`, daily count, text jobs (`ListTextGenerateJobs`, `NextTextTTSJob`, `FinishTextTTSJob`), `textWordUses` (even coverage), subtitle modes |
