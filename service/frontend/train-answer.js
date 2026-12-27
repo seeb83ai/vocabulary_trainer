@@ -27,7 +27,7 @@ const FULLWIDTH_TO_HALFWIDTH = {
 // so curly/typographic apostrophes from mobile auto-correct compare equal to
 // the straight apostrophe stored in most translations.
 function apostropheToAscii(s) {
-  return s.replace(/[''´`]/g, "'");
+  return s.replace(/[\u2018\u2019´`]/g, "'");
 }
 
 function normalizeAnswer(s) {
@@ -155,6 +155,23 @@ function stripParens(s) {
   return s;
 }
 
+// splitOutsideParens mirrors service/sm2/sm2.go: it splits at "/" and ","
+// outside parentheses, so "(sb, sth)" stays in one part.
+function splitOutsideParens(s) {
+  const parts = [''];
+  let depth = 0;
+  for (const ch of s) {
+    if ((ch === '/' || ch === ',') && depth === 0) {
+      parts.push('');
+      continue;
+    }
+    if (ch === '(' || ch === '（') depth++;
+    if ((ch === ')' || ch === '）') && depth > 0) depth--;
+    parts[parts.length - 1] += ch;
+  }
+  return parts;
+}
+
 function expandVariants(a) {
   const seen = new Set();
   const add = s => { const n = normalizeAnswer(s); if (n) seen.add(n); };
@@ -162,7 +179,7 @@ function expandVariants(a) {
   const noParens = stripParens(a);
   add(noParens);
   for (const base of [a, noParens]) {
-    for (const part of base.split(/[/,]/)) {
+    for (const part of splitOutsideParens(base)) {
       add(part);
       add(stripParens(part));
     }
@@ -170,37 +187,56 @@ function expandVariants(a) {
   return [...seen];
 }
 
+// slashParts mirrors service/sm2/sm2.go: the normalized parts between "/",
+// sorted, so that the order of the parts does not matter.
+function slashParts(s) {
+  return s.split('/').map(p => normalizeAnswer(stripParens(p))).filter(Boolean).sort();
+}
+
+// checkAnswer mirrors CheckAnswer in service/sm2/sm2.go. The cases in
+// service/sm2/testdata/answer_cases.json keep both equal (issue #734).
+function checkAnswer(answer, accepted) {
+  const norm = normalizeAnswer(answer);
+  const parts = slashParts(answer);
+  return accepted.some(a =>
+    (parts.length > 1 && parts.join('/') === slashParts(a).join('/')) || expandVariants(a).includes(norm));
+}
+
+// checkComponentAnswer mirrors CheckComponentAnswer in service/sm2/sm2.go: the
+// answer is one meaning of a component definition. An empty answer never counts.
+function checkComponentAnswer(answer, definition) {
+  const norm = normalizeAnswer(answer);
+  return norm !== '' && definition.split(/[;,]/)
+    .some(part => normalizeAnswer(part) === norm || normalizeAnswer(stripParens(part)) === norm);
+}
+
 // isZhCorrect/isTransCorrect back the "must type it correctly to continue"
 // gates — shared by the new-word introduction screen and the
 // retype-on-wrong-answer gate (see wrongRetypeSatisfied below). They reuse
-// expandVariants/normalizeAnswer (same helpers backing shouldShowAcceptTypo
-// above and the backend's CheckAnswer) so that both the punctuation/ellipsis
+// checkAnswer, the backend's rule, so that both the punctuation/ellipsis
 // handling (issue #343) and optional parenthesised annotations (e.g. "过（动词）")
 // are stripped the same way here as in the checkmark UI — issue #348: the
 // Next button used to stay disabled even after both fields showed a correct ✓
 // checkmark because this file's gate used a different, stricter normalisation.
 // traditional (forms separated by "/") is accepted too; the server sends it
 // only when the user turned on "Show Traditional Chinese".
+// componentDefs (lang → definition) are the meanings of the component with the
+// same character, which count as an answer too (issues #651, #734).
 function isZhCorrect(inputVal, prompt, traditional = '') {
-  if (!inputVal || !inputVal.trim()) return false;
-  const norm = normalizeAnswer(inputVal);
-  if (expandVariants(prompt).includes(norm)) return true;
-  return (traditional || '').split('/').map(s => s.trim()).filter(Boolean).includes(norm);
+  return checkAnswer(inputVal, [prompt, traditional]);
 }
-function isTransCorrect(inputVal, translations) {
-  if (!inputVal || !inputVal.trim()) return false;
-  const norm = normalizeAnswer(inputVal);
-  const allTrans = Object.values(translations || {}).flat();
-  return allTrans.some(t => expandVariants(t).includes(norm));
+function isTransCorrect(inputVal, translations, componentDefs) {
+  return checkAnswer(inputVal, Object.values(translations || {}).flat()) ||
+    Object.values(componentDefs || {}).some(def => checkComponentAnswer(inputVal, def));
 }
 
 // wrongRetypeSatisfied decides whether the retype-on-wrong gate (shown after
 // a wrong answer when the wrong_answer_retry_mode setting is not "off") is
 // satisfied. requireZh/requireTrans (from wrongRetypeFieldsForCard below)
 // say which of the two fields actually need to be retyped correctly.
-function wrongRetypeSatisfied(zhVal, transVal, correctZh, translations, requireZh = true, requireTrans = true, traditional = '') {
+function wrongRetypeSatisfied(zhVal, transVal, correctZh, translations, requireZh = true, requireTrans = true, traditional = '', componentDefs) {
   if (requireZh && !isZhCorrect(zhVal, correctZh, traditional)) return false;
-  if (requireTrans && !isTransCorrect(transVal, translations)) return false;
+  if (requireTrans && !isTransCorrect(transVal, translations, componentDefs)) return false;
   return true;
 }
 
@@ -227,8 +263,8 @@ function isZhAnswerMode(mode) {
 // isDisambigCorrect checks the answer typed again on the "Other word" and
 // "Same sound, other word" screens: the hanzi, or on a voice_to_transl card
 // a meaning of the word (issue #624).
-function isDisambigCorrect(typed, mode, zhText, translations, traditional = '') {
-  if (mode === 'voice_to_transl') return isTransCorrect(typed, translations);
+function isDisambigCorrect(typed, mode, zhText, translations, traditional = '', componentDefs) {
+  if (mode === 'voice_to_transl') return isTransCorrect(typed, translations, componentDefs);
   return isZhCorrect(typed, zhText, traditional);
 }
 
@@ -239,24 +275,13 @@ function wrongRetypeFieldsForCard(retryMode, cardMode) {
 }
 
 // Returns true if a wrong answer should be offered as "accept as typo".
-// For transl_to_zh mode compares pinyin strings (levenshtein ≤ 1) so that
-// tone-slip / same-sound characters are caught instead of raw character diffs.
-// For other modes expands correct-answer variants (strip parens, split on /
-// or ,) before comparing — mirrors the backend expandVariants / CheckAnswer logic.
-function shouldShowAcceptTypo(answer, result, mode, cardMode) {
+// Expands correct-answer variants (strip parens, split on / or ,) before
+// comparing — mirrors the backend expandVariants / CheckAnswer logic.
+// Only for cards with a translation answer: the caller excludes the others.
+function shouldShowAcceptTypo(answer, result, mode) {
   if (!answer || answer.trim() === '') return false;
   if (mode === 'always') return true;
   if (mode !== 'typo') return false;
-  if (isZhAnswerMode(cardMode)) {
-    if (result.user_answer_pinyin && result.pinyin) {
-      return levenshtein(result.user_answer_pinyin.toLowerCase().trim(),
-                         result.pinyin.toLowerCase().trim()) <= 1;
-    }
-    // Pinyin unavailable (typed word not in vocab): fall back to character comparison.
-    const norm = normalizeAnswer(answer);
-    const variants = (result.correct_answers || []).flatMap(expandVariants);
-    return variants.some(c => levenshtein(norm, c) === 1);
-  }
   const norm = normalizeAnswer(answer);
   const variants = (result.correct_answers || []).flatMap(expandVariants);
   return variants.some(c => levenshtein(norm, c) === 1);

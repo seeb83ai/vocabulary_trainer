@@ -207,6 +207,12 @@ func (h *QuizHandler) buildCard(ctx context.Context, q nextRequest, c CardCandid
 	if err != nil {
 		return nil, err
 	}
+	if isAlsoComponent && card.Mode == models.ModeNewWord {
+		card.ComponentDefinitions, err = h.Store.GetComponentDefinitions(ctx, UserIDFromContext(ctx), c.Word.Text, q.langs)
+		if err != nil {
+			return nil, err
+		}
+	}
 	if zhPromptModes[card.Mode] {
 		card.Traditional = traditionalForms(ctx, h.Store, q.settings, c.Word.ID)[c.Word.ID]
 	}

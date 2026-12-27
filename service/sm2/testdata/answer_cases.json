@@ -12,6 +12,8 @@
     { "in": "虽然...但是...", "want": "虽然 但是" },
     { "in": "虽然。。。但是。。。", "want": "虽然 但是" },
     { "in": "don't", "want": "don't" },
+    { "in": "don\u2019t", "want": "don't" },
+    { "in": "don\u2018t", "want": "don't" },
     { "in": "don´t", "want": "don't" },
     { "in": "don`t", "want": "don't" },
     { "in": "morning (5am to 9 am)", "want": "morning (5am to 9 am" },
@@ -31,6 +33,10 @@
       "in": "good morning (greeting)/morning",
       "want": ["good morning", "good morning (greeting", "good morning (greeting)/morning", "good morning /morning", "morning"]
     },
+    { "in": "to put (sb, sth) in", "want": ["to put (sb, sth) in", "to put in"] },
+    { "in": "放（人/物）, 摆", "want": ["摆", "放", "放 , 摆", "放（人/物", "放（人/物）, 摆"] },
+    { "in": "a) b, c", "want": ["a) b", "a) b, c", "c"] },
+    { "in": "a (b, c", "want": ["a (b, c"] },
     { "in": "essen /", "want": ["essen"] },
     { "in": "(only)", "want": ["(only"] },
     { "in": "", "want": [] }
@@ -54,6 +60,45 @@
     { "answer": "他在哪儿", "accepted": ["他在哪儿？"], "want": true },
     { "answer": "虽然...但是...", "accepted": ["虽然……但是……"], "want": true },
     { "answer": "虽然...可是...", "accepted": ["虽然……但是……"], "want": false },
-    { "answer": "don`t know", "accepted": ["don't know"], "want": true }
+    { "answer": "don`t know", "accepted": ["don't know"], "want": true },
+    { "answer": "don\u2019t know", "accepted": ["don't know"], "want": true },
+    { "answer": "Wohnzimmer / Schlafzimmer", "accepted": ["Schlafzimmer / Wohnzimmer"], "want": true },
+    { "answer": "c/a/b", "accepted": ["x", "a / b (or d) / c"], "want": true },
+    { "answer": "Wohnzimmer / Wohnzimmer", "accepted": ["Schlafzimmer / Wohnzimmer"], "want": false },
+    { "answer": "Wohnzimmer / Bad", "accepted": ["Schlafzimmer / Wohnzimmer"], "want": false },
+    { "answer": "a / b", "accepted": ["a / b / c"], "want": false },
+    { "answer": "a / b", "accepted": ["a", "b"], "want": false },
+    { "answer": "item, topic", "accepted": ["topic, item"], "want": false },
+    { "answer": "to put (sb", "accepted": ["to put (sb, sth) in"], "want": false },
+    { "answer": "sth) in", "accepted": ["to put (sb, sth) in"], "want": false },
+    { "answer": "/", "accepted": ["a / b"], "want": false }
+  ],
+  "zh": [
+    { "answer": "你好吗", "zh": "你好吗？", "traditional": "", "want": true },
+    { "answer": "你好嗎", "zh": "你好吗？", "traditional": "", "want": false },
+    { "answer": "你好嗎", "zh": "你好吗？", "traditional": "你好嗎？", "want": true },
+    { "answer": "你好嗎？", "zh": "你好吗？", "traditional": "你好嗎？", "want": true },
+    { "answer": "你好嗎!", "zh": "你好吗？", "traditional": "你好嗎？", "want": true },
+    { "answer": "你好吗", "zh": "你好吗？", "traditional": "你好嗎？", "want": true },
+    { "answer": "你好", "zh": "你好吗？", "traditional": "你好嗎？", "want": false },
+    { "answer": "說话", "zh": "说话", "traditional": "說話", "want": false },
+    { "answer": "幹", "zh": "干", "traditional": "乾 / 幹", "want": true },
+    { "answer": "幹 / 乾", "zh": "干", "traditional": "乾 / 幹", "want": true },
+    { "answer": "乾幹", "zh": "干", "traditional": "乾 / 幹", "want": false },
+    { "answer": "過", "zh": "过（动词）", "traditional": "過（動詞）", "want": true },
+    { "answer": "", "zh": "你好吗？", "traditional": "你好嗎？", "want": false }
+  ],
+  "component": [
+    { "answer": "to experience", "definition": "even more; to experience", "want": true },
+    { "answer": "Holz", "definition": "Baum; Holz, Schnittholz", "want": true },
+    { "answer": "  TREE! ", "definition": "tree", "want": true },
+    { "answer": "watch", "definition": "even more; watch (of the night)", "want": true },
+    { "answer": "watch (of the night)", "definition": "even more; watch (of the night)", "want": true },
+    { "answer": "Baum; Holz", "definition": "Baum; Holz, Schnittholz", "want": false },
+    { "answer": "Wurzel", "definition": "Baum; Holz, Schnittholz", "want": false },
+    { "answer": "river", "definition": "river/stream", "want": false },
+    { "answer": "stream/river", "definition": "river/stream", "want": false },
+    { "answer": "river/stream", "definition": "river/stream", "want": true },
+    { "answer": "", "definition": "tree", "want": false }
   ]
 }

@@ -8,7 +8,7 @@ import { captureForPR } from './helpers/screenshot.js';
 // trained. The word card accepts the component definitions too, and the
 // result screen shows the component meanings in "More info".
 
-async function setup(page) {
+async function setup(page, { retry = 'off', seen = true } = {}) {
   const email = `e2e-wordcomp-${Date.now()}-${Math.random().toString(36).slice(2)}@test.local`;
   const regRes = await page.request.post('/api/register', {
     data: { email, password: 'WordComponent123!' },
@@ -16,7 +16,7 @@ async function setup(page) {
   expect(regRes.ok()).toBeTruthy();
   const settings = await (await page.request.get('/api/settings')).json();
   await page.request.patch('/api/settings', {
-    data: { ...settings, wrong_answer_retry_mode: 'off' },
+    data: { ...settings, wrong_answer_retry_mode: retry },
   });
   await page.request.patch('/api/training-filters', {
     data: { mode: 'zh_pinyin_to_transl', langs: ['en'], bucket: '', mnemonics: false, components: true, tags: [] },
@@ -26,7 +26,7 @@ async function setup(page) {
     data: { zh_text: '更', pinyin: 'gèng', translations: { en: ['more', 'further'] }, tags: [] },
   });
   expect(seedRes.ok()).toBeTruthy();
-  seedReviewWord(email, '更', 0);
+  if (seen) seedReviewWord(email, '更', 0);
   // The component is more overdue than the word, so it would come first if
   // components that are also words were still trained.
   seedDueComponent(email, '更', 'even more; to experience; watch (of the night)', '-2 days');
@@ -57,5 +57,37 @@ test.describe('Word that is also a component', () => {
     await expect(body).toContainText('Component meanings');
     await expect(body).toContainText('watch (of the night)');
     await captureForPR(page, 'word-is-component-more-info');
+  });
+
+  // Issue #734: these screens accept the same meanings as an answer.
+  test('the retype after a wrong answer accepts a component meaning', async ({ page }) => {
+    await setup(page, { retry: 'matched' });
+    await page.goto('/train');
+    await expect(page.locator('#prompt-word')).toHaveText('更', { timeout: 12_000 });
+    await page.locator('#answer-input').fill('banana');
+    await page.locator('#answer-form button[type="submit"]').click();
+    await expect(page.locator('#result-icon')).toHaveText('Not quite', { timeout: 8_000 });
+
+    const retype = page.locator('#wrong-retype-trans-input');
+    const next = page.locator('#next-btn');
+    await expect(next).toBeDisabled();
+    await retype.fill('even more; to experience');
+    await expect(next).toBeDisabled();
+    await retype.fill('to experience');
+    await expect(next).toBeEnabled();
+  });
+
+  test('Got it on a new word accepts a component meaning', async ({ page }) => {
+    await setup(page, { seen: false });
+    await page.goto('/train');
+    await expect(page.locator('#new-word-zh')).toHaveText('更', { timeout: 12_000 });
+    await page.locator('#new-word-zh-input').fill('更');
+
+    const meaning = page.locator('#new-word-trans-input');
+    const gotIt = page.locator('#new-word-got-it-btn');
+    await meaning.fill('experience');
+    await expect(gotIt).toBeDisabled();
+    await meaning.fill('watch');
+    await expect(gotIt).toBeEnabled();
   });
 });
