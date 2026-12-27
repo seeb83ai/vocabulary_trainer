@@ -26,18 +26,14 @@ const (
 // flags the mode makes impossible are ignored, and a missing flag (old client)
 // counts as used when the card offered that help. An answer with pinyin and
 // audio counts in both buckets. Returns nil for modes that are not recorded.
-func AnswerBuckets(mode string, pinyinSeen, audioPlayed *bool, voiceUnavailable bool) []string {
+func AnswerBuckets(mode string, pinyinSeen, audioPlayed *bool) []string {
 	var canSeePinyin, canHearAudio bool
 	switch mode {
 	case models.ModeTranslToZh:
 		return []string{BucketToZh}
 	case models.ModeZhToTranslNoSound:
 	case models.ModeVoiceToTransl:
-		if !voiceUnavailable {
-			return []string{BucketVoiceOnly}
-		}
-		// The client shows the hanzi and a play button instead.
-		canHearAudio = true
+		return []string{BucketVoiceOnly}
 	case models.ModeZhToTransl:
 		canHearAudio = true
 	case models.ModeZhPinyinToTransl:
@@ -62,7 +58,7 @@ func AnswerBuckets(mode string, pinyinSeen, audioPlayed *bool, voiceUnavailable 
 // is offered when the card's pinyin hint is blurred, play is offered when the
 // question screen shows the play button. A missing flag (old client) records
 // nothing, so the use rates stay exact.
-func HelpBuckets(mode string, pinyinSeen, playPressed *bool, hasPinyin, blurPinyin, voiceUnavailable bool) []string {
+func HelpBuckets(mode string, pinyinSeen, playPressed *bool, hasPinyin, blurPinyin bool) []string {
 	var buckets []string
 	if mode == models.ModeZhPinyinToTransl && hasPinyin && blurPinyin && pinyinSeen != nil {
 		buckets = append(buckets, BucketPinyinRevealOffered)
@@ -72,8 +68,7 @@ func HelpBuckets(mode string, pinyinSeen, playPressed *bool, hasPinyin, blurPiny
 	}
 	// On a voice-only card the sound is the question, so pressing play is
 	// not a help.
-	playShown := mode == models.ModeZhToTransl || mode == models.ModeZhPinyinToTransl ||
-		(mode == models.ModeVoiceToTransl && voiceUnavailable)
+	playShown := mode == models.ModeZhToTransl || mode == models.ModeZhPinyinToTransl
 	if playShown && playPressed != nil {
 		buckets = append(buckets, BucketPlayOffered)
 		if *playPressed {
