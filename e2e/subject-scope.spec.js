@@ -113,7 +113,13 @@ test.describe('Late responses – word sheet', () => {
 
   test('a lookup for the typed text does not write into the next word', async ({ page }) => {
     await registerUser(page);
-    await seed(page, '再见', '', ['bye']);
+    // The word must have no pinyin: a lookup writes only into an empty field.
+    // An edit removes it, also when the app fills the pinyin of a new word.
+    const id = await seed(page, '再见', '', ['bye']);
+    const edit = await page.request.put(`/api/words/${id}`, {
+      data: { zh_text: '再见', pinyin: '', translations: { en: ['bye'] }, tags: [] },
+    });
+    expect(edit.ok()).toBe(true);
     let lookups = 0;
     await page.route('**/api/pinyin', async route => {
       lookups++;
