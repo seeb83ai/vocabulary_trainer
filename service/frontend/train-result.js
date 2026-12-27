@@ -406,23 +406,22 @@ function renderWordAnswerResult(result, answer) {
 
         addBtn.onclick = async () => {
           addBtn.disabled = true;
+          const signal = cardSignal;
+          const card = currentCard;
+          const accept = { word_id: card.word_id, mode: card.mode, langs: selectedLangs, ...answerHelp };
           try {
             const lang = addLangs.length > 1 ? langSelect.value : defaultLang;
-            await apiFetch(`/api/words/${currentCard.word_id}/translations`, {
+            await apiFetch(`/api/words/${card.word_id}/translations`, {
               method: 'POST',
               body: JSON.stringify({ text: answer, lang }),
             });
             await apiFetch('/api/quiz/accept-correct', {
               method: 'POST',
-              body: JSON.stringify({
-                word_id: currentCard.word_id,
-                mode: currentCard.mode,
-                langs: selectedLangs,
-                ...answerHelp,
-              }),
+              body: JSON.stringify(accept),
             });
+            wrongStreaks.delete(cardStreakKey(card));
+            if (signal.aborted) return;
             addBtn.textContent = t('result.added');
-            wrongStreaks.delete(cardStreakKey(currentCard));
             loadNextCard(true);
           } catch (err) {
             addBtn.disabled = false;
@@ -445,7 +444,7 @@ function renderWordAnswerResult(result, answer) {
         hide('accept-correct-btn');
       }
 
-      loadDecomposition(result.zh_text, 'result-decompose', 'result-decompose-toggle', result.traditional);
+      loadDecomposition(result.zh_text, 'result-decompose', 'result-decompose-toggle', cardSignal, result.traditional);
       autoPlayResultAudio(currentCard, result);
 
       showWrongRetypeGate(result.zh_text, mergeTranslationMaps(result.translations, result.translations_extra), result.traditional);
@@ -556,11 +555,13 @@ function renderWordAnswerResult(result, answer) {
           // time: a second submit would render the correct screen twice.
           if (ev.target.dataset.busy) return;
           ev.target.dataset.busy = '1';
+          const signal = cardSignal;
           try {
             const accepted = await apiFetch('/api/quiz/accept-correct', {
               method: 'POST',
               body: JSON.stringify({ word_id: currentCard.word_id, mode: currentCard.mode, langs: selectedLangs, ...answerHelp }),
             });
+            if (signal.aborted) return;
             ambiguousUnresolved = null;
             wrongStreaks.delete(cardStreakKey(currentCard));
             hide('result-skip-today-row');
@@ -570,7 +571,7 @@ function renderWordAnswerResult(result, answer) {
             renderCorrect();
             renderStatusRow(accepted);
             hide('leech-box');
-            loadDecomposition(result.zh_text, 'result-decompose', 'result-decompose-toggle', result.traditional);
+            loadDecomposition(result.zh_text, 'result-decompose', 'result-decompose-toggle', cardSignal, result.traditional);
             autoPlayResultAudio(currentCard, result);
           } catch (err) {
             disambigFeedback.textContent = 'Error: ' + err.message;
@@ -607,7 +608,7 @@ function renderWordAnswerResult(result, answer) {
   // doesn't give away the answer (issue: "do not show character
   // breakdown on ambiguous screen").
   if (result.correct) {
-    loadDecomposition(result.zh_text, 'result-decompose', 'result-decompose-toggle', result.traditional);
+    loadDecomposition(result.zh_text, 'result-decompose', 'result-decompose-toggle', cardSignal, result.traditional);
   }
 
   // HMM mnemonic scene: folded disclosure on correct; hidden on wrong
@@ -923,7 +924,7 @@ function showComponentResult(resp) {
 
   hide('add-translation-row');
   hide('add-translation-lang-select');
-  loadDecomposition(currentCard.prompt, 'result-decompose', 'result-decompose-toggle');
+  loadDecomposition(currentCard.prompt, 'result-decompose', 'result-decompose-toggle', cardSignal);
   if (resp.tier) {
     renderTierChip($('bucket-info'), resp.tier, resp.prev_tier);
     show('bucket-info');
@@ -1023,14 +1024,15 @@ function traditionalBreakdownChars(zh, traditional) {
   return out;
 }
 
-async function loadDecomposition(zhText, containerId, toggleId, traditional) {
+async function loadDecomposition(zhText, containerId, toggleId, signal, traditional) {
   try {
-    const data = await apiFetch(`/api/hanzi/decompose?chars=${encodeURIComponent(zhText)}`);
+    const data = await apiFetch(`/api/hanzi/decompose?chars=${encodeURIComponent(zhText)}`, { signal });
     // Display only: no mark_new, so these components never start training.
     const tradChars = traditionalBreakdownChars(zhText, traditional);
     const tradData = tradChars.length
-      ? await apiFetch(`/api/hanzi/decompose?chars=${encodeURIComponent(tradChars.join(''))}`).catch(() => [])
+      ? await apiFetch(`/api/hanzi/decompose?chars=${encodeURIComponent(tradChars.join(''))}`, { signal }).catch(() => [])
       : [];
+    if (signal.aborted) return;
     if ((!data || data.length === 0) && (!tradData || tradData.length === 0)) return;
 
     show(containerId);
@@ -1051,15 +1053,15 @@ async function loadDecomposition(zhText, containerId, toggleId, traditional) {
   } catch (_) {}
 }
 
-async function loadNewWordBreakdown(zhText) {
+async function loadNewWordBreakdown(zhText, signal) {
   const container = $('new-word-breakdown');
   container.innerHTML = '';
   hide('new-word-breakdown');
   try {
     const langs = [userPrimaryLang, userSecondaryLang].filter(Boolean);
     const langsParam = langs.join(',');
-    const data = await apiFetch(`/api/hanzi/decompose?chars=${encodeURIComponent(zhText)}&mark_new=true&langs=${encodeURIComponent(langsParam)}`);
-    if (!data || data.length === 0) return;
+    const data = await apiFetch(`/api/hanzi/decompose?chars=${encodeURIComponent(zhText)}&mark_new=true&langs=${encodeURIComponent(langsParam)}`, { signal });
+    if (signal.aborted || !data || data.length === 0) return;
     // Collect all semantic components that have a definition in at least one requested lang.
     const comps = [];
     for (const charData of data) {

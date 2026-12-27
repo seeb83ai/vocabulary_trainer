@@ -299,7 +299,7 @@ individual rows in `schema_migrations` on first run after the upgrade.
 ### Frontend (`service/frontend/`)
 | Path | Purpose |
 |---|---|
-| `service/frontend/app.js` | `apiFetch` (15 s timeout, `timeoutMs` option, caller `signal`), request guards (`latestRequest`, `withBusyButton`, `timeoutSignal`, `isAbortError`, `isTimeoutError`), `escHtml`, DOM helpers (`$`, `show`, `hide`, `setText`), app shell (More sheet, fullscreen), UI-language sync (`changeUILang`, `syncUILang`), report-issue dialog (with the last client error from `recordClientError`), audio (`playAudio`, `playComponentAudio`, `stopAudio` — one clip at a time), tag groups (`tagGroupKey`, `groupTags`, `renderTagGroups`, ⓘ `.tag-help` pop) |
+| `service/frontend/app.js` | `apiFetch` (15 s timeout, `timeoutMs` option, caller `signal`), request guards (`latestRequest` — newest request wins, also the scope of one word, component or card: give its signal to each loader, `withBusyButton`, `timeoutSignal`, `isAbortError`, `isTimeoutError`), `escHtml`, DOM helpers (`$`, `show`, `hide`, `setText`), app shell (More sheet, fullscreen), UI-language sync (`changeUILang`, `syncUILang`), report-issue dialog (with the last client error from `recordClientError`), audio (`playAudio`, `playComponentAudio`, `stopAudio` — one clip at a time), tag groups (`tagGroupKey`, `groupTags`, `renderTagGroups`, ⓘ `.tag-help` pop) |
 | `service/frontend/i18n.js` | Internationalisation helpers |
 | `service/frontend/demo.js` | Landing-page demo quiz widget |
 | `service/frontend/intro-video.js` | Landing-page intro video: preview → dialog, landscape or portrait file from `service/frontend/landing/video/` |
@@ -313,7 +313,7 @@ individual rows in `schema_migrations` on first run after the upgrade.
 | `service/frontend/train-card.js` | Core load/show/submit quiz loop, page state, init |
 | `service/frontend/onboarding-wizard.js` | First-vocabulary-setup wizard on the Train empty state (HSK version → level → optional topics → pace/preferences, then import) and the shared-library picker ("Import my own list instead", with *Upload CSV* / *Import Anki deck*; `wizardFileLangs` picks the meaning languages of the file) |
 | `service/frontend/app.css` | Shared shell styles (self-hosted Plus Jakarta Sans / Noto Sans SC subset from `service/frontend/fonts/`) and wizard styles |
-| `service/frontend/vocab-list.js` | Word table/pagination/filters, `wordFilterParams` (query for the list and the download), page init |
+| `service/frontend/vocab-list.js` | Word table/pagination/filters, `wordFilterParams` (query for the list and the download), page init, sheet (`openVocabSheet`, `closeVocabSheet`) and `subjectSignal`, the scope of its open word or component (`endSubject`) |
 | `service/frontend/vocab-form.js` | Add/edit/delete word form, translate/pinyin lookup |
 | `service/frontend/vocab-tags.js` | Tag autocomplete for the edit form |
 | `service/frontend/import-lists.js` | Shared library-list import helpers (multi-select, HSK version quick start, import job polling and progress) for onboarding, the train page banner and Vocabulary → Import |
@@ -329,7 +329,7 @@ individual rows in `schema_migrations` on first run after the upgrade.
 | `service/frontend/pinyin.js` | Pinyin listening training state machine |
 | `service/frontend/mnemonics.js` | HMM mnemonics page logic |
 | `service/frontend/mismatches.js` | Mismatch review page logic |
-| `service/frontend/hmm-builder.js` | HMM scene builder component: `loadHMMBuilder(containerId, apiPath, opts)` for a word (`/api/words/{id}`) or a component (`/api/components/{char}`) |
+| `service/frontend/hmm-builder.js` | HMM scene builder component: `loadHMMBuilder(containerId, apiPath, opts)` for a word (`/api/words/{id}`) or a component (`/api/components/{char}`). `opts.signal` is the scope of the word or component |
 | `service/frontend/layout.html` | Shared nav/head template (copy into new pages) |
 
 ### CLI tools
@@ -379,6 +379,7 @@ individual rows in `schema_migrations` on first run after the upgrade.
 | `e2e/voice-to-zh.spec.js` | Browser tests: Voice → Chinese card, homophone screen with retype, status row after it, skip with "voice not available" asks the same word in the fallback mode (both voice modes), Settings range row |
 | `e2e/answer-buckets.spec.js` | Browser tests: answer and help buckets from pinyin seen/tapped and sound played/pressed, autoplay (and autoplay blocked by blurred pinyin), accept-correct removes the error |
 | `e2e/request-guards.spec.js` | Browser tests: one request per double tap (Train, Vocabulary Save, Add prop, demo), newest result wins after fast filter/search changes (Train, Vocabulary, Stats, Pinyin), settings saves kept in order, timeouts with a fake clock (toast, error card, slow-call timeout, registration) |
+| `e2e/subject-scope.spec.js` | Browser tests: a late response does not change another word, component or card (word form, component sheet, scene builder, Train breakdowns, answer and added translation), saves are not cancelled and keep their own values (issue #733) |
 | `e2e/sentences.spec.js` | Browser tests: Vocabulary → Generate sentences (tag selection, focus words and even coverage, pick and add with a `_s` tag, no-LLM hint, phone layout); LLM endpoint mocked |
 | `e2e/texts.spec.js` | Browser tests: Reading page — generate sheet and list states, failed text retry/delete, no-LLM hint and daily limit, reader subtitles (on/off/tap) and word popup, player (skip missing audio, slow speed), phone layout; `/api/texts` mocked |
 | `e2e/client-errors.spec.js` | Browser tests: a result screen that fails to draw shows the error and loads the next card; the report dialog offers the last error (message, failed API call or stack) |
