@@ -610,7 +610,7 @@ func (s *Store) CreateWord(ctx context.Context, userID int64, req models.CreateW
 
 	// The word, its progress and its components are saved together, so the word
 	// is never left half-created.
-	startTraining := req.StartTraining && !library
+	startTraining := req.StartTraining && userID != LibraryUserID
 	if startTraining {
 		dueDate, err := startProgress(ctx, tx, userID, zhID)
 		if err != nil {
