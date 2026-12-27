@@ -171,7 +171,7 @@ func (w *ImportWorker) runJob(ctx context.Context, job models.ImportJob) (err er
 			case "known":
 				err = w.store.SetWordKnown(ctx, job.UserID, id, true)
 			case "review":
-				err = w.store.AcknowledgeWord(ctx, job.UserID, id)
+				err = w.store.StartQuickReview(ctx, job.UserID, id)
 			}
 			if err != nil {
 				return fmt.Errorf("apply import mode: %w", err)

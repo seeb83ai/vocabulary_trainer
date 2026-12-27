@@ -4,11 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"log"
 	"sort"
 	"strconv"
 	"strings"
-	"time"
 	"unicode"
 	"vocabulary_trainer/models"
 	"vocabulary_trainer/sm2"
@@ -610,19 +608,15 @@ func (s *Store) CreateWord(ctx context.Context, userID int64, req models.CreateW
 		return 0, err
 	}
 
-	// When the caller requests immediate training, acknowledge the new word and
-	// initialise its component cards inside the same transaction so the word is
-	// never left half-created (e.g. acknowledged but missing component rows).
-	if req.StartTraining {
-		if _, err := tx.ExecContext(ctx,
-			`UPDATE sm2_progress
-			 SET total_attempts = CASE WHEN total_attempts = 0 THEN 1 ELSE total_attempts END,
-			     first_seen_at   = COALESCE(first_seen_at, CURRENT_TIMESTAMP),
-			     due_date = CURRENT_TIMESTAMP
-			 WHERE word_id = ?`, zhID); err != nil {
-			return 0, fmt.Errorf("acknowledge new word: %w", err)
+	// The word, its progress and its components are saved together, so the word
+	// is never left half-created.
+	startTraining := req.StartTraining && !library
+	if startTraining {
+		dueDate, err := startProgress(ctx, tx, userID, zhID)
+		if err != nil {
+			return 0, fmt.Errorf("start training: %w", err)
 		}
-		if err := initComponentsForWord(ctx, tx, userID, req.ZhText, time.Now()); err != nil {
+		if err := initComponentsForWord(ctx, tx, userID, req.ZhText, dueDate); err != nil {
 			return 0, fmt.Errorf("init components: %w", err)
 		}
 	}
@@ -631,19 +625,8 @@ func (s *Store) CreateWord(ctx context.Context, userID int64, req models.CreateW
 		return 0, err
 	}
 
-	// Sub-word creation writes its own new word(s) in their own transaction
-	// (it can't share this one — db.SetMaxOpenConns(1) means a second
-	// transaction on the same connection while this one is still open would
-	// deadlock), so it runs after commit, best-effort like component
-	// initialisation at the other two call sites (AcknowledgeWord/
-	// AcknowledgeRandomWords).
-	if req.StartTraining {
-		st, _ := s.GetUserSettings(ctx, userID)
-		if st == nil || st.AutoSubwords {
-			if err := s.CreateSubwordsForWord(ctx, userID, zhID, req.ZhText); err != nil {
-				log.Printf("CreateWord: CreateSubwordsForWord %q: %v", req.ZhText, err)
-			}
-		}
+	if startTraining {
+		s.addSubwords(ctx, userID, zhID, req.ZhText)
 	}
 
 	return zhID, nil
@@ -1138,8 +1121,7 @@ func (s *Store) nextUnseenCard(ctx context.Context, userID int64, tags []string)
 // filtering such a word out of the unseen-word candidates (which would drop
 // it from training forever, since the collision condition stays true once
 // the component is known), it is silently promoted to "seen" via
-// AcknowledgeWord, the same as AcknowledgeRandomWords does when skipping the
-// new-word introduction flow. It still enters the normal due-review rotation,
+// AcknowledgeWord. It still enters the normal due-review rotation,
 // it just never shows its own "new word" screen. Only words of the active
 // tags (tagFilter) are promoted, so training one tag never marks words of
 // another tag as seen.

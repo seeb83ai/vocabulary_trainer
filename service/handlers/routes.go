@@ -80,7 +80,6 @@ func (a API) Register(r chi.Router) {
 		r.Get("/quiz/langs", a.Quiz.Langs)
 		r.Post("/quiz/skip", a.Quiz.Skip)
 		r.Post("/quiz/acknowledge", a.Quiz.Acknowledge)
-		r.Post("/quiz/acknowledge-random", a.Quiz.AcknowledgeRandom)
 		r.Post("/quiz/advance", a.Quiz.Advance)
 		r.Get("/quiz/match-game", a.Quiz.MatchGame)
 		r.Post("/quiz/match-answer", a.Quiz.MatchAnswer)

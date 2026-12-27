@@ -197,7 +197,6 @@ func TestWrites_ChangeOnlyOwnData(t *testing.T) {
 
 		{"GET", "/api/quiz/next", nil},
 		{"POST", "/api/quiz/acknowledge", body{"word_id": id("word")}},
-		{"POST", "/api/quiz/acknowledge-random", body{"count": 1}},
 		{"POST", "/api/quiz/answer", body{"word_id": id("word"), "mode": "zh_to_transl", "answer": "wrong"}},
 		{"POST", "/api/quiz/accept-correct", body{"word_id": id("word"), "mode": "zh_to_transl"}},
 		{"POST", "/api/quiz/match-answer", body{"kind": "word", "zh_word_id": id("word"), "correct": false}},

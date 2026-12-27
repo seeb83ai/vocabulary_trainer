@@ -148,6 +148,10 @@ The app calculates the bonus as the minimum value needed to reach the target acc
 
 If you answer the same card wrong 3 times in a row in this session, the wrong-answer screen also shows **Skip for today** below the Next button. It defers the card by 1 day and goes to the next card. The wrong answers stay recorded. A correct answer (or *Accept as correct*) sets the count back to 0. The count is per card and starts again when you reload the page.
 
+**What a started word brings along.** A word enters training with *Got it*, with *Start training immediately* in the add or edit form or in **Generate sentences**, or with *Start training* in a CSV upload. In all these cases the app also adds the components of the word. If **Settings → Subwords** is on, it adds the sub-words too, as new words that wait for their own introduction.
+
+An import with *Quick review* is different on purpose. It starts the words but adds no components and no sub-words, because you say that you know these words already, and such an import can have thousands of them.
+
 ## Cycle mode
 
 The **Cycle** quiz mode rotates through a fixed sequence of quiz directions. By default, the position advances on every attempt, correct or wrong, so the counter is `total_attempts`. In Settings → Cycle Mode, you can switch to **advance on success only**. This mode uses `total_correct` as the counter instead, so the step stays the same until you answer correctly. A stricter **advance only if known** option uses a first-try-correct counter instead: the step only advances once you get the answer right on your *first* attempt for that encounter — a wrong guess before the correct answer keeps the step the same, even though the word is eventually marked correct.

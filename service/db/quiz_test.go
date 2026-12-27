@@ -396,85 +396,6 @@ func TestResetWordProgress_OtherUsersWordNotFound(t *testing.T) {
 	}
 }
 
-func TestAcknowledgeRandomWords(t *testing.T) {
-	s := openTestDB(t)
-	ctx := context.Background()
-
-	// Seed 5 unseen words for user 2.
-	for i := 0; i < 5; i++ {
-		req := models.CreateWordRequest{ZhText: string(rune('一' + i)), Translations: map[string][]string{"en": {"word"}}}
-		if _, err := s.CreateWord(ctx, 2, req); err != nil {
-			t.Fatalf("CreateWord: %v", err)
-		}
-	}
-
-	// Acknowledge 3 random words.
-	n, err := s.AcknowledgeRandomWords(ctx, 2, 3)
-	if err != nil {
-		t.Fatalf("AcknowledgeRandomWords: %v", err)
-	}
-	if n != 3 {
-		t.Errorf("want 3 acknowledged, got %d", n)
-	}
-
-	// due_today should now be 3.
-	due, _, _, err := s.GetStats(ctx, 2, nil, "")
-	if err != nil {
-		t.Fatalf("GetStats: %v", err)
-	}
-	if due != 3 {
-		t.Errorf("want due_today=3, got %d", due)
-	}
-
-	// Asking for more than available should cap at the remaining unseen count (2).
-	n2, err := s.AcknowledgeRandomWords(ctx, 2, 10)
-	if err != nil {
-		t.Fatalf("AcknowledgeRandomWords second call: %v", err)
-	}
-	if n2 != 2 {
-		t.Errorf("want 2 acknowledged (remaining unseen), got %d", n2)
-	}
-}
-
-func TestAcknowledgeRandomWords_InitComponents(t *testing.T) {
-	s := openTestDB(t)
-	ctx := context.Background()
-
-	// Seed a component that 你好's characters decompose into.
-	if err := s.SeedHanziDecompositionForTest(ctx, "你", "you"); err != nil {
-		t.Fatalf("seed decomp: %v", err)
-	}
-	// Seed a hanzi_decomposition row for 你 itself so InitComponentsForWord can find it.
-	// Also seed a decomposition entry for 你 pointing to 你 as its own component.
-	// Use InsertComponentProgressForTest indirectly by seeding the decomp table properly.
-	// The simpler approach: seed 好 as a component of 你 via the decomposition table.
-	// In practice InitComponentsForWord reads hanzi_decomposition.decomposition for each rune.
-	// For this test we seed 你 in hanzi_decomposition with definition so a component row is created.
-	// Since the decomposition column is NULL, InitComponentsForWord won't create component rows — that's fine.
-	// What matters is that AcknowledgeRandomWords doesn't error.
-	req := models.CreateWordRequest{ZhText: "你好", Translations: map[string][]string{"en": {"hello"}}}
-	if _, err := s.CreateWord(ctx, 2, req); err != nil {
-		t.Fatalf("CreateWord: %v", err)
-	}
-
-	n, err := s.AcknowledgeRandomWords(ctx, 2, 1)
-	if err != nil {
-		t.Fatalf("AcknowledgeRandomWords: %v", err)
-	}
-	if n != 1 {
-		t.Errorf("want 1 acknowledged, got %d", n)
-	}
-
-	// SM-2 progress should be updated.
-	due, _, _, err := s.GetStats(ctx, 2, nil, "")
-	if err != nil {
-		t.Fatalf("GetStats: %v", err)
-	}
-	if due != 1 {
-		t.Errorf("want due_today=1, got %d", due)
-	}
-}
-
 func TestSaveSM2PrevState_RoundTrips(t *testing.T) {
 	s := openTestDB(t)
 	ctx := context.Background()
@@ -597,57 +518,17 @@ func TestCyclePinMode_RoundTripsAndClears(t *testing.T) {
 	}
 }
 
-// TestAcknowledgeRandomWords_AtomicAndConsolidated covers issue 08:
-//   - 4.3: the duplicate first_seen_date column is gone; first_seen_at is the
-//     single source of truth and is set on acknowledgement.
-//   - 4.4: every selected word is acknowledged atomically (all get first_seen_at
-//   - total_attempts=1).
-func TestAcknowledgeRandomWords_AtomicAndConsolidated(t *testing.T) {
+// TestSM2Progress_HasNoFirstSeenDate covers issue 08 (4.3): the duplicate
+// first_seen_date column is gone, first_seen_at is the only one.
+func TestSM2Progress_HasNoFirstSeenDate(t *testing.T) {
 	s := openTestDB(t)
-	ctx := context.Background()
-
-	// 4.3: the consolidated schema no longer has first_seen_date on sm2_progress.
 	var cnt int
-	if err := s.db.QueryRowContext(ctx,
+	if err := s.db.QueryRow(
 		`SELECT COUNT(*) FROM pragma_table_info('sm2_progress') WHERE name = 'first_seen_date'`).Scan(&cnt); err != nil {
 		t.Fatalf("pragma: %v", err)
 	}
 	if cnt != 0 {
 		t.Fatalf("sm2_progress.first_seen_date should have been dropped, still present")
-	}
-
-	for i := 0; i < 4; i++ {
-		req := models.CreateWordRequest{ZhText: string(rune('甲' + i)), Translations: map[string][]string{"en": {"word"}}}
-		if _, err := s.CreateWord(ctx, 2, req); err != nil {
-			t.Fatalf("CreateWord: %v", err)
-		}
-	}
-
-	n, err := s.AcknowledgeRandomWords(ctx, 2, 4)
-	if err != nil {
-		t.Fatalf("AcknowledgeRandomWords: %v", err)
-	}
-	if n != 4 {
-		t.Fatalf("want 4 acknowledged, got %d", n)
-	}
-
-	// 4.4: all four rows acknowledged atomically — first_seen_at set, attempts=1.
-	var seen, attempts1 int
-	if err := s.db.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM sm2_progress p JOIN words w ON w.id = p.word_id
-		 WHERE w.user_id = 2 AND w.language = 'zh' AND p.first_seen_at IS NOT NULL`).Scan(&seen); err != nil {
-		t.Fatalf("count seen: %v", err)
-	}
-	if seen != 4 {
-		t.Errorf("want 4 words with first_seen_at set, got %d", seen)
-	}
-	if err := s.db.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM sm2_progress p JOIN words w ON w.id = p.word_id
-		 WHERE w.user_id = 2 AND w.language = 'zh' AND p.total_attempts = 1`).Scan(&attempts1); err != nil {
-		t.Fatalf("count attempts: %v", err)
-	}
-	if attempts1 != 4 {
-		t.Errorf("want 4 words with total_attempts=1, got %d", attempts1)
 	}
 }
 

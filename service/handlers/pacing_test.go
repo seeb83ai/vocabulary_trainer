@@ -45,17 +45,23 @@ func resetNewCap(t *testing.T, r http.Handler) {
 func TestCapReset_IsPerUser(t *testing.T) {
 	s := openTestDB(t)
 	a, b := newLearner(t, s), newLearner(t, s)
+	var wordsOfA []int64
 	for _, id := range []int64{a, b} {
 		setPacing(t, s, id, func(st *models.UserSettings) { st.MaxNewWordsPerDay = 2 })
 		for _, zh := range []string{"一", "二", "三", "四", "五", "六"} {
-			seedWordForUser(t, s, id, zh, "", []string{zh + "-en"})
+			wordID := seedWordForUser(t, s, id, zh, "", []string{zh + "-en"})
+			if id == a {
+				wordsOfA = append(wordsOfA, wordID)
+			}
 		}
 	}
 	routers := pacingRouters(s, a, b)
 	ra, rb := routers[0], routers[1]
 	// A uses the cap of 2.
-	if rec := do(t, ra, "POST", "/api/quiz/acknowledge-random", map[string]any{"count": 2}); rec.Code != http.StatusOK {
-		t.Fatalf("acknowledge-random: %d %s", rec.Code, rec.Body)
+	for _, wordID := range wordsOfA[:2] {
+		if err := s.AcknowledgeWord(context.Background(), a, wordID); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	check := func(step string, wantA, wantB float64) {
@@ -72,14 +78,6 @@ func TestCapReset_IsPerUser(t *testing.T) {
 	check("A resets the cap", 2, 2)
 	resetNewCap(t, rb)
 	check("B resets the cap", 2, 2)
-
-	// The onboarding endpoint uses the same cap.
-	rec := do(t, rb, "POST", "/api/quiz/acknowledge-random", map[string]any{"count": 6})
-	var resp map[string]int
-	decodeJSON(t, rec, &resp)
-	if resp["acknowledged"] != 2 {
-		t.Errorf("B acknowledge-random: want 2, got %d", resp["acknowledged"])
-	}
 }
 
 // setPacing stores user settings with all gates and the cooldown off, changed
