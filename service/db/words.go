@@ -527,9 +527,16 @@ func (s *Store) GetWordByID(ctx context.Context, userID, id int64) (*models.Word
 	return &wd, nil
 }
 
-// CreateWord creates (or reuses) the zh word + en words and links them.
-// Returns the zh word ID.
+// CreateWord creates the zh word with its translations and tags, or adds them
+// to the user's word with the same text. Returns the zh word ID. The words of
+// a learner come through a WordIntake.
 func (s *Store) CreateWord(ctx context.Context, userID int64, req models.CreateWordRequest) (int64, error) {
+	return s.saveWord(ctx, userID, req, IntakeOptions{})
+}
+
+// saveWord creates the word or updates the user's word with the same text (see
+// IntakeOptions), and starts its training on request.
+func (s *Store) saveWord(ctx context.Context, userID int64, req models.CreateWordRequest, opts IntakeOptions) (int64, error) {
 	// A learner's word that is in the dictionaries becomes a library
 	// reference (ADR-0005). This runs before the transaction: with one
 	// connection, a second transaction would deadlock.
@@ -550,63 +557,8 @@ func (s *Store) CreateWord(ctx context.Context, userID int64, req models.CreateW
 	}
 	defer tx.Rollback()
 
-	// Library words are never quizzed, so they get no progress rows.
-	library := userID == LibraryUserID
-	zhID, err := upsertWord(ctx, tx, req.ZhText, "zh", &req.Pinyin, userID)
+	zhID, err := s.writeWord(ctx, tx, userID, libraryID, req, opts)
 	if err != nil {
-		return 0, err
-	}
-	if !library {
-		if err := initSM2(ctx, tx, zhID); err != nil {
-			return 0, err
-		}
-	}
-
-	refLibraryID, err := s.linkReference(ctx, tx, userID, zhID, libraryID)
-	if err != nil {
-		return 0, err
-	}
-	for lang, texts := range req.Translations {
-		if refLibraryID != 0 {
-			break
-		}
-		for i, text := range texts {
-			text = strings.TrimSpace(text)
-			if text == "" {
-				continue
-			}
-			transID, err := upsertWord(ctx, tx, text, lang, nil, userID)
-			if err != nil {
-				return 0, err
-			}
-			if !library {
-				if err := initSM2(ctx, tx, transID); err != nil {
-					return 0, err
-				}
-			}
-			source := sourceAt(req.TranslationSources[lang], i)
-			if err := linkTranslation(ctx, tx, transID, zhID, lang, text, source); err != nil {
-				return 0, fmt.Errorf("link %s translation: %w", lang, err)
-			}
-		}
-	}
-
-	if refLibraryID != 0 {
-		if err := setReferenceGlosses(ctx, tx, userID, zhID, refLibraryID, req.Translations, req.TranslationSources); err != nil {
-			return 0, err
-		}
-	}
-	if req.Traditional != "" {
-		if err := setTraditional(ctx, tx, zhID, refLibraryID, req.Traditional); err != nil {
-			return 0, err
-		}
-	} else if refLibraryID == 0 && !library {
-		if err := fillOwnTraditional(ctx, tx, []int64{zhID}); err != nil {
-			return 0, err
-		}
-	}
-
-	if err := setWordTags(ctx, tx, zhID, req.Tags); err != nil {
 		return 0, err
 	}
 
@@ -740,24 +692,8 @@ func (s *Store) UpdateWord(ctx context.Context, userID int64, id int64, req mode
 		return fmt.Errorf("delete translations: %w", err)
 	}
 
-	for lang, texts := range req.Translations {
-		for i, text := range texts {
-			text = strings.TrimSpace(text)
-			if text == "" {
-				continue
-			}
-			transID, err := upsertWord(ctx, tx, text, lang, nil, userID)
-			if err != nil {
-				return err
-			}
-			if err := initSM2(ctx, tx, transID); err != nil {
-				return err
-			}
-			source := sourceAt(req.TranslationSources[lang], i)
-			if err := linkTranslation(ctx, tx, transID, id, lang, text, source); err != nil {
-				return fmt.Errorf("link %s translation: %w", lang, err)
-			}
-		}
+	if err := linkOwnGlosses(ctx, tx, userID, id, req.Translations, req.TranslationSources); err != nil {
+		return err
 	}
 
 	if err := setWordTags(ctx, tx, id, req.Tags); err != nil {
@@ -772,7 +708,11 @@ func (s *Store) UpdateWord(ctx context.Context, userID int64, id int64, req mode
 
 // AddTranslation appends a single translation word in the given language for the given zh word ID.
 // If the translation word already exists it is reused; if the link already exists it is a no-op.
+// A text over the limit returns an InvalidWordError.
 func (s *Store) AddTranslation(ctx context.Context, userID int64, zhID int64, lang, text string) error {
+	if err := checkGloss(text); err != nil {
+		return err
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin tx: %w", err)
@@ -788,39 +728,8 @@ func (s *Store) AddTranslation(ctx context.Context, userID int64, zhID int64, la
 	if err != nil {
 		return fmt.Errorf("check word: %w", err)
 	}
-	if libraryID.Valid {
-		texts, sources, err := referenceGlosses(ctx, tx, zhID)
-		if err != nil {
-			return err
-		}
-		// Adding a library gloss the learner had deleted restores it.
-		library, err := visibleLibraryGlosses(ctx, tx, userID, libraryID.Int64)
-		if err != nil {
-			return err
-		}
-		source := "user"
-		if _, ok := library[wordKey{strings.TrimSpace(text), lang}]; ok {
-			source = "cedict"
-		}
-		texts[lang] = append(texts[lang], text)
-		sources[lang] = append(sources[lang], source)
-		if err := setReferenceGlosses(ctx, tx, userID, zhID, libraryID.Int64, texts, sources); err != nil {
-			return err
-		}
-		return tx.Commit()
-	}
-
-	transID, err := upsertWord(ctx, tx, text, lang, nil, userID)
-	if err != nil {
+	if err := addGlosses(ctx, tx, userID, zhID, libraryID.Int64, map[string][]string{lang: {text}}, nil); err != nil {
 		return err
-	}
-	if err := initSM2(ctx, tx, transID); err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx,
-		`INSERT OR IGNORE INTO translations (translation_word_id, zh_word_id) VALUES (?, ?)`,
-		transID, zhID); err != nil {
-		return fmt.Errorf("link translation: %w", err)
 	}
 	return tx.Commit()
 }

@@ -102,7 +102,9 @@ test.describe('CSV upload: file size', () => {
   test('a CSV file larger than 1 MB is imported', async ({ page }) => {
     const rows = ['chinese,pinyin,en'];
     for (let i = 0; i < 200; i++) {
-      rows.push(`${String.fromCharCode(0x4E00 + i)}词,cí,${'long meaning '.repeat(580)}${i}`);
+      // Many translations per cell: one translation has at most 500 characters.
+      const cell = Array.from({ length: 16 }, (_, j) => `${'long meaning '.repeat(36)}${i}-${j}`).join(';');
+      rows.push(`${String.fromCharCode(0x4E00 + i)}词,cí,${cell}`);
     }
     const csv = rows.join('\n') + '\n';
     expect(Buffer.byteLength(csv)).toBeGreaterThan(1.4 * (1 << 20));

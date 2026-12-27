@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"html"
-	"log"
 	"net/http"
 	"regexp"
 	"slices"
@@ -474,15 +473,12 @@ type ankiImportWord struct {
 
 type ankiImportRequest struct {
 	Tags []string `json:"tags"`
-	// Existing words: "add" (default) keeps their translations and adds
-	// the new ones; "replace" replaces translations and pinyin. Both keep
-	// the word's tags and add the import tags.
+	// Existing words: "add" (default) keeps their translations and adds the
+	// new ones; "replace" replaces the pinyin and the translations of the
+	// languages that the word has here (see db.IntakeOptions).
 	Existing string           `json:"existing"`
 	Words    []ankiImportWord `json:"words"`
 }
-
-// maxWordTags bounds the tags of one imported word, as the CSV upload does.
-const maxWordTags = 20
 
 // Import adds the words the learner checked in the review list.
 func (h *AnkiHandler) Import(w http.ResponseWriter, r *http.Request) {
@@ -518,7 +514,7 @@ func (h *AnkiHandler) Import(w http.ResponseWriter, r *http.Request) {
 
 	ctx := r.Context()
 	userID := UserIDFromContext(ctx)
-	existing, err := h.Store.ZhWordTextsByMatchKey(ctx, userID)
+	intake, err := h.Store.NewWordIntake(ctx, userID, db.IntakeOptions{Replace: req.Existing == "replace", ClearReview: true, ToPinyin: toPinyin})
 	if err != nil {
 		internalError(w, err)
 		return
@@ -526,56 +522,33 @@ func (h *AnkiHandler) Import(w http.ResponseWriter, r *http.Request) {
 	imported, updated, skipped := 0, 0, 0
 	var ttsTasks []ttsTask
 	for _, word := range req.Words {
-		zhText := strings.TrimSpace(word.Chinese)
-		translations, sources := cleanImportTranslations(word.Translations)
-		if zhText == "" || len(translations) == 0 {
-			skipped++
-			continue
-		}
-		zhText, traditional := canonicalZhText(ctx, h.Store, existing, zhText)
+		zhText, traditional := simplifiedZhText(ctx, h.Store, word.Chinese)
 		if t := strings.TrimSpace(word.Traditional); t != "" {
 			traditional = t
-		}
-		pinyin := strings.TrimSpace(word.Pinyin)
-		if pinyin == "" {
-			pinyin = toPinyin(zhText)
 		}
 		wordTags := append([]string(nil), tags...)
 		for _, t := range word.Tags {
 			t = strings.TrimSpace(t)
-			if t != "" && utf8.RuneCountInString(t) <= 50 && len(wordTags) < maxWordTags && !slices.Contains(wordTags, t) {
+			if t != "" && utf8.RuneCountInString(t) <= db.MaxTagRunes && len(wordTags) < db.MaxWordTags && !slices.Contains(wordTags, t) {
 				wordTags = append(wordTags, t)
 			}
 		}
 
-		exists, err := h.Store.IsZhWordForUser(ctx, userID, zhText)
+		saved, err := intake.Save(ctx, models.CreateWordRequest{
+			ZhText: zhText, Pinyin: word.Pinyin, Traditional: traditional,
+			Translations: lowerLangs(word.Translations), Tags: wordTags,
+		})
 		if err != nil {
-			log.Printf("anki import IsZhWordForUser %q: %v", zhText, err)
+			logSaveError("anki import", zhText, err)
 			skipped++
 			continue
 		}
-		if !exists {
-			id, err := h.Store.CreateWord(ctx, userID, models.CreateWordRequest{
-				ZhText: zhText, Pinyin: pinyin, Traditional: traditional,
-				Translations: translations, TranslationSources: sources, Tags: wordTags,
-			})
-			if err != nil {
-				log.Printf("anki import CreateWord %q: %v", zhText, err)
-				skipped++
-				continue
-			}
-			ttsTasks = append(ttsTasks, ttsTask{id: id, text: zhText})
+		ttsTasks = append(ttsTasks, ttsTask{id: saved.ID, text: saved.ZhText, regen: !saved.Created})
+		if saved.Created {
 			imported++
-			continue
+		} else {
+			updated++
 		}
-		id, err := h.updateImportedWord(ctx, userID, zhText, req.Existing, pinyin, traditional, translations, sources, wordTags)
-		if err != nil {
-			log.Printf("anki import update %q: %v", zhText, err)
-			skipped++
-			continue
-		}
-		ttsTasks = append(ttsTasks, ttsTask{id: id, text: zhText, regen: true})
-		updated++
 	}
 	runTTSTasks(h.Audio, ttsTasks)
 	writeJSON(w, http.StatusOK, map[string]int{
@@ -584,53 +557,6 @@ func (h *AnkiHandler) Import(w http.ResponseWriter, r *http.Request) {
 		"total":    imported + updated,
 		"skipped":  skipped,
 	})
-}
-
-// updateImportedWord updates a word the learner has (see
-// ankiImportRequest.Existing) and returns its id.
-func (h *AnkiHandler) updateImportedWord(ctx context.Context, userID int64, zhText, mode, pinyin, traditional string, translations, sources map[string][]string, tags []string) (int64, error) {
-	id, err := h.Store.GetWordIDByZhText(ctx, userID, zhText)
-	if err != nil {
-		return 0, err
-	}
-	cur, err := h.Store.GetWordByID(ctx, userID, id)
-	if err != nil {
-		return 0, err
-	}
-	allTags := append([]string(nil), cur.Tags...)
-	for _, t := range tags {
-		if !slices.Contains(allTags, t) {
-			allTags = append(allTags, t)
-		}
-	}
-	req := models.UpdateWordRequest{ZhText: cur.ZhText, Pinyin: pinyin, Tags: allTags,
-		Translations: translations, TranslationSources: sources}
-	if mode == "replace" {
-		if traditional != "" {
-			req.Traditional = &traditional
-		}
-		return id, h.Store.UpdateWord(ctx, userID, id, req)
-	}
-	if cur.Pinyin != nil && *cur.Pinyin != "" {
-		req.Pinyin = *cur.Pinyin
-	}
-	req.Translations, req.TranslationSources = map[string][]string{}, map[string][]string{}
-	for lang, texts := range cur.Translations {
-		req.Translations[lang] = append([]string(nil), texts...)
-		req.TranslationSources[lang] = append([]string(nil), cur.TranslationSources[lang]...)
-		for len(req.TranslationSources[lang]) < len(texts) {
-			req.TranslationSources[lang] = append(req.TranslationSources[lang], "user")
-		}
-	}
-	for lang, texts := range translations {
-		for _, text := range texts {
-			if !slices.ContainsFunc(req.Translations[lang], func(t string) bool { return strings.EqualFold(t, text) }) {
-				req.Translations[lang] = append(req.Translations[lang], text)
-				req.TranslationSources[lang] = append(req.TranslationSources[lang], "user")
-			}
-		}
-	}
-	return id, h.Store.UpdateWord(ctx, userID, id, req)
 }
 
 // cleanImportTags trims tags, drops empty ones and duplicates, and returns
@@ -642,31 +568,24 @@ func cleanImportTags(raw []string) ([]string, string) {
 		if t == "" || slices.Contains(tags, t) {
 			continue
 		}
-		if utf8.RuneCountInString(t) > 50 {
+		if utf8.RuneCountInString(t) > db.MaxTagRunes {
 			return nil, "tag too long (max 50 characters)"
 		}
 		tags = append(tags, t)
 	}
-	if len(tags) > maxWordTags {
+	if len(tags) > db.MaxWordTags {
 		return nil, "too many tags (max 20)"
 	}
 	return tags, ""
 }
 
-// cleanImportTranslations trims the translations, drops empty ones and
-// duplicates, and marks them as the learner's own (source user).
-func cleanImportTranslations(raw map[string][]string) (map[string][]string, map[string][]string) {
-	translations, sources := map[string][]string{}, map[string][]string{}
-	for lang, texts := range raw {
-		lang = strings.ToLower(strings.TrimSpace(lang))
-		for _, text := range texts {
-			text = strings.TrimSpace(text)
-			if lang == "" || text == "" || slices.Contains(translations[lang], text) {
-				continue
-			}
-			translations[lang] = append(translations[lang], text)
-			sources[lang] = append(sources[lang], "user")
+// lowerLangs writes the language codes in lower case and drops an empty one.
+func lowerLangs(translations map[string][]string) map[string][]string {
+	out := map[string][]string{}
+	for lang, texts := range translations {
+		if lang = strings.ToLower(strings.TrimSpace(lang)); lang != "" {
+			out[lang] = append(out[lang], texts...)
 		}
 	}
-	return translations, sources
+	return out
 }

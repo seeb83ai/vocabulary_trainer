@@ -11,7 +11,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"unicode/utf8"
 	"vocabulary_trainer/db"
 	"vocabulary_trainer/models"
 )
@@ -62,29 +61,13 @@ func (h *UploadCSVHandler) UploadCSV(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Parse and validate tags (required).
-	rawTags := strings.TrimSpace(r.FormValue("tags"))
-	if rawTags == "" {
-		writeError(w, http.StatusBadRequest, "tags is required")
+	tags, msg := cleanImportTags(strings.Split(r.FormValue("tags"), ","))
+	if msg != "" {
+		writeError(w, http.StatusBadRequest, msg)
 		return
-	}
-	var tags []string
-	for _, t := range strings.Split(rawTags, ",") {
-		t = strings.TrimSpace(t)
-		if t == "" {
-			continue
-		}
-		if utf8.RuneCountInString(t) > 50 {
-			writeError(w, http.StatusBadRequest, "tag too long (max 50 characters)")
-			return
-		}
-		tags = append(tags, t)
 	}
 	if len(tags) == 0 {
 		writeError(w, http.StatusBadRequest, "tags is required")
-		return
-	}
-	if len(tags) > 20 {
-		writeError(w, http.StatusBadRequest, "too many tags (max 20)")
 		return
 	}
 
@@ -183,9 +166,7 @@ func (h *UploadCSVHandler) UploadCSV(w http.ResponseWriter, r *http.Request) {
 	var updatedIDs []int64
 	var ttsTasks []ttsTask
 	skipped := 0
-	// A variant of a word the learner has (花（动词） for 花 (动词)) updates
-	// that word and keeps its spelling (issue #631).
-	existing, err := h.Store.ZhWordTextsByMatchKey(ctx, userID)
+	intake, err := h.Store.NewWordIntake(ctx, userID, db.IntakeOptions{Replace: true, ClearReview: true, ToPinyin: toPinyin})
 	if err != nil {
 		internalError(w, err)
 		return
@@ -196,18 +177,10 @@ func (h *UploadCSVHandler) UploadCSV(w http.ResponseWriter, r *http.Request) {
 			skipped++
 			continue
 		}
-		zhText := strings.TrimSpace(row[0])
 		pinyin := ""
-		if hasPinyin && len(row) > 1 {
-			pinyin = strings.TrimSpace(row[1])
-		} else if !hasPinyin {
-			pinyin = toPinyin(zhText)
+		if hasPinyin {
+			pinyin = row[1]
 		}
-		if zhText == "" {
-			skipped++
-			continue
-		}
-		zhText, traditional := canonicalZhText(ctx, h.Store, existing, zhText)
 
 		rowSource := defaultSource
 		if sourceIdx >= 0 && sourceIdx < len(row) {
@@ -234,68 +207,28 @@ func (h *UploadCSVHandler) UploadCSV(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
-		totalTr := 0
-		for _, v := range translations {
-			totalTr += len(v)
-		}
-		if totalTr == 0 {
-			skipped++
-			continue
-		}
 
-		req := models.CreateWordRequest{
+		zhText, traditional := simplifiedZhText(ctx, h.Store, row[0])
+		word, err := intake.Save(ctx, models.CreateWordRequest{
 			ZhText:             zhText,
 			Pinyin:             pinyin,
 			Translations:       translations,
 			TranslationSources: sources,
 			Tags:               tags,
 			Traditional:        traditional,
-		}
-
-		exists, err := h.Store.IsZhWordForUser(ctx, userID, zhText)
+		})
 		if err != nil {
-			log.Printf("upload-csv IsZhWordForUser %q: %v", zhText, err)
+			logSaveError("upload-csv", zhText, err)
 			skipped++
 			continue
 		}
-
-		if !exists {
-			id, err := h.Store.CreateWord(ctx, userID, req)
-			if err != nil {
-				log.Printf("upload-csv CreateWord %q: %v", zhText, err)
-				skipped++
-				continue
-			}
-			if h.Audio != nil {
-				ttsTasks = append(ttsTasks, ttsTask{id: id, text: zhText})
-			}
-			importedIDs = append(importedIDs, id)
+		if h.Audio != nil {
+			ttsTasks = append(ttsTasks, ttsTask{id: word.ID, text: word.ZhText, regen: !word.Created})
+		}
+		if word.Created {
+			importedIDs = append(importedIDs, word.ID)
 		} else {
-			id, err := h.Store.GetWordIDByZhText(ctx, userID, zhText)
-			if err != nil || id == 0 {
-				log.Printf("upload-csv GetWordIDByZhText %q: %v", zhText, err)
-				skipped++
-				continue
-			}
-			updateReq := models.UpdateWordRequest{
-				ZhText:             req.ZhText,
-				Pinyin:             req.Pinyin,
-				Translations:       req.Translations,
-				TranslationSources: req.TranslationSources,
-				Tags:               req.Tags,
-			}
-			if traditional != "" {
-				updateReq.Traditional = &traditional
-			}
-			if err := h.Store.UpdateWord(ctx, userID, id, updateReq); err != nil {
-				log.Printf("upload-csv UpdateWord %q: %v", zhText, err)
-				skipped++
-				continue
-			}
-			if h.Audio != nil {
-				ttsTasks = append(ttsTasks, ttsTask{id: id, text: zhText, regen: true})
-			}
-			updatedIDs = append(updatedIDs, id)
+			updatedIDs = append(updatedIDs, word.ID)
 		}
 	}
 
@@ -328,24 +261,28 @@ func (h *UploadCSVHandler) UploadCSV(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// canonicalZhText returns the text an imported word is stored under: a word
+// simplifiedZhText returns the text an imported word is stored under: a word
 // in traditional characters becomes the simplified word, with the input as
-// its traditional form, and a variant of a word the learner has (花（动词）
-// for 花 (动词)) takes that word's spelling (issue #631). existing maps
-// match keys to texts and gets the new word.
-func canonicalZhText(ctx context.Context, store *db.Store, existing map[string]string, zhText string) (string, string) {
-	traditional := ""
-	if simp, trad, err := store.ChineseForms(ctx, zhText); err != nil {
+// its traditional form.
+func simplifiedZhText(ctx context.Context, store *db.Store, zhText string) (string, string) {
+	simp, trad, err := store.ChineseForms(ctx, zhText)
+	if err != nil {
 		log.Printf("import ChineseForms %q: %v", zhText, err)
-	} else if simp != zhText {
-		zhText, traditional = simp, trad
+		return zhText, ""
 	}
-	if text, ok := existing[db.ZhMatchKey(zhText)]; ok {
-		zhText = text
-	} else {
-		existing[db.ZhMatchKey(zhText)] = zhText
+	if simp == strings.TrimSpace(zhText) {
+		trad = ""
 	}
-	return zhText, traditional
+	return simp, trad
+}
+
+// logSaveError logs why an import skips a word, except when the word itself
+// is not valid.
+func logSaveError(source, zhText string, err error) {
+	var invalid db.InvalidWordError
+	if !errors.As(err, &invalid) {
+		log.Printf("%s: save %q: %v", source, zhText, err)
+	}
 }
 
 // ttsTask records a deferred TTS (re)generation to run in a bounded pool.

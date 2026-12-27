@@ -379,6 +379,19 @@ func TestWordsAddTranslation_EmptyText(t *testing.T) {
 	}
 }
 
+func TestWordsAddTranslation_TooLong(t *testing.T) {
+	s := openTestDB(t)
+	id := seedWord(t, s, "你好", "", []string{"hello"})
+	rec := do(t, newRouter(s), "POST", fmt.Sprintf("/api/words/%d/translations", id),
+		map[string]string{"text": strings.Repeat("x", 501), "lang": "en"})
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "translation too long (max 500 characters)") {
+		t.Errorf("want 400 with the limit, got %d: %s", rec.Code, rec.Body)
+	}
+	if w := wordByText(t, s, "你好"); len(w.Translations["en"]) != 1 {
+		t.Errorf("en = %v, want only hello", w.Translations["en"])
+	}
+}
+
 func TestWordsAddTranslation_NotFound(t *testing.T) {
 	r := newRouter(openTestDB(t))
 	rec := do(t, r, "POST", "/api/words/9999/translations",
