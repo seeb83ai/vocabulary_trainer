@@ -64,9 +64,9 @@ All routes are registered in `service/handlers/routes.go`. `go test` checks that
 | `GET` | `/api/words/{id}/library-diff` | What a reset to the library changes on a library word: `remove` and `restore` (translations per language) `pinyin` and `traditional` (`mine`, `library`; only when they differ). Empty for your own words |
 | `POST` | `/api/words/{id}/reset-library` | Reset a library word to the library version (removes your added and deleted translations, takes the library pinyin and traditional form; progress and tags stay). Returns the word, `404` if it is not a library word |
 | `POST` | `/api/words/{id}/known` | Mark a word as known (`{"known": true}`) so it is never a quiz prompt, or return it to training (`{"known": false}`) |
-| `GET` | `/api/audio/{id}` | Serve cached MP3 for a Chinese word (generated on demand) |
-| `GET` | `/api/audio/component/{char}` | Serve cached MP3 for a single component character (generated on demand); files stored as `c_{hex}.mp3` |
-| `GET` | `/api/audio/text` | Serve cached MP3 for Chinese text (`zh` query param) that is not a word, for example a wrong typed answer (generated on demand). The text must have only Chinese characters and sentence punctuation, and a maximum of 40 characters, else `400`. Files stored as `t_{sha256}.mp3` |
+| `GET` | `/api/audio/{id}` | Serve cached MP3 for the text of a Chinese word (generated on demand). The client must check the `ETag` before it plays a stored copy, because the text of a word can change. This applies to all `/api/audio` endpoints |
+| `GET` | `/api/audio/component/{char}` | Serve cached MP3 for a single component character (generated on demand). A radical has the audio of its full character (扌 → 手) |
+| `GET` | `/api/audio/text` | Serve cached MP3 for Chinese text (`zh` query param) that is not a word, for example a wrong typed answer (generated on demand). The text must have only Chinese characters and sentence punctuation, and a maximum of 40 characters, else `400` |
 | `GET` | `/api/hmm/breakdown` | Hanzi Movie Method breakdown (actor/location/room/props) for a word |
 | `GET` | `/api/tags` | List all tag names (alphabetically) |
 | `GET` | `/api/tags/details` | List your tags with your description (without one, the description of the library list). `library` is `true` for the shared library user, and only then `importable` has a meaning |

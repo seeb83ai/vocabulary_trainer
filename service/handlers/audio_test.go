@@ -2,6 +2,8 @@ package handlers_test
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -9,15 +11,63 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
+	"vocabulary_trainer/db"
 	"vocabulary_trainer/handlers"
+	"vocabulary_trainer/models"
 )
 
 func newAudioRouter(audioH *handlers.AudioHandler, userID int64) http.Handler {
 	api := newTestAPI(audioH.Store)
 	api.Audio = audioH
 	return newAPIRouter(api, handlers.WithUserID(userID))
+}
+
+// speechFile is the cached MP3 of a text.
+func speechFile(dir, text string) string {
+	return filepath.Join(dir, fmt.Sprintf("t_%x.mp3", sha256.Sum256([]byte(text))))
+}
+
+func seedSpeech(t *testing.T, dir, text, audio string) {
+	t.Helper()
+	if err := os.WriteFile(speechFile(dir, text), []byte(audio), 0644); err != nil {
+		t.Fatalf("seed mp3: %v", err)
+	}
+}
+
+// newSpeechHandler returns an audio handler with a fake speech service. The
+// audio of a text is "mp3:<text>".
+func newSpeechHandler(t *testing.T, s *db.Store) (*handlers.AudioHandler, *fakeTTS) {
+	t.Helper()
+	tts := &fakeTTS{}
+	return &handlers.AudioHandler{Store: s, AudioDir: t.TempDir(), Synth: tts.synth}, tts
+}
+
+func getAudio(audioH *handlers.AudioHandler, userID int64, path string, header ...string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(http.MethodGet, path, nil)
+	for i := 0; i < len(header); i += 2 {
+		req.Header.Set(header[i], header[i+1])
+	}
+	rec := httptest.NewRecorder()
+	newAudioRouter(audioH, userID).ServeHTTP(rec, req)
+	return rec
+}
+
+func dirNames(t *testing.T, dir string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := []string{}
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	return names
 }
 
 // TestAudio_NotImmutable verifies that the audio handler does NOT mark
@@ -30,9 +80,7 @@ func TestAudio_NotImmutable(t *testing.T) {
 
 	tmpDir := t.TempDir()
 	audioH := &handlers.AudioHandler{Store: s, AudioDir: tmpDir}
-	if err := os.WriteFile(tmpDir+"/"+fmt.Sprint(id)+".mp3", []byte("fake-mp3"), 0644); err != nil {
-		t.Fatalf("seed mp3: %v", err)
-	}
+	seedSpeech(t, tmpDir, "你好", "fake-mp3")
 
 	r := newAudioRouter(audioH, 2)
 
@@ -56,7 +104,7 @@ func TestAudio_NotImmutable(t *testing.T) {
 }
 
 // TestServeAudio_OtherUserForbidden verifies that the cached-audio path enforces
-// word ownership: a user must not be able to fetch a cached <id>.mp3 for a word
+// word ownership: a user must not be able to fetch the cached audio of a word
 // they do not own (IDOR). The ownership check must run BEFORE serving the file.
 func TestServeAudio_OtherUserForbidden(t *testing.T) {
 	s := openTestDB(t)
@@ -66,9 +114,7 @@ func TestServeAudio_OtherUserForbidden(t *testing.T) {
 	tmpDir := t.TempDir()
 	audioH := &handlers.AudioHandler{Store: s, AudioDir: tmpDir}
 	// Pre-seed a cached MP3 so the lazy-generation branch is skipped.
-	if err := os.WriteFile(tmpDir+"/"+fmt.Sprint(id)+".mp3", []byte("fake-mp3"), 0644); err != nil {
-		t.Fatalf("seed mp3: %v", err)
-	}
+	seedSpeech(t, tmpDir, "你好", "fake-mp3")
 
 	r := newAudioRouter(audioH, 999) // a different user
 
@@ -144,12 +190,7 @@ func TestServeComponentAudio_ServesPreCachedFile(t *testing.T) {
 	tmpDir := t.TempDir()
 	audioH := &handlers.AudioHandler{Store: openTestDB(t), AudioDir: tmpDir}
 
-	// Pre-seed the cached file using the expected c_{hex}.mp3 naming pattern.
-	// 木 = U+6728
-	cachedPath := filepath.Join(tmpDir, "c_6728.mp3")
-	if err := os.WriteFile(cachedPath, []byte("fake-mp3-wood"), 0644); err != nil {
-		t.Fatalf("seed mp3: %v", err)
-	}
+	seedSpeech(t, tmpDir, "木", "fake-mp3-wood")
 
 	r := newAudioRouter(audioH, 2)
 
@@ -186,9 +227,8 @@ func TestServeComponentAudio_GeneratesOnDemand(t *testing.T) {
 	if synthCalled != "女" {
 		t.Errorf("want synth called with 女, got %q", synthCalled)
 	}
-	// File must be written with c_{hex}.mp3 pattern (女 = U+5973).
-	if _, err := os.Stat(filepath.Join(tmpDir, "c_5973.mp3")); err != nil {
-		t.Errorf("expected c_5973.mp3 to exist after generation: %v", err)
+	if _, err := os.Stat(speechFile(tmpDir, "女")); err != nil {
+		t.Errorf("expected the file of 女 to exist after generation: %v", err)
 	}
 }
 
@@ -206,33 +246,18 @@ func TestServeComponentAudio_InvalidChar(t *testing.T) {
 	}
 }
 
-func TestServeComponentAudio_FilenameDifferentFromWordIDs(t *testing.T) {
-	// Ensure component files (c_{hex}.mp3) cannot collide with word audio files
-	// ({integer}.mp3). A hex codepoint like "6728" must NOT be a valid word ID
-	// file — verified by checking the naming prefix distinguishes them.
-	wordFile := "42.mp3"
-	componentFile := fmt.Sprintf("c_%04x.mp3", []rune("木")[0]) // c_6728.mp3
-	if wordFile == componentFile {
-		t.Error("component filename pattern must not match word id filename pattern")
-	}
-	if !strings.HasPrefix(componentFile, "c_") {
-		t.Error("component filename must start with c_")
-	}
-}
-
 func TestServeComponentAudio_RadicalUsesCanonicalFormForTTS(t *testing.T) {
 	// Radical variant characters (e.g. 扌 U+624C) should have TTS generated
-	// using the canonical/pronounceable character (手 U+624B), while the cached
-	// file is still named after the actual component codepoint (c_624c.mp3).
+	// using the canonical/pronounceable character (手 U+624B), and share the
+	// cached file of that character.
 	cases := []struct {
 		radical   string // the radical variant shown in the quiz
 		canonical string // what TTS should receive
-		wantFile  string // expected cached filename
 	}{
-		{"扌", "手", "c_624c.mp3"}, // hand radical
-		{"氵", "水", "c_6c35.mp3"}, // water (3-dot)
-		{"亻", "人", "c_4ebb.mp3"}, // person radical
-		{"讠", "言", "c_8ba0.mp3"}, // speech radical
+		{"扌", "手"}, // hand radical
+		{"氵", "水"}, // water (3-dot)
+		{"亻", "人"}, // person radical
+		{"讠", "言"}, // speech radical
 	}
 
 	for _, tc := range cases {
@@ -257,8 +282,8 @@ func TestServeComponentAudio_RadicalUsesCanonicalFormForTTS(t *testing.T) {
 			if synthGot != tc.canonical {
 				t.Errorf("TTS called with %q, want canonical %q", synthGot, tc.canonical)
 			}
-			if _, err := os.Stat(filepath.Join(tmpDir, tc.wantFile)); err != nil {
-				t.Errorf("expected %s to exist after generation: %v", tc.wantFile, err)
+			if _, err := os.Stat(speechFile(tmpDir, tc.canonical)); err != nil {
+				t.Errorf("expected the file of %s to exist after generation: %v", tc.canonical, err)
 			}
 		})
 	}
@@ -353,5 +378,242 @@ func TestServeTextAudio_TTSFailure(t *testing.T) {
 	rec := serveTextAudio(t, audioH, "这")
 	if rec.Code != http.StatusServiceUnavailable {
 		t.Errorf("want 503, got %d", rec.Code)
+	}
+}
+
+func TestAudio_OneCallPerText(t *testing.T) {
+	s := openTestDB(t)
+	audioH, tts := newSpeechHandler(t, s)
+	mine := seedWord(t, s, "手", "shǒu", []string{"hand"})
+	other := newLearner(t, s)
+	theirs := seedWordForUser(t, s, other, "手", "shǒu", []string{"hand"})
+
+	for _, req := range []struct {
+		userID int64
+		path   string
+	}{
+		{2, fmt.Sprintf("/api/audio/%d", mine)},
+		{other, fmt.Sprintf("/api/audio/%d", theirs)},
+		{2, "/api/audio/text?zh=" + url.QueryEscape(" 手 ")},
+		{2, "/api/audio/component/" + url.PathEscape("手")},
+		{2, "/api/audio/component/" + url.PathEscape("扌")},
+	} {
+		rec := getAudio(audioH, req.userID, req.path)
+		if rec.Code != http.StatusOK || rec.Body.String() != "mp3:手" {
+			t.Errorf("%s = %d %q, want the audio of 手", req.path, rec.Code, rec.Body.String())
+		}
+	}
+	if !slices.Equal(tts.calls, []string{"手"}) {
+		t.Errorf("speech calls = %q, want one for 手", tts.calls)
+	}
+}
+
+func TestAudio_RequestsAtTheSameTimeMakeOneCall(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		audioH, tts := newSpeechHandler(t, openTestDB(t))
+		release := make(chan struct{})
+		audioH.Synth = func(text string) ([]byte, error) {
+			<-release
+			return tts.synth(text)
+		}
+		recs := make([]*httptest.ResponseRecorder, 5)
+		for i := range recs {
+			go func() { recs[i] = getAudio(audioH, 2, "/api/audio/text?zh="+url.QueryEscape("你好")) }()
+		}
+		synctest.Wait()
+		close(release)
+		synctest.Wait()
+		for i, rec := range recs {
+			if rec.Code != http.StatusOK || rec.Body.String() != "mp3:你好" {
+				t.Errorf("request %d = %d %q, want the audio", i, rec.Code, rec.Body.String())
+			}
+		}
+		if len(tts.calls) != 1 {
+			t.Errorf("speech calls = %d, want 1", len(tts.calls))
+		}
+	})
+}
+
+// A slow call for one text must not hold back the audio of another text.
+func TestAudio_SlowCallDoesNotBlockOtherTexts(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		audioH, _ := newSpeechHandler(t, openTestDB(t))
+		seedSpeech(t, audioH.AudioDir, "水", "water")
+		release := make(chan struct{})
+		audioH.Synth = func(string) ([]byte, error) { <-release; return []byte("x"), nil }
+		go audioH.GenerateAsync(1, "你好")
+		synctest.Wait()
+		if rec := getAudio(audioH, 2, "/api/audio/text?zh="+url.QueryEscape("水")); rec.Body.String() != "water" {
+			t.Errorf("audio of another text = %d %q", rec.Code, rec.Body.String())
+		}
+		close(release)
+	})
+}
+
+func TestAudio_FailedCallLeavesNoFileAndIsTriedAgain(t *testing.T) {
+	for name, synth := range map[string]func(string) ([]byte, error){
+		"error":       func(string) ([]byte, error) { return nil, errors.New("rate limited") },
+		"empty audio": func(string) ([]byte, error) { return nil, nil },
+	} {
+		t.Run(name, func(t *testing.T) {
+			audioH, tts := newSpeechHandler(t, openTestDB(t))
+			audioH.Synth = synth
+			if rec := serveTextAudio(t, audioH, "你好"); rec.Code != http.StatusServiceUnavailable {
+				t.Errorf("failed call = %d, want 503", rec.Code)
+			}
+			if names := dirNames(t, audioH.AudioDir); len(names) != 0 {
+				t.Errorf("files after a failed call = %q, want none", names)
+			}
+			audioH.Synth = tts.synth
+			if rec := serveTextAudio(t, audioH, "你好"); rec.Code != http.StatusOK || rec.Body.String() != "mp3:你好" {
+				t.Errorf("next request = %d %q, want the audio", rec.Code, rec.Body.String())
+			}
+			if names := dirNames(t, audioH.AudioDir); !slices.Equal(names, []string{filepath.Base(speechFile("", "你好"))}) {
+				t.Errorf("files = %q, want only the MP3", names)
+			}
+		})
+	}
+}
+
+// The URL of a word stays the same when its text changes, and the file of the
+// new text can be older than the file of the old text. A client that asks for
+// a revalidation must get the new audio.
+func TestServeAudio_ChangedTextIsNot304(t *testing.T) {
+	s := openTestDB(t)
+	audioH, _ := newSpeechHandler(t, s)
+	id := seedWord(t, s, "你好", "nǐ hǎo", []string{"hello"})
+	path := fmt.Sprintf("/api/audio/%d", id)
+	seedSpeech(t, audioH.AudioDir, "你好", "old text")
+	seedSpeech(t, audioH.AudioDir, "您好", "new text")
+	lastYear := time.Now().AddDate(-1, 0, 0)
+	if err := os.Chtimes(speechFile(audioH.AudioDir, "您好"), lastYear, lastYear); err != nil {
+		t.Fatal(err)
+	}
+
+	etag := getAudio(audioH, 2, path).Header().Get("ETag")
+	if etag == "" {
+		t.Fatal("ETag header should be set")
+	}
+	if rec := getAudio(audioH, 2, path, "If-None-Match", etag); rec.Code != http.StatusNotModified {
+		t.Errorf("same text = %d, want 304", rec.Code)
+	}
+
+	if err := s.UpdateWord(t.Context(), 2, id, models.UpdateWordRequest{ZhText: "您好", Translations: map[string][]string{"en": {"hello"}}}); err != nil {
+		t.Fatal(err)
+	}
+	for name, header := range map[string][]string{
+		"ETag":                       {"If-None-Match", etag},
+		"Last-Modified (old client)": {"If-Modified-Since", time.Now().UTC().Format(http.TimeFormat)},
+		"range of the old audio":     {"Range", "bytes=4-", "If-Range", etag},
+	} {
+		if rec := getAudio(audioH, 2, path, header...); rec.Code != http.StatusOK || rec.Body.String() != "new text" {
+			t.Errorf("%s: changed text = %d %q, want 200 with the new audio", name, rec.Code, rec.Body.String())
+		}
+	}
+}
+
+// The admin can delete the files to make the audio again with another voice.
+func TestAudio_RemadeFileIsNot304(t *testing.T) {
+	audioH, _ := newSpeechHandler(t, openTestDB(t))
+	path := "/api/audio/text?zh=" + url.QueryEscape("你好")
+	etag := getAudio(audioH, 2, path).Header().Get("ETag")
+	if err := os.Remove(speechFile(audioH.AudioDir, "你好")); err != nil {
+		t.Fatal(err)
+	}
+	audioH.Synth = func(string) ([]byte, error) { return []byte("other voice"), nil }
+	if rec := getAudio(audioH, 2, path, "If-None-Match", etag); rec.Code != http.StatusOK || rec.Body.String() != "other voice" {
+		t.Errorf("remade file = %d %q, want 200 with the new audio", rec.Code, rec.Body.String())
+	}
+}
+
+func TestAudio_ServesRanges(t *testing.T) {
+	audioH, _ := newSpeechHandler(t, openTestDB(t))
+	seedSpeech(t, audioH.AudioDir, "你好", "0123456789")
+	rec := getAudio(audioH, 2, "/api/audio/text?zh="+url.QueryEscape("你好"), "Range", "bytes=2-4")
+	if rec.Code != http.StatusPartialContent || rec.Body.String() != "234" {
+		t.Errorf("range = %d %q, want 206 with 234", rec.Code, rec.Body.String())
+	}
+	if ct := rec.Header().Get("Content-Type"); ct != "audio/mpeg" {
+		t.Errorf("Content-Type = %q, want audio/mpeg", ct)
+	}
+}
+
+// Files of older versions ({word id}.mp3, c_{hex}.mp3) are not read any more:
+// after a change of the text they could have the audio of another text.
+func TestAudio_IgnoresFilesOfOlderVersions(t *testing.T) {
+	s := openTestDB(t)
+	audioH, _ := newSpeechHandler(t, s)
+	id := seedWord(t, s, "木", "mù", []string{"wood"})
+	for _, name := range []string{fmt.Sprintf("%d.mp3", id), "c_6728.mp3"} {
+		if err := os.WriteFile(filepath.Join(audioH.AudioDir, name), []byte("old file"), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, path := range []string{fmt.Sprintf("/api/audio/%d", id), "/api/audio/component/" + url.PathEscape("木")} {
+		if rec := getAudio(audioH, 2, path); rec.Body.String() != "mp3:木" {
+			t.Errorf("%s = %d %q, want new audio", path, rec.Code, rec.Body.String())
+		}
+	}
+}
+
+// An update of a word prepares the audio only when it is missing: an edit of a
+// tag makes no speech call and keeps the audio when the service is down.
+func TestAudio_WordUpdatePreparesOnlyMissingAudio(t *testing.T) {
+	updates := map[string]func(t *testing.T, r http.Handler, id int64, zh string){
+		"edit": func(t *testing.T, r http.Handler, id int64, zh string) {
+			rec := do(t, r, http.MethodPut, fmt.Sprintf("/api/words/%d", id), models.UpdateWordRequest{
+				ZhText: zh, Translations: map[string][]string{"en": {"hello"}}, Tags: []string{"new"}})
+			if rec.Code != http.StatusOK {
+				t.Fatalf("PUT = %d: %s", rec.Code, rec.Body.String())
+			}
+		},
+		"csv": func(t *testing.T, r http.Handler, _ int64, zh string) {
+			rec := doMultipart(t, r, "/api/words/upload-csv", map[string]string{"tags": "new"}, "chinese,en\n"+zh+",hello")
+			if rec.Code != http.StatusOK {
+				t.Fatalf("CSV upload = %d: %s", rec.Code, rec.Body.String())
+			}
+		},
+		"anki": func(t *testing.T, r http.Handler, _ int64, zh string) {
+			rec := do(t, r, http.MethodPost, "/api/words/anki/import", map[string]any{
+				"words": []map[string]any{{"chinese": zh, "translations": map[string][]string{"en": {"hello"}}}}, "tags": []string{"new"}})
+			if rec.Code != http.StatusOK {
+				t.Fatalf("Anki import = %d: %s", rec.Code, rec.Body.String())
+			}
+		},
+	}
+	for name, update := range updates {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				s := openTestDB(t)
+				audioH, tts := newSpeechHandler(t, s)
+				api := newTestAPI(s)
+				api.Audio, api.Words.Audio, api.UploadCSV.Audio, api.Anki.Audio = audioH, audioH, audioH, audioH
+				r := newAPIRouter(api, handlers.WithUserID(2))
+				rec := do(t, r, http.MethodPost, "/api/words", models.CreateWordRequest{ZhText: "你好", Translations: map[string][]string{"en": {"hello"}}})
+				var created struct{ ID int64 }
+				decodeJSON(t, rec, &created)
+				synctest.Wait()
+				if !slices.Equal(tts.calls, []string{"你好"}) {
+					t.Fatalf("speech calls after the create = %q, want one", tts.calls)
+				}
+
+				tts.err = errors.New("speech service is down")
+				update(t, r, created.ID, "你好")
+				synctest.Wait()
+				if len(tts.calls) != 1 {
+					t.Errorf("speech calls after an update with the same text = %q, want no new call", tts.calls)
+				}
+				if rec := getAudio(audioH, 2, fmt.Sprintf("/api/audio/%d", created.ID)); rec.Code != http.StatusOK || rec.Body.String() != "mp3:你好" {
+					t.Errorf("audio after the update = %d %q, want the audio from before", rec.Code, rec.Body.String())
+				}
+
+				tts.err = nil
+				update(t, r, created.ID, "您好")
+				synctest.Wait()
+				if !slices.Equal(tts.calls, []string{"你好", "您好"}) {
+					t.Errorf("speech calls after a new text = %q, want one more", tts.calls)
+				}
+			})
+		})
 	}
 }

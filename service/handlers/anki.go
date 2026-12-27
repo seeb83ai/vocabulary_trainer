@@ -574,7 +574,7 @@ func (h *AnkiHandler) Import(w http.ResponseWriter, r *http.Request) {
 			skipped++
 			continue
 		}
-		ttsTasks = append(ttsTasks, ttsTask{id: id, text: zhText, regen: true})
+		ttsTasks = append(ttsTasks, ttsTask{id: id, text: zhText})
 		updated++
 	}
 	runTTSTasks(h.Audio, ttsTasks)

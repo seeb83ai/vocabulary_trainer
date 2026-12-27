@@ -415,8 +415,6 @@ function playAudio(wordId, zhText) {
 }
 
 // playComponentAudio plays TTS audio for a single component character.
-// Uses a dedicated endpoint (/api/audio/component/{char}) whose cached files
-// are named c_{hex}.mp3, distinct from word audio files ({word_id}.mp3).
 function playComponentAudio(char) {
   playClip(`/api/audio/component/${encodeURIComponent(char)}`, char);
 }

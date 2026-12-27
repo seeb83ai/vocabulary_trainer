@@ -197,5 +197,5 @@ func (w *TextWorker) writeAudio(job db.TextJob) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
 		return err
 	}
-	return os.WriteFile(path, audio, 0644)
+	return writeFileAtomic(path, audio)
 }

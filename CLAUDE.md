@@ -293,7 +293,7 @@ individual rows in `schema_migrations` on first run after the upgrade.
 | `service/handlers/import.go` | Word list import handler — `Import` queues a job (202), `Job` and `ActiveJobs` report progress |
 | `service/handlers/import_worker.go` | `ImportWorker` — runs queued import jobs in chunks, resumes interrupted jobs at startup |
 | `service/handlers/demo.go` | Public landing-page demo quiz (stateless `Cards`, `Answer`) |
-| `service/handlers/audio.go` | TTS audio serving handler (words, components, and Chinese text such as a typed answer) |
+| `service/handlers/audio.go` | TTS audio of a text: `prepare` (cached file `t_{sha256}.mp3`, one speech call per text), `GenerateAsync`, the serving handlers (words, components, and Chinese text such as a typed answer), `writeFileAtomic` |
 | `service/handlers/github_issues.go` | In-app GitHub issue reporting (`Create`, `ConfigFlag`); optional, gated on `GITHUB_TOKEN`/`GITHUB_ISSUE_REPO` |
 
 ### Frontend (`service/frontend/`)
@@ -385,6 +385,7 @@ individual rows in `schema_migrations` on first run after the upgrade.
 | `e2e/training-pool.spec.js` | Browser tests: a word marked as known leaves the difficult-words drill and its counter, a level filter introduces no new word (issue #714) |
 | `e2e/session-progress.spec.js` | Browser tests: Train session bar "X of Y today" counts component and mnemonic scene answers; *Accept as correct* counts a word or component card once |
 | `e2e/audio-stop.spec.js` | Browser tests: audio that still loads does not play on the next card; a second tap on play while the clip loads plays it only once (issue #620) |
+| `e2e/word-audio.spec.js` | Browser tests: a word with a changed text gets the audio of the new text, not the one in the browser cache (issue #736) |
 | `e2e/answer-audio.spec.js` | Browser tests: 🔊 button next to a wrong Chinese answer that is not a vocabulary word (`/api/audio/text`), no button for a Latin answer (issue #638) |
 | `e2e/submitted-answer.spec.js` | Browser tests: the result screen shows the answer the server checked (`your_answer`), not text typed while the answer is checked (component card, word card, landing-page demo) |
 | `e2e/word-is-component.spec.js` | Browser tests: a character that is a word and a component is trained only as the word, the word accepts the component definitions, *More info* shows the component meanings (issue #651) |
