@@ -47,12 +47,10 @@ let tagsLoaded = false;
 // results can't render over newer ones.
 const wordsRequest = latestRequest();
 
-async function loadWords() {
-  const params = new URLSearchParams({
-    q: searchQuery,
-    page: currentPage,
-    per_page: perPage,
-  });
+// wordFilterParams returns the query of the current search, filters and sort
+// order, for the list and the download.
+function wordFilterParams() {
+  const params = new URLSearchParams({ q: searchQuery });
   if (sortBy) {
     params.set('sort', sortBy);
     params.set('order', sortDir);
@@ -75,6 +73,13 @@ async function loadWords() {
   if (missingLangFilter) {
     params.set('missing_lang', missingLangFilter);
   }
+  return params;
+}
+
+async function loadWords() {
+  const params = wordFilterParams();
+  params.set('page', currentPage);
+  params.set('per_page', perPage);
   try {
     const data = await apiFetch(`/api/words?${params}`, { signal: wordsRequest() });
     updateFilterChips();

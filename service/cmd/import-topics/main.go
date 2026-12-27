@@ -71,7 +71,7 @@ func importTopics(ctx context.Context, store *vocabdb.Store, dir string, dryRun 
 	if err != nil {
 		return res, err
 	}
-	existing, _, err := store.GetWords(ctx, libraryUserID, "", 1, 0, "", "", nil, false, false, "", "", "")
+	existing, _, err := store.GetWords(ctx, libraryUserID, vocabdb.WordFilter{}, 1, 0)
 	if err != nil {
 		return res, fmt.Errorf("load library words: %w", err)
 	}

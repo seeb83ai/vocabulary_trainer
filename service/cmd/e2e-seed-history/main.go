@@ -63,7 +63,7 @@ func main() {
 		}
 	}
 
-	list, _, err := store.GetWords(context.Background(), user.ID, "", 1, 1000, "zh", "asc", nil, false, false, "", "", "")
+	list, _, err := store.GetWords(context.Background(), user.ID, vocabdb.WordFilter{SortBy: "zh", SortDir: "asc"}, 1, 1000)
 	if err != nil {
 		log.Fatalf("list words: %v", err)
 	}
