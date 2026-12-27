@@ -268,7 +268,11 @@ test.describe('Traditional input', () => {
       await retype.fill(text);
       await expect(page.locator('#wrong-retype-zh-check')).toHaveText('✓');
       await expect(next).toBeEnabled();
-      if (text === '你好嗎') await captureForPR(page, 'train-retype-traditional-punctuation');
+      if (text === '你好嗎') {
+        // The color of the button has a transition.
+        await expect(next).toHaveCSS('background-color', 'rgb(37, 99, 235)');
+        await captureForPR(page, 'train-retype-traditional-punctuation');
+      }
     }
   });
 
