@@ -1513,7 +1513,7 @@ func TestUpsertComponentConfusion_IncrementsCount(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	items, err := s.GetConfusions(ctx, int64(2))
+	items, err := s.GetConfusions(ctx, int64(2), time.Time{})
 	if err != nil {
 		t.Fatal(err)
 	}

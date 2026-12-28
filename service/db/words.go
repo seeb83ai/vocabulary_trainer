@@ -834,10 +834,20 @@ func (s *Store) SetWordKnown(ctx context.Context, userID, id int64, known bool) 
 // least one translation row in the database.
 func (s *Store) GetTranslationLanguages(ctx context.Context) ([]string, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT DISTINCT w.language FROM words w
-		 JOIN translations t ON t.translation_word_id = w.id
-		 WHERE w.language != 'zh'
-		 ORDER BY w.language`)
+		// Jump from language to language in idx_words_user_language, then stop
+		// at the first linked word. A plain DISTINCT reads all translations of
+		// the shared library. CROSS JOIN keeps SQLite on this join order.
+		`WITH RECURSIVE l(user_id, language) AS (
+		   SELECT u.id, (SELECT MIN(language) FROM words WHERE user_id = u.id) FROM users u
+		   UNION ALL
+		   SELECT l.user_id, (SELECT MIN(language) FROM words WHERE user_id = l.user_id AND language > l.language)
+		   FROM l WHERE l.language IS NOT NULL
+		 )
+		 SELECT c.language FROM (SELECT DISTINCT language FROM l WHERE language != 'zh') c
+		 WHERE EXISTS (
+		   SELECT 1 FROM translations t CROSS JOIN words w ON w.id = t.translation_word_id
+		   WHERE w.language = c.language)
+		 ORDER BY c.language`)
 	if err != nil {
 		return nil, fmt.Errorf("get translation languages: %w", err)
 	}

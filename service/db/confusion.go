@@ -382,13 +382,14 @@ func (s *Store) hydrateConfusionRows(ctx context.Context, userID int64, raws []r
 	return items, nil
 }
 
-// GetConfusions returns all confusion pairs for the given user, ordered by last_seen DESC.
-func (s *Store) GetConfusions(ctx context.Context, userID int64) ([]models.ConfusionDetail, error) {
+// GetConfusions returns the confusion pairs of the given user with last_seen >= since,
+// ordered by last_seen DESC. The zero time returns all pairs.
+func (s *Store) GetConfusions(ctx context.Context, userID int64, since time.Time) ([]models.ConfusionDetail, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT zh_word_id, zh_component, confused_with_id, confused_with_component, mode, count, last_seen
 		FROM confusion_pairs
-		WHERE user_id = ?
-		ORDER BY last_seen DESC`, userID)
+		WHERE user_id = ? AND last_seen >= ?
+		ORDER BY last_seen DESC`, userID, since.UTC().Format("2006-01-02 15:04:05"))
 	if err != nil {
 		return nil, fmt.Errorf("get confusions: %w", err)
 	}

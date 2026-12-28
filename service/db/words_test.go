@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -1752,7 +1753,7 @@ func TestDeleteWord_CascadesToConfusionPairs(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	items, err := s.GetConfusions(context.Background(), int64(2))
+	items, err := s.GetConfusions(context.Background(), int64(2), time.Time{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2062,6 +2063,36 @@ func TestGetTranslationLanguages_ENandDE(t *testing.T) {
 	// Results are ORDER BY language, so "de" < "en".
 	if langs[0] != "de" || langs[1] != "en" {
 		t.Errorf("expected [de en], got %v", langs)
+	}
+}
+
+// A language counts when any user has a word with a linked translation in it.
+// A word without a link does not count.
+func TestGetTranslationLanguages_AnyUserLinkedOnly(t *testing.T) {
+	s := openTestDB(t)
+	ctx := context.Background()
+	for userID, tr := range map[int64]map[string][]string{1: {"de": {"hallo"}}, 2: {"en": {"hello"}}} {
+		if _, err := s.CreateWord(ctx, userID, models.CreateWordRequest{ZhText: "你好", Pinyin: "nǐ hǎo", Translations: tr}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	langs, err := s.GetTranslationLanguages(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(langs, []string{"de", "en"}) {
+		t.Errorf("want [de en], got %v", langs)
+	}
+
+	if _, err := s.ExecForTest(`DELETE FROM translations WHERE translation_word_id IN (SELECT id FROM words WHERE language = 'de')`); err != nil {
+		t.Fatal(err)
+	}
+	langs, err = s.GetTranslationLanguages(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(langs, []string{"en"}) {
+		t.Errorf("after the unlink: want [en], got %v", langs)
 	}
 }
 

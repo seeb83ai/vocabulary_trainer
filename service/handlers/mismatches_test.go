@@ -232,3 +232,36 @@ func TestMismatches_CountIncrementsOnRepeat(t *testing.T) {
 		t.Errorf("count: want 3, got %v", items[0]["count"])
 	}
 }
+
+func TestMismatches_Last30DaysByDefault(t *testing.T) {
+	s := openTestDB(t)
+	ctx := context.Background()
+	shoeID := seedWord(t, s, "鞋", "xié", []string{"shoe"})
+	bookID := seedWord(t, s, "书", "shū", []string{"book"})
+	teaID := seedWord(t, s, "茶", "chá", []string{"tea"})
+	for id, age := range map[int64]string{bookID: "-29 days", teaID: "-31 days"} {
+		if err := s.UpsertConfusion(ctx, int64(2), shoeID, id, models.ModeZhToTransl); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.ExecForTest(`UPDATE confusion_pairs SET last_seen = datetime('now', ?) WHERE confused_with_id = ?`, age, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r := newRouter(s)
+
+	for path, want := range map[string]int{"/api/mismatches": 1, "/api/mismatches?all=1": 2} {
+		rec := do(t, r, "GET", path, nil)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s: want 200, got %d", path, rec.Code)
+		}
+		var items []models.ConfusionDetail
+		decodeJSON(t, rec, &items)
+		if len(items) != want {
+			t.Errorf("%s: want %d pairs, got %d", path, want, len(items))
+			continue
+		}
+		if items[0].ConfusedWithID != bookID {
+			t.Errorf("%s: want the newest pair first, got %+v", path, items[0])
+		}
+	}
+}

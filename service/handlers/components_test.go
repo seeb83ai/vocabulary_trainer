@@ -177,7 +177,7 @@ func TestComponentAnswer_WrongAnswer_TriggersMismatch(t *testing.T) {
 	}
 
 	// The pair must also now show up on the mismatches page.
-	items, err := s.GetConfusions(ctx, int64(2))
+	items, err := s.GetConfusions(ctx, int64(2), time.Time{})
 	if err != nil {
 		t.Fatal(err)
 	}

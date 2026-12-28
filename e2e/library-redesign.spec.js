@@ -84,6 +84,64 @@ test.describe('Mismatches redesign', () => {
     await expect(page.locator('#mm-sort')).toBeHidden();
     await captureForPR(page, 'mismatches-empty');
   });
+
+  test('shows the last 30 days first, and older pairs with All', async ({ page }) => {
+    const old = { ...PAIRS[1], zh_text: '旧', zh_pinyin: 'jiù', zh_translations: { en: ['old'] }, count: 9, last_seen: new Date(Date.now() - 60 * DAY).toISOString() };
+    await page.route('**/api/mismatches', r => r.fulfill({ json: PAIRS }));
+    await page.route('**/api/mismatches?all=1', r => r.fulfill({ json: [...PAIRS, old] }));
+    await page.goto('/mismatches');
+
+    const rows = page.locator('#mismatches-list .mm-row');
+    await expect(rows).toHaveCount(2, { timeout: 8_000 });
+    await expect(page.locator('#mm-range-30')).toHaveAttribute('aria-pressed', 'true');
+
+    await page.locator('#mm-range-all').click();
+    await expect(page.locator('#mm-range-all')).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.locator('#mm-range-30')).toHaveAttribute('aria-pressed', 'false');
+    await expect(rows).toHaveCount(3);
+    await expect(rows.first()).toContainText('旧');
+    await captureForPR(page, 'mismatches-all');
+
+    await page.locator('#mm-range-30').click();
+    await expect(rows).toHaveCount(2);
+  });
+
+  test('no pairs in the last 30 days still offers the older pairs', async ({ page }) => {
+    await page.route('**/api/mismatches', r => r.fulfill({ json: [] }));
+    await page.route('**/api/mismatches?all=1', r => r.fulfill({ json: PAIRS }));
+    await page.goto('/mismatches');
+
+    await expect(page.locator('#empty-state')).toContainText('No mix-ups in the last 30 days', { timeout: 8_000 });
+    await page.locator('#mm-range-all').click();
+    await expect(page.locator('#mismatches-list .mm-row')).toHaveCount(2);
+    await expect(page.locator('#empty-state')).toBeHidden();
+    await expect(page.locator('#mm-sort')).toBeVisible();
+
+    await page.locator('#mm-range-30').click();
+    await expect(page.locator('#empty-state')).toBeVisible();
+    await expect(page.locator('#mismatches-list')).toBeHidden();
+    await expect(page.locator('#mm-sort')).toBeHidden();
+  });
+
+  test('a slow answer for All does not replace the last 30 days', async ({ page }) => {
+    let release;
+    const held = new Promise(res => { release = res; });
+    await page.route('**/api/mismatches', r => r.fulfill({ json: PAIRS.slice(0, 1) }));
+    await page.route('**/api/mismatches?all=1', async r => {
+      await held;
+      await r.fulfill({ json: PAIRS }).catch(() => {});
+    });
+    await page.goto('/mismatches');
+    const rows = page.locator('#mismatches-list .mm-row');
+    await expect(rows).toHaveCount(1, { timeout: 8_000 });
+
+    await page.locator('#mm-range-all').click();
+    await page.locator('#mm-range-30').click();
+    release();
+    await page.waitForTimeout(300);
+    await expect(rows).toHaveCount(1);
+    await expect(page.locator('#error-state')).toBeHidden();
+  });
 });
 
 test.describe('Mnemonics redesign', () => {

@@ -89,18 +89,35 @@ function setMismatchSort(by) {
   renderMismatches();
 }
 
-async function loadMismatches() {
+const mismatchesRequest = latestRequest();
+
+// loadMismatches shows the pairs of the last 30 days, or all pairs.
+async function loadMismatches(all) {
+  const signal = mismatchesRequest();
+  $('mm-range-30').setAttribute('aria-pressed', String(!all));
+  $('mm-range-all').setAttribute('aria-pressed', String(all));
+  let items;
   try {
-    mismatchItems = (await apiFetch('/api/mismatches')) || [];
+    items = (await apiFetch('/api/mismatches' + (all ? '?all=1' : ''), { signal })) || [];
   } catch (e) {
+    if (isAbortError(e)) return;
+    ['mm-sort', 'mismatches-list', 'empty-state'].forEach(hide);
     setText('error-msg', t('mismatches.loadFailed', { error: e.message }));
     show('error-state');
     return;
   }
-  if (mismatchItems.length === 0) {
+  if (signal.aborted) return;
+  mismatchItems = items;
+  hide('error-state');
+  if (items.length === 0) {
+    ['mm-sort', 'mismatches-list'].forEach(hide);
+    const title = all ? 'mismatches.noConfusions' : 'mismatches.noRecent';
+    $('empty-title').dataset.i18n = title; // kept when the page language changes
+    setText('empty-title', t(title));
     show('empty-state');
     return;
   }
+  hide('empty-state');
   show('mm-sort');
   show('mismatches-list');
   renderMismatches();
@@ -109,5 +126,7 @@ async function loadMismatches() {
 document.addEventListener('DOMContentLoaded', () => {
   $('mm-sort-often').addEventListener('click', () => setMismatchSort('often'));
   $('mm-sort-recent').addEventListener('click', () => setMismatchSort('recent'));
-  loadMismatches();
+  $('mm-range-30').addEventListener('click', () => loadMismatches(false));
+  $('mm-range-all').addEventListener('click', () => loadMismatches(true));
+  loadMismatches(false);
 });
