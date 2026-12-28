@@ -1,4 +1,5 @@
 // @ts-check
+import { readFile } from 'node:fs/promises';
 import { test, expect } from '@playwright/test';
 import { captureForPR } from './helpers/screenshot.js';
 
@@ -95,6 +96,77 @@ test.describe('CSV upload: traditional Chinese', () => {
     const res = await page.evaluate(() => fetch('/api/words/?per_page=50&tags=csv-trad').then(r => r.json()));
     const forms = Object.fromEntries(res.words.map(w => [w.zh_text, w.traditional]));
     expect(forms).toEqual({ '门窗': '門窗', '说话': '說話' });
+  });
+});
+
+// The download and the upload must fit together: a downloaded vocabulary comes
+// back unchanged, for words that are in the vocabulary and for deleted words.
+test.describe('CSV upload: file of the download', () => {
+  const words = [
+    { zh_text: '女婿送儿子手机。', pinyin: 'nǚ xù sòng érzi shǒujī.', tags: ['family', 'week1'],
+      translations: { de: ['Der Schwiegersohn schenkt dem Sohn ein Handy.'], en: ['The son-in-law gives the son a phone.'] } },
+    { zh_text: '女人要吃饺子。', pinyin: 'nǚrén yào chī jiǎozi.', tags: ['food'],
+      translations: { de: ['Die Frau will "Dumplings", Teigtaschen, essen.'], en: ['The woman wants to eat dumplings.', 'She wants dumplings; now'] } },
+    { zh_text: '鞋', pinyin: 'xié', tags: ['clothes'], translations: { en: ['shoe', 'boot (any)'] } },
+    { zh_text: '花（动词）', pinyin: 'huā', tags: ['week1'], translations: { de: ['ausgeben'] } },
+  ];
+
+  /** The words with the given tag, as the user sees them, without that tag. */
+  async function vocabulary(page, tag) {
+    const { words: list } = await (await page.request.get(`/api/words?per_page=50&tags=${tag}`)).json();
+    return list
+      .map(({ zh_text, pinyin, translations, tags }) => ({ zh_text, pinyin, translations, tags: tags.filter(t => t !== tag).sort() }))
+      .sort((a, b) => a.zh_text.localeCompare(b.zh_text));
+  }
+
+  async function download(page) {
+    await page.goto('/vocab');
+    await page.locator('#vocab-menu-btn').click();
+    await page.locator('#download-btn').click();
+    for (const box of await page.locator('#download-modal input[type="checkbox"]').all()) await box.check();
+    const [file] = await Promise.all([page.waitForEvent('download'), page.locator('#dl-confirm-btn').click()]);
+    return readFile(await file.path());
+  }
+
+  async function upload(page, buffer, tag) {
+    await page.goto('/vocab');
+    await page.locator('#vocab-menu-btn').click();
+    await page.locator('#csv-upload-btn').click();
+    await page.locator('#csv-upload-file').setInputFiles({ name: 'vocabulary.csv', mimeType: 'text/csv', buffer });
+    await page.locator('#csv-upload-tag-input').fill(tag);
+    await page.locator('#csv-upload-tag-input').press('Enter');
+    await page.locator('#csv-upload-submit-btn').click();
+    return page.locator('#csv-upload-status');
+  }
+
+  test('a downloaded vocabulary comes back unchanged', async ({ page }) => {
+    await registerFreshUser(page);
+    const ids = [];
+    for (const word of words) {
+      const res = await page.request.post('/api/words', { data: { ...word, tags: [...word.tags, 'all'], start_training: true } });
+      expect(res.ok()).toBe(true);
+      ids.push((await res.json()).id);
+    }
+    const before = await vocabulary(page, 'all');
+    expect(before).toHaveLength(words.length);
+    const file = await download(page);
+
+    // All words are in the vocabulary.
+    await expect(await upload(page, file, 'all')).toContainText('imported: 0, updated: 4, skipped: 0', { timeout: 10_000 });
+    await captureForPR(page, 'vocab-csv-upload-downloaded-file');
+    expect(await vocabulary(page, 'all')).toEqual(before);
+
+    // No word is in the vocabulary.
+    for (const id of ids) expect((await page.request.delete(`/api/words/${id}`)).ok()).toBe(true);
+    expect(await vocabulary(page, 'all')).toEqual([]);
+    await expect(await upload(page, file, 'all')).toContainText('imported: 4, updated: 0, skipped: 0', { timeout: 10_000 });
+    expect(await vocabulary(page, 'all')).toEqual(before);
+  });
+
+  test('a file of an older download shows what to do', async ({ page }) => {
+    await registerFreshUser(page);
+    const old = Buffer.from('\uFEFFChinese,Pinyin,Translations\n鞋,xié,Schuh; shoe');
+    await expect(await upload(page, old, 'old')).toContainText('download the vocabulary again', { timeout: 10_000 });
   });
 });
 

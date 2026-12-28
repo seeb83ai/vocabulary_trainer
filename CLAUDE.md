@@ -325,7 +325,7 @@ individual rows in `schema_migrations` on first run after the upgrade.
 | `service/frontend/anki-import.js` | Anki deck import dialog (builds its own markup, `openAnkiImport({onDone})`): upload once, field mapping per note type, review list with check boxes and edits, add/replace for existing words; pure helpers `splitAnkiTranslations`, `ankiLangs`, `ankiRowsFromNotes`, `ankiImportPayload` |
 | `service/frontend/vocab-sentences.js` | Generate sentences tab (tag selection, results with check boxes, add with a `_s` tag), `normalizeSentenceTag`, `sentenceWordPayload` |
 | `service/frontend/texts.html`, `service/frontend/texts.js` | Reading page: text list (states, sort, focus filter, retry, delete), generate sheet, reader (pinyin/translation on/off/tap, word popup), player (play all, repeat, slow 0.7×); pure helpers `subtitleVisible`, `nextPlayable`, `textStatusLabel`, `generatePayload` |
-| `service/frontend/vocab-download.js` | Vocabulary export/download |
+| `service/frontend/vocab-download.js` | Vocabulary export/download; `buildDownload` (the CSV upload must be able to read the CSV file) |
 | `service/frontend/vocab-components.js` | Components tab (hanzi component list/edit) |
 | `service/frontend/stats.js` | Stats page logic |
 | `service/frontend/settings.js` | Settings page logic |
@@ -372,7 +372,7 @@ individual rows in `schema_migrations` on first run after the upgrade.
 | `e2e/shell.spec.js` | Browser tests: app shell (desktop sidebar, phone tab bar + More sheet, 4-tab variant), app language in Settings |
 | `e2e/anki-import.spec.js` | Browser tests: Anki deck import from the Import tab and the ⋯ menu (real `.apkg` from `service/db/testdata/`), guessed field mapping, unchecked suspended notes, edit and uncheck rows, mapping change, existing words (badge, replace), phone layout |
 | `e2e/word-intake.spec.js` | Browser tests: *Add word* and a CSV upload for a word that is in the vocabulary keep its tags, pinyin and other translations, a CSV row over a limit is skipped |
-| `e2e/csv-upload.spec.js` | Browser tests: CSV upload dialog — default translation source, per-row `source` column, invalid rows skipped, file larger than 1 MB |
+| `e2e/csv-upload.spec.js` | Browser tests: CSV upload dialog — default translation source, per-row `source` column, invalid rows skipped, file larger than 1 MB, a downloaded vocabulary comes back unchanged |
 | `e2e/difficult-words.spec.js` | Browser tests: difficult-words drill from the success overlay, an accepted answer on the mix-up screen in the drill keeps the errors of normal answers |
 | `e2e/skip-after-wrong.spec.js` | Browser tests: *Skip for today* on the wrong-answer screen after 3 wrong answers in a row on a card; a correct or accepted answer resets the count |
 | `e2e/flag-review.spec.js` | Browser tests: *Flag for review* on the result screen shows a flag set before and removes it on a second click |

@@ -7,6 +7,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"vocabulary_trainer/db"
@@ -493,5 +494,46 @@ func TestUploadCSV_TraditionalWordBecomesSimplified(t *testing.T) {
 	}
 	if wd, _ := s.GetWordByID(context.Background(), 2, existing); wd.Traditional != "門" {
 		t.Errorf("traditional of 门 = %q, want 門", wd.Traditional)
+	}
+}
+
+// The file of Vocabulary → Download starts with a BOM and can have columns
+// that the upload does not use.
+func TestUploadCSV_ReadsTheDownloadedFile(t *testing.T) {
+	s := openTestDB(t)
+	r := newRouter(s)
+	csv := "\uFEFFChinese,Pinyin,en,de,Tags,Level,Accuracy,Attempts,Due Date\n" +
+		"女人要吃饺子。,nǚrén yào chī jiǎozi.,The woman wants to eat dumplings.; a\\; b,Die Frau will Dumplings essen.,food; again; to eat,Learning,50%,2,2026-12-28\n"
+	rec := doMultipart(t, r, "/api/words/upload-csv", map[string]string{"tags": "again"}, csv)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("want 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var resp map[string]int
+	decodeJSON(t, rec, &resp)
+	if resp["imported"] != 1 || resp["skipped"] != 0 {
+		t.Fatalf("resp = %v, want 1 imported and 0 skipped", resp)
+	}
+	w := wordByText(t, s, "女人要吃饺子。")
+	want := map[string][]string{"en": {"The woman wants to eat dumplings.", "a; b"}, "de": {"Die Frau will Dumplings essen."}}
+	if !reflect.DeepEqual(w.Translations, want) {
+		t.Errorf("translations = %v, want %v", w.Translations, want)
+	}
+	if want := []string{"again", "food", "to eat"}; !reflect.DeepEqual(sortedCopy(w.Tags), want) {
+		t.Errorf("tags = %v, want %v", w.Tags, want)
+	}
+}
+
+// A column that is no language is an error for the whole file. Before, the
+// upload skipped each row without a reason.
+func TestUploadCSV_RejectsUnknownColumn(t *testing.T) {
+	r := newRouter(openTestDB(t))
+	for header, want := range map[string]string{
+		"Chinese,Pinyin,Translations": "download the vocabulary again",
+		"chinese,pinyin,en,fr":        `unknown CSV column "fr"`,
+	} {
+		rec := doMultipart(t, r, "/api/words/upload-csv", map[string]string{"tags": "test"}, header+"\n女,nǚ,Frau; woman\n")
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), strings.ReplaceAll(want, `"`, `\"`)) {
+			t.Errorf("%s: got %d %s, want 400 with %s", header, rec.Code, rec.Body.String(), want)
+		}
 	}
 }

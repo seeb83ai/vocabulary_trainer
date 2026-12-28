@@ -133,7 +133,7 @@ test.describe('Vocabulary redesign – desktop', () => {
     await page.locator('#download-btn').click();
     const [download] = await Promise.all([page.waitForEvent('download'), page.locator('#dl-confirm-btn').click()]);
     expect(download.suggestedFilename()).toBe('vocabulary.csv');
-    expect(await readFile(await download.path(), 'utf8')).toBe('\uFEFFChinese,Pinyin,Translations\n鞋,xié,shoe');
+    expect(await readFile(await download.path(), 'utf8')).toBe('\uFEFFChinese,Pinyin,en\n鞋,xié,shoe');
   });
 
   test('the description of a tag is private', async ({ page, browser }) => {
