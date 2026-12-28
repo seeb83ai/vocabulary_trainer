@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 	"vocabulary_trainer/models"
 )
@@ -178,6 +179,82 @@ func (s *Store) GetUserSettings(ctx context.Context, userID int64) (*models.User
 	return settings, err
 }
 
+// settingColumns lists the user_settings columns that PATCH /api/settings
+// changes: the column, the SQL default for a NULL value and the field. A new
+// setting needs one line here. The other columns have their own endpoints.
+var settingColumns = []struct {
+	name, def string
+	field     func(st *models.UserSettings) any
+}{
+	{"primary_lang", "'en'", func(st *models.UserSettings) any { return &st.PrimaryLang }},
+	{"secondary_lang", "'de'", func(st *models.UserSettings) any { return &st.SecondaryLang }},
+	{"prog_new", "'transl_to_zh'", func(st *models.UserSettings) any { return &st.ProgNew }},
+	{"prog_tier_struggling", "'transl_to_zh'", func(st *models.UserSettings) any { return &st.ProgTierStruggling }},
+	{"prog_tier_learning", "'zh_pinyin_to_transl'", func(st *models.UserSettings) any { return &st.ProgTierLearning }},
+	{"prog_tier_practicing", "'zh_to_transl'", func(st *models.UserSettings) any { return &st.ProgTierPracticing }},
+	{"prog_tier_mastered", "'random'", func(st *models.UserSettings) any { return &st.ProgTierMastered }},
+	{"new_word_mode_0", "'transl_to_zh'", func(st *models.UserSettings) any { return &st.NewWordMode0 }},
+	{"new_word_mode_1", "'transl_to_zh'", func(st *models.UserSettings) any { return &st.NewWordMode1 }},
+	{"new_word_mode_2", "'zh_to_transl'", func(st *models.UserSettings) any { return &st.NewWordMode2 }},
+	{"new_word_require_zh", "1", func(st *models.UserSettings) any { return &st.NewWordRequireZh }},
+	{"new_word_require_trans", "1", func(st *models.UserSettings) any { return &st.NewWordRequireTrans }},
+	{"cycle_sequence", "'zh_pinyin_to_transl,transl_to_zh,zh_to_transl'", func(st *models.UserSettings) any { return &st.CycleSequence }},
+	{"accept_correct_mode", "'typo'", func(st *models.UserSettings) any { return &st.AcceptCorrectMode }},
+	{"max_new_words_per_day", "5", func(st *models.UserSettings) any { return &st.MaxNewWordsPerDay }},
+	{"new_word_cooldown_minutes", "1", func(st *models.UserSettings) any { return &st.NewWordCooldownMinutes }},
+	{"skip_new_words_visible", "1", func(st *models.UserSettings) any { return &st.SkipNewWordsVisible }},
+	{"extend_session_with_extra_words", "1", func(st *models.UserSettings) any { return &st.ExtendSessionWithExtraWords }},
+	{"baseline_due_today_enabled", "0", func(st *models.UserSettings) any { return &st.BaselineDueTodayEnabled }},
+	{"baseline_due_today_value", "20", func(st *models.UserSettings) any { return &st.BaselineDueTodayValue }},
+	{"baseline_struggling_enabled", "0", func(st *models.UserSettings) any { return &st.BaselineStrugglingEnabled }},
+	{"baseline_struggling_value", "10", func(st *models.UserSettings) any { return &st.BaselineStrugglingValue }},
+	{"baseline_learning_enabled", "0", func(st *models.UserSettings) any { return &st.BaselineLearningEnabled }},
+	{"baseline_learning_value", "20", func(st *models.UserSettings) any { return &st.BaselineLearningValue }},
+	{"baseline_new_bucket_enabled", "0", func(st *models.UserSettings) any { return &st.BaselineNewBucketEnabled }},
+	{"baseline_new_bucket_value", "10", func(st *models.UserSettings) any { return &st.BaselineNewBucketValue }},
+	{"baseline_accuracy_enabled", "0", func(st *models.UserSettings) any { return &st.BaselineAccuracyEnabled }},
+	{"baseline_accuracy_value", "70", func(st *models.UserSettings) any { return &st.BaselineAccuracyValue }},
+	{"leech_threshold", "5", func(st *models.UserSettings) any { return &st.LeechThreshold }},
+	{"baseline_lapsed_enabled", "1", func(st *models.UserSettings) any { return &st.BaselineLapsedEnabled }},
+	{"baseline_lapsed_value", "10", func(st *models.UserSettings) any { return &st.BaselineLapsedValue }},
+	{"gamification_enabled", "0", func(st *models.UserSettings) any { return &st.GamificationEnabled }},
+	{"gamification_frequency", "5", func(st *models.UserSettings) any { return &st.GamificationFrequency }},
+	{"cycle_advance_on_success_only", "0", func(st *models.UserSettings) any { return &st.CycleAdvanceOnSuccessOnly }},
+	{"cycle_advance_on_known_only", "0", func(st *models.UserSettings) any { return &st.CycleAdvanceOnKnownOnly }},
+	{"blur_pinyin", "0", func(st *models.UserSettings) any { return &st.BlurPinyin }},
+	{"no_auto_voice_on_blur", "0", func(st *models.UserSettings) any { return &st.NoAutoVoiceOnBlur }},
+	{"celebrate_bucket_change", "0", func(st *models.UserSettings) any { return &st.CelebrateBucketChange }},
+	{"skip_reveal_answer", "0", func(st *models.UserSettings) any { return &st.SkipRevealAnswer }},
+	{"random_mode_range_transl_to_zh", "''", func(st *models.UserSettings) any { return &st.RandomModeRangeTranslToZh }},
+	{"random_mode_range_zh_to_transl", "''", func(st *models.UserSettings) any { return &st.RandomModeRangeZhToTransl }},
+	{"random_mode_range_zh_pinyin_to_transl", "''", func(st *models.UserSettings) any { return &st.RandomModeRangeZhPinyinToTransl }},
+	{"random_mode_range_zh_to_transl_no_sound", "''", func(st *models.UserSettings) any { return &st.RandomModeRangeZhToTranslNoSound }},
+	{"random_mode_range_voice_to_transl", "''", func(st *models.UserSettings) any { return &st.RandomModeRangeVoiceToTransl }},
+	{"random_mode_range_voice_to_zh", "''", func(st *models.UserSettings) any { return &st.RandomModeRangeVoiceToZh }},
+	{"game_mode_mismatch", "1", func(st *models.UserSettings) any { return &st.GameModeMismatch }},
+	{"game_mode_newest", "1", func(st *models.UserSettings) any { return &st.GameModeNewest }},
+	{"game_mode_hardest", "1", func(st *models.UserSettings) any { return &st.GameModeHardest }},
+	{"game_mode_last_mistakes", "1", func(st *models.UserSettings) any { return &st.GameModeLastMistakes }},
+	{"gamification_hide_pinyin_from_bucket", "'70-84'", func(st *models.UserSettings) any { return &st.GamificationHidePinyinFromBucket }},
+	{"match_game_pinyin_reveal", "'always'", func(st *models.UserSettings) any { return &st.MatchGamePinyinReveal }},
+	{"match_game_sm2_update", "'always'", func(st *models.UserSettings) any { return &st.MatchGameSM2Update }},
+	{"match_game_show_summary", "1", func(st *models.UserSettings) any { return &st.MatchGameShowSummary }},
+	{"wrong_answer_retry_mode", "'off'", func(st *models.UserSettings) any { return &st.WrongAnswerRetryMode }},
+	{"component_coverage_threshold", "0", func(st *models.UserSettings) any { return &st.ComponentCoverageThreshold }},
+	{"sentence_blank_enabled", "0", func(st *models.UserSettings) any { return &st.SentenceBlankEnabled }},
+	{"sentence_blank_ratio", "20", func(st *models.UserSettings) any { return &st.SentenceBlankRatio }},
+	{"sentence_highlight_enabled", "1", func(st *models.UserSettings) any { return &st.SentenceHighlightEnabled }},
+	{"show_traditional", "0", func(st *models.UserSettings) any { return &st.ShowTraditional }},
+	{"auto_subwords", "1", func(st *models.UserSettings) any { return &st.AutoSubwords }},
+	{"translation_ranking_enabled", "0", func(st *models.UserSettings) any { return &st.TranslationRankingEnabled }},
+	{"autoplay_always", "0", func(st *models.UserSettings) any { return &st.AutoplayAlways }},
+	{"autofocus_desktop", "1", func(st *models.UserSettings) any { return &st.AutofocusDesktop }},
+	{"autofocus_mobile", "0", func(st *models.UserSettings) any { return &st.AutofocusMobile }},
+	{"max_translations_shown", "3", func(st *models.UserSettings) any { return &st.MaxTranslationsShown }},
+	{"translation_hide_unranked", "0", func(st *models.UserSettings) any { return &st.TranslationHideUnranked }},
+	{"translation_user_order", "'first'", func(st *models.UserSettings) any { return &st.TranslationUserOrder }},
+}
+
 // GetUserSettingsRaw returns settings plus the raw encrypted blobs needed by handlers.
 func (s *Store) GetUserSettingsRaw(ctx context.Context, userID int64) (
 	settings *models.UserSettings,
@@ -187,158 +264,42 @@ func (s *Store) GetUserSettingsRaw(ctx context.Context, userID int64) (
 	if err = s.ensureUserSettings(ctx, userID); err != nil {
 		return nil, "", "", "", err
 	}
+	return readUserSettings(ctx, s.db, userID)
+}
+
+func readUserSettings(ctx context.Context, q querier, userID int64) (
+	settings *models.UserSettings,
+	salt, deeplEnc, llmEnc string,
+	err error,
+) {
 	var st models.UserSettings
-	var gamificationEnabledInt, cycleAdvanceOnSuccessOnlyInt, cycleAdvanceOnKnownOnlyInt int
-	var trainMnemonicsInt, trainComponentsInt int
-	var autoSubwordsInt int
 	var trainLangsJSON, trainTagsJSON string
-	err = s.db.QueryRowContext(ctx, `
-		SELECT primary_lang, secondary_lang,
-		       prog_new, prog_tier_struggling, prog_tier_learning,
-		       prog_tier_practicing, prog_tier_mastered,
-		       new_word_mode_0, new_word_mode_1, new_word_mode_2,
-		       new_word_require_zh, new_word_require_trans,
-		       api_key_salt, deepl_key_enc, llm_provider, llm_key_enc, llm_local_url,
-		       COALESCE(cycle_sequence, 'zh_pinyin_to_transl,transl_to_zh,zh_to_transl'),
-		       COALESCE(accept_correct_mode, 'typo'),
-		       COALESCE(max_new_words_per_day, 5),
-		       COALESCE(new_word_cooldown_minutes, 1),
-		       COALESCE(skip_new_words_visible, 1),
-		       COALESCE(extend_session_with_extra_words, 1),
-		       COALESCE(baseline_due_today_enabled, 0),
-		       COALESCE(baseline_due_today_value, 20),
-		       COALESCE(baseline_struggling_enabled, 0),
-		       COALESCE(baseline_struggling_value, 10),
-		       COALESCE(baseline_learning_enabled, 0),
-		       COALESCE(baseline_learning_value, 20),
-		       COALESCE(baseline_new_bucket_enabled, 0),
-		       COALESCE(baseline_new_bucket_value, 10),
-		       COALESCE(baseline_accuracy_enabled, 0),
-		       COALESCE(baseline_accuracy_value, 70),
-		       COALESCE(leech_threshold, 5),
-		       COALESCE(baseline_lapsed_enabled, 1),
-		       COALESCE(baseline_lapsed_value, 10),
-		       COALESCE(gamification_enabled, 0),
-		       COALESCE(gamification_frequency, 5),
-		       COALESCE(cycle_advance_on_success_only, 0),
-		       COALESCE(cycle_advance_on_known_only, 0),
-		       COALESCE(train_mode, 'random'),
-		       COALESCE(train_bucket, ''),
-		       COALESCE(train_langs, '["en"]'),
-		       COALESCE(train_mnemonics, 1),
-		       COALESCE(train_components, 1),
-		       COALESCE(train_tags, '[]'),
-		       COALESCE(blur_pinyin, 0),
-		       COALESCE(no_auto_voice_on_blur, 0),
-		       COALESCE(celebrate_bucket_change, 0),
-		       COALESCE(skip_reveal_answer, 0),
-		       COALESCE(voice_unavailable, 0),
-		       COALESCE(random_mode_range_transl_to_zh, ''),
-		       COALESCE(random_mode_range_zh_to_transl, ''),
-		       COALESCE(random_mode_range_zh_pinyin_to_transl, ''),
-		       COALESCE(random_mode_range_zh_to_transl_no_sound, ''),
-		       COALESCE(random_mode_range_voice_to_transl, ''),
-		       COALESCE(random_mode_range_voice_to_zh, ''),
-		       COALESCE(game_mode_mismatch, 1),
-		       COALESCE(game_mode_newest, 1),
-		       COALESCE(game_mode_hardest, 1),
-		       COALESCE(game_mode_last_mistakes, 1),
-		       COALESCE(gamification_hide_pinyin_from_bucket, '70-84'),
-		       COALESCE(match_game_pinyin_reveal, 'always'),
-		       COALESCE(match_game_sm2_update, 'always'),
-		       COALESCE(match_game_show_summary, 1),
-		       COALESCE(wrong_answer_retry_mode, 'off'),
-		       COALESCE(component_coverage_threshold, 0),
-		       COALESCE(sentence_blank_enabled, 0),
-		       COALESCE(sentence_blank_ratio, 20),
-		       COALESCE(sentence_highlight_enabled, 1),
-		       COALESCE(show_traditional, 0),
-		       COALESCE(auto_subwords, 1),
-		       COALESCE(translation_ranking_enabled, 0),
-		       COALESCE(autoplay_always, 0),
-		       COALESCE(autofocus_desktop, 1),
-		       COALESCE(autofocus_mobile, 0),
-		       COALESCE(max_translations_shown, 3),
-		       COALESCE(translation_hide_unranked, 0),
-		       COALESCE(translation_user_order, 'first'),
-		       COALESCE(ui_lang, '')
-		FROM user_settings WHERE user_id = ?`, userID).Scan(
-		&st.PrimaryLang, &st.SecondaryLang,
-		&st.ProgNew, &st.ProgTierStruggling, &st.ProgTierLearning,
-		&st.ProgTierPracticing, &st.ProgTierMastered,
-		&st.NewWordMode0, &st.NewWordMode1, &st.NewWordMode2,
-		&st.NewWordRequireZh, &st.NewWordRequireTrans,
+	cols := []string{
+		"api_key_salt", "deepl_key_enc", "llm_provider", "llm_key_enc", "llm_local_url",
+		"COALESCE(train_mode, 'random')",
+		"COALESCE(train_bucket, '')",
+		`COALESCE(train_langs, '["en"]')`,
+		"COALESCE(train_mnemonics, 1)",
+		"COALESCE(train_components, 1)",
+		"COALESCE(train_tags, '[]')",
+		"COALESCE(ui_lang, '')",
+	}
+	dest := []any{
 		&salt, &deeplEnc, &st.LLMProvider, &llmEnc, &st.LLMLocalURL,
-		&st.CycleSequence,
-		&st.AcceptCorrectMode,
-		&st.MaxNewWordsPerDay,
-		&st.NewWordCooldownMinutes,
-		&st.SkipNewWordsVisible,
-		&st.ExtendSessionWithExtraWords,
-		&st.BaselineDueTodayEnabled,
-		&st.BaselineDueTodayValue,
-		&st.BaselineStrugglingEnabled,
-		&st.BaselineStrugglingValue,
-		&st.BaselineLearningEnabled,
-		&st.BaselineLearningValue,
-		&st.BaselineNewBucketEnabled,
-		&st.BaselineNewBucketValue,
-		&st.BaselineAccuracyEnabled,
-		&st.BaselineAccuracyValue,
-		&st.LeechThreshold,
-		&st.BaselineLapsedEnabled,
-		&st.BaselineLapsedValue,
-		&gamificationEnabledInt,
-		&st.GamificationFrequency,
-		&cycleAdvanceOnSuccessOnlyInt,
-		&cycleAdvanceOnKnownOnlyInt,
 		&st.TrainMode,
 		&st.TrainBucket,
 		&trainLangsJSON,
-		&trainMnemonicsInt,
-		&trainComponentsInt,
+		&st.TrainMnemonics,
+		&st.TrainComponents,
 		&trainTagsJSON,
-		&st.BlurPinyin,
-		&st.NoAutoVoiceOnBlur,
-		&st.CelebrateBucketChange,
-		&st.SkipRevealAnswer,
-		&st.VoiceUnavailable,
-		&st.RandomModeRangeTranslToZh,
-		&st.RandomModeRangeZhToTransl,
-		&st.RandomModeRangeZhPinyinToTransl,
-		&st.RandomModeRangeZhToTranslNoSound,
-		&st.RandomModeRangeVoiceToTransl,
-		&st.RandomModeRangeVoiceToZh,
-		&st.GameModeMismatch,
-		&st.GameModeNewest,
-		&st.GameModeHardest,
-		&st.GameModeLastMistakes,
-		&st.GamificationHidePinyinFromBucket,
-		&st.MatchGamePinyinReveal,
-		&st.MatchGameSM2Update,
-		&st.MatchGameShowSummary,
-		&st.WrongAnswerRetryMode,
-		&st.ComponentCoverageThreshold,
-		&st.SentenceBlankEnabled,
-		&st.SentenceBlankRatio,
-		&st.SentenceHighlightEnabled,
-		&st.ShowTraditional,
-		&autoSubwordsInt,
-		&st.TranslationRankingEnabled,
-		&st.AutoplayAlways,
-		&st.AutofocusDesktop,
-		&st.AutofocusMobile,
-		&st.MaxTranslationsShown,
-		&st.TranslationHideUnranked,
-		&st.TranslationUserOrder,
 		&st.UILang,
-	)
-	st.GamificationEnabled = gamificationEnabledInt == 1
-	st.CycleAdvanceOnSuccessOnly = cycleAdvanceOnSuccessOnlyInt == 1
-	st.CycleAdvanceOnKnownOnly = cycleAdvanceOnKnownOnlyInt == 1
-	st.TrainMnemonics = trainMnemonicsInt != 0
-	st.TrainComponents = trainComponentsInt != 0
-	st.AutoSubwords = autoSubwordsInt != 0
+	}
+	for _, c := range settingColumns {
+		cols = append(cols, "COALESCE("+c.name+", "+c.def+")")
+		dest = append(dest, c.field(&st))
+	}
+	err = q.QueryRowContext(ctx,
+		`SELECT `+strings.Join(cols, ", ")+` FROM user_settings WHERE user_id = ?`, userID).Scan(dest...)
 	if err != nil {
 		return nil, "", "", "", fmt.Errorf("get user settings: %w", err)
 	}
@@ -351,9 +312,8 @@ func (s *Store) GetUserSettingsRaw(ctx context.Context, userID int64) (
 	return &st, salt, deeplEnc, llmEnc, nil
 }
 
-// UpdateTrainingFilters saves the training page filter settings for a user.
-// SetUILang stores the user's app (UI) language. It is kept out of
-// UpdateUserSettings so the full-payload settings PATCH cannot wipe it.
+// SetUILang stores the user's app (UI) language. It has its own endpoint, so
+// it is not in settingColumns.
 func (s *Store) SetUILang(ctx context.Context, userID int64, lang string) error {
 	if err := s.ensureUserSettings(ctx, userID); err != nil {
 		return err
@@ -365,6 +325,7 @@ func (s *Store) SetUILang(ctx context.Context, userID int64, lang string) error 
 	return nil
 }
 
+// UpdateTrainingFilters saves the training page filter settings for a user.
 func (s *Store) UpdateTrainingFilters(ctx context.Context, userID int64, mode, bucket string, langs []string, mnemonics, components bool, tags []string) error {
 	if err := s.ensureUserSettings(ctx, userID); err != nil {
 		return err
@@ -410,149 +371,49 @@ func (s *Store) UpdateTrainingFilters(ctx context.Context, userID int64, mode, b
 	return err
 }
 
-// UpdateUserSettings saves language and quiz-mode preferences.
-func (s *Store) UpdateUserSettings(ctx context.Context, userID int64, st models.UserSettings) error {
+// PatchUserSettings reads the settings of a user, calls change and saves the
+// result, in one transaction. An error of change is returned and nothing is
+// saved. change must not use the store: the transaction has the only connection.
+func (s *Store) PatchUserSettings(ctx context.Context, userID int64, change func(st *models.UserSettings) error) error {
 	if err := s.ensureUserSettings(ctx, userID); err != nil {
 		return err
 	}
-	_, err := s.db.ExecContext(ctx, `
-		UPDATE user_settings SET
-			primary_lang                    = ?,
-			secondary_lang                  = ?,
-			prog_new                        = ?,
-			prog_tier_struggling            = ?,
-			prog_tier_learning              = ?,
-			prog_tier_practicing            = ?,
-			prog_tier_mastered              = ?,
-			new_word_mode_0                 = ?,
-			new_word_mode_1                 = ?,
-			new_word_mode_2                 = ?,
-			cycle_sequence                  = ?,
-			cycle_advance_on_success_only   = ?,
-			cycle_advance_on_known_only     = ?,
-			new_word_require_zh             = ?,
-			new_word_require_trans          = ?,
-			accept_correct_mode             = ?,
-			max_new_words_per_day           = ?,
-			new_word_cooldown_minutes       = ?,
-			skip_new_words_visible          = ?,
-			extend_session_with_extra_words = ?,
-			baseline_due_today_enabled      = ?,
-			baseline_due_today_value        = ?,
-			baseline_struggling_enabled     = ?,
-			baseline_struggling_value       = ?,
-			baseline_learning_enabled       = ?,
-			baseline_learning_value         = ?,
-			baseline_new_bucket_enabled     = ?,
-			baseline_new_bucket_value       = ?,
-			baseline_accuracy_enabled       = ?,
-			baseline_accuracy_value         = ?,
-			leech_threshold                 = ?,
-			baseline_lapsed_enabled         = ?,
-			baseline_lapsed_value           = ?,
-			gamification_enabled            = ?,
-			gamification_frequency          = ?,
-			blur_pinyin                     = ?,
-			no_auto_voice_on_blur           = ?,
-			celebrate_bucket_change         = ?,
-			skip_reveal_answer              = ?,
-			voice_unavailable               = ?,
-			random_mode_range_transl_to_zh          = ?,
-			random_mode_range_zh_to_transl          = ?,
-			random_mode_range_zh_pinyin_to_transl   = ?,
-			random_mode_range_zh_to_transl_no_sound = ?,
-			random_mode_range_voice_to_transl       = ?,
-			random_mode_range_voice_to_zh           = ?,
-			game_mode_mismatch              = ?,
-			game_mode_newest                = ?,
-			game_mode_hardest               = ?,
-			game_mode_last_mistakes         = ?,
-			gamification_hide_pinyin_from_bucket = ?,
-			match_game_pinyin_reveal        = ?,
-			match_game_sm2_update           = ?,
-			match_game_show_summary         = ?,
-			wrong_answer_retry_mode         = ?,
-			component_coverage_threshold    = ?,
-			sentence_blank_enabled          = ?,
-			sentence_blank_ratio            = ?,
-			sentence_highlight_enabled      = ?,
-			show_traditional                = ?,
-			auto_subwords                   = ?,
-			translation_ranking_enabled     = ?,
-			autoplay_always                 = ?,
-			autofocus_desktop               = ?,
-			autofocus_mobile                = ?,
-			max_translations_shown          = ?,
-			translation_hide_unranked       = ?,
-			translation_user_order          = ?
-		WHERE user_id = ?`,
-		st.PrimaryLang, st.SecondaryLang,
-		st.ProgNew, st.ProgTierStruggling, st.ProgTierLearning,
-		st.ProgTierPracticing, st.ProgTierMastered,
-		st.NewWordMode0, st.NewWordMode1, st.NewWordMode2,
-		st.CycleSequence,
-		st.CycleAdvanceOnSuccessOnly,
-		st.CycleAdvanceOnKnownOnly,
-		st.NewWordRequireZh, st.NewWordRequireTrans,
-		st.AcceptCorrectMode,
-		st.MaxNewWordsPerDay,
-		st.NewWordCooldownMinutes,
-		st.SkipNewWordsVisible,
-		st.ExtendSessionWithExtraWords,
-		st.BaselineDueTodayEnabled,
-		st.BaselineDueTodayValue,
-		st.BaselineStrugglingEnabled,
-		st.BaselineStrugglingValue,
-		st.BaselineLearningEnabled,
-		st.BaselineLearningValue,
-		st.BaselineNewBucketEnabled,
-		st.BaselineNewBucketValue,
-		st.BaselineAccuracyEnabled,
-		st.BaselineAccuracyValue,
-		st.LeechThreshold,
-		st.BaselineLapsedEnabled,
-		st.BaselineLapsedValue,
-		st.GamificationEnabled,
-		st.GamificationFrequency,
-		st.BlurPinyin,
-		st.NoAutoVoiceOnBlur,
-		st.CelebrateBucketChange,
-		st.SkipRevealAnswer,
-		st.VoiceUnavailable,
-		st.RandomModeRangeTranslToZh,
-		st.RandomModeRangeZhToTransl,
-		st.RandomModeRangeZhPinyinToTransl,
-		st.RandomModeRangeZhToTranslNoSound,
-		st.RandomModeRangeVoiceToTransl,
-		st.RandomModeRangeVoiceToZh,
-		st.GameModeMismatch,
-		st.GameModeNewest,
-		st.GameModeHardest,
-		st.GameModeLastMistakes,
-		st.GamificationHidePinyinFromBucket,
-		st.MatchGamePinyinReveal,
-		st.MatchGameSM2Update,
-		st.MatchGameShowSummary,
-		st.WrongAnswerRetryMode,
-		st.ComponentCoverageThreshold,
-		st.SentenceBlankEnabled,
-		st.SentenceBlankRatio,
-		st.SentenceHighlightEnabled,
-		st.ShowTraditional,
-		st.AutoSubwords,
-		st.TranslationRankingEnabled,
-		st.AutoplayAlways,
-		st.AutofocusDesktop,
-		st.AutofocusMobile,
-		st.MaxTranslationsShown,
-		st.TranslationHideUnranked,
-		st.TranslationUserOrder,
-		userID,
-	)
-	if err == nil {
-		s.invalidateSettingsCache(userID)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("patch user settings: %w", err)
 	}
-	return err
+	defer tx.Rollback()
+
+	st, _, _, _, err := readUserSettings(ctx, tx, userID)
+	if err != nil {
+		return err
+	}
+	if err := change(st); err != nil {
+		return err
+	}
+	var sets []string
+	var args []any
+	for _, c := range settingColumns {
+		sets = append(sets, c.name+" = ?")
+		args = append(args, c.field(st))
+	}
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE user_settings SET `+strings.Join(sets, ", ")+` WHERE user_id = ?`, append(args, userID)...); err != nil {
+		return fmt.Errorf("patch user settings: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("patch user settings: %w", err)
+	}
+	s.invalidateSettingsCache(userID)
+	return nil
+}
+
+// UpdateUserSettings saves all settings of settingColumns.
+func (s *Store) UpdateUserSettings(ctx context.Context, userID int64, st models.UserSettings) error {
+	return s.PatchUserSettings(ctx, userID, func(stored *models.UserSettings) error {
+		*stored = st
+		return nil
+	})
 }
 
 // UpdateUserAPIKeys stores encrypted API keys and the LLM provider / local URL.

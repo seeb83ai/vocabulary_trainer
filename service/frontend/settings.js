@@ -435,9 +435,6 @@ function buildModePayload() {
     new_word_mode_0:        document.getElementById('mode-new-0')?.value           || 'transl_to_zh',
     new_word_mode_1:        document.getElementById('mode-new-1')?.value           || 'transl_to_zh',
     new_word_mode_2:        document.getElementById('mode-new-2')?.value           || 'zh_to_transl',
-    cycle_sequence:                 buildCycleSequence(),
-    cycle_advance_on_success_only:  (document.querySelector('input[name="cycle-advance-mode"]:checked') || {}).value === 'success',
-    cycle_advance_on_known_only:    (document.querySelector('input[name="cycle-advance-mode"]:checked') || {}).value === 'known',
     new_word_require_zh:            !!(document.getElementById('require-zh')?.checked),
     new_word_require_trans: !!(document.getElementById('require-trans')?.checked),
     wrong_answer_retry_mode: (document.querySelector('input[name="wrong-answer-retry-mode"]:checked') || {}).value || 'off',
@@ -445,19 +442,22 @@ function buildModePayload() {
     no_auto_voice_on_blur:  !!(document.getElementById('no-auto-voice-on-blur')?.checked),
     celebrate_bucket_change: !!(document.getElementById('celebrate-bucket-change')?.checked),
     skip_reveal_answer: !!(document.getElementById('skip-reveal-answer')?.checked),
-    ...buildRandomModePayload(),
     sentence_blank_enabled: !!(document.getElementById('sentence-blank-enabled')?.checked),
     sentence_blank_ratio:   parseInt(document.getElementById('sentence-blank-ratio')?.value || '20', 10),
     sentence_highlight_enabled: !!(document.getElementById('sentence-highlight-enabled')?.checked),
-    show_traditional: !!(document.getElementById('show-traditional')?.checked),
-    auto_subwords:           !!(document.getElementById('auto-subwords')?.checked),
-    autoplay_always:         !!(document.getElementById('autoplay-always')?.checked),
-    autofocus_desktop:       !!(document.getElementById('autofocus-desktop')?.checked),
-    autofocus_mobile:        !!(document.getElementById('autofocus-mobile')?.checked),
     translation_ranking_enabled: !!(document.getElementById('translation-ranking-enabled')?.checked),
     max_translations_shown:      parseInt(document.getElementById('max-translations-shown')?.value || '3', 10),
     translation_hide_unranked:   !!(document.getElementById('translation-hide-unranked')?.checked),
     translation_user_order:      document.getElementById('translation-user-order')?.value || 'first',
+  };
+}
+
+function buildCyclePayload() {
+  const advance = (document.querySelector('input[name="cycle-advance-mode"]:checked') || {}).value;
+  return {
+    cycle_sequence:                buildCycleSequence(),
+    cycle_advance_on_success_only: advance === 'success',
+    cycle_advance_on_known_only:   advance === 'known',
   };
 }
 
@@ -756,33 +756,54 @@ document.getElementById('component-coverage-threshold')?.addEventListener('input
 // ── Auto-save ────────────────────────────────────────────────────────────────
 // Every settings card except Change Password and API Keys (both security-
 // sensitive, explicit-submit flows) saves automatically as the user edits it.
-// Whatever field changed, the full settings payload is sent.
+// A save sends only the fields of the changed section, so it cannot undo a
+// change that another tab made in a different one.
 
-function buildFullSettingsPayload() {
-  return {
-    primary_lang:        document.getElementById('primary-lang')?.value   || 'en',
-    secondary_lang:      document.getElementById('secondary-lang')?.value || '',
-    accept_correct_mode: (document.querySelector('input[name="accept-correct-mode"]:checked') || {}).value || 'typo',
-    ...buildModePayload(),
-    ...buildDailyPayload(),
-    gamification_enabled:   !!(document.getElementById('gamification-enabled')?.checked),
-    gamification_frequency: parseInt(document.getElementById('gamification-frequency')?.value || '5', 10),
-    game_mode_mismatch:      !!(document.getElementById('game-mode-mismatch')?.checked),
-    game_mode_newest:        !!(document.getElementById('game-mode-newest')?.checked),
-    game_mode_hardest:       !!(document.getElementById('game-mode-hardest')?.checked),
-    game_mode_last_mistakes: !!(document.getElementById('game-mode-last-mistakes')?.checked),
-    gamification_hide_pinyin_from_bucket: document.getElementById('gamification-hide-pinyin-bucket')?.value || '70-84',
-    match_game_pinyin_reveal: document.getElementById('match-game-pinyin-reveal')?.value || 'always',
-    match_game_sm2_update: document.getElementById('match-game-sm2-update')?.value || 'always',
-    match_game_show_summary: document.getElementById('match-game-show-summary')?.checked !== false,
-    component_coverage_threshold: parseFloat(document.getElementById('component-coverage-threshold')?.value || '0'),
-  };
+// settingsPayload returns the fields of one data-settings-autosave group.
+function settingsPayload(group) {
+  switch (group) {
+    case 'lang':
+      return {
+        primary_lang:     document.getElementById('primary-lang')?.value   || 'en',
+        secondary_lang:   document.getElementById('secondary-lang')?.value || '',
+        show_traditional: !!(document.getElementById('show-traditional')?.checked),
+      };
+    case 'mode':        return buildModePayload();
+    case 'cycle':       return buildCyclePayload();
+    case 'random-mode': return buildRandomModePayload();
+    case 'daily':       return buildDailyPayload();
+    case 'accept-mode':
+      return {
+        accept_correct_mode: (document.querySelector('input[name="accept-correct-mode"]:checked') || {}).value || 'typo',
+      };
+    case 'gamification':
+      return {
+        gamification_enabled:   !!(document.getElementById('gamification-enabled')?.checked),
+        gamification_frequency: parseInt(document.getElementById('gamification-frequency')?.value || '5', 10),
+        game_mode_mismatch:      !!(document.getElementById('game-mode-mismatch')?.checked),
+        game_mode_newest:        !!(document.getElementById('game-mode-newest')?.checked),
+        game_mode_hardest:       !!(document.getElementById('game-mode-hardest')?.checked),
+        game_mode_last_mistakes: !!(document.getElementById('game-mode-last-mistakes')?.checked),
+        gamification_hide_pinyin_from_bucket: document.getElementById('gamification-hide-pinyin-bucket')?.value || '70-84',
+        match_game_pinyin_reveal: document.getElementById('match-game-pinyin-reveal')?.value || 'always',
+        match_game_sm2_update: document.getElementById('match-game-sm2-update')?.value || 'always',
+        match_game_show_summary: document.getElementById('match-game-show-summary')?.checked !== false,
+      };
+    case 'component-threshold':
+      return { component_coverage_threshold: parseFloat(document.getElementById('component-coverage-threshold')?.value || '0') };
+    case 'audio':
+      return { autoplay_always: !!(document.getElementById('autoplay-always')?.checked) };
+    case 'keyboard':
+      return {
+        autofocus_desktop: !!(document.getElementById('autofocus-desktop')?.checked),
+        autofocus_mobile:  !!(document.getElementById('autofocus-mobile')?.checked),
+      };
+    case 'subwords':
+      return { auto_subwords: !!(document.getElementById('auto-subwords')?.checked) };
+  }
 }
 
-// Pure: mirrors the per-card validation the old individual Save buttons used
-// to run before submitting. Only checks the concern owned by `group` — a
-// card with a stale invalid value elsewhere on the page still saves its own
-// change, exactly as the old per-button handlers behaved.
+// Pure: checks the payload of `group` before the save.
 function localValidationError(group, payload) {
   if (group === 'lang' && payload.secondary_lang !== '' && payload.primary_lang === payload.secondary_lang) {
     return t('settings.primarySecondaryDiffer');
@@ -800,9 +821,9 @@ function localValidationError(group, payload) {
 }
 
 const autoSaveTimers = {};
-// Every save sends all settings, so an older save that reaches the server
-// last would undo a newer one. Saves run one after the other, and each one
-// reads the form when it starts.
+// An older save that reaches the server last would undo a newer save of the
+// same section. Saves run one after the other, and each one reads the form
+// when it starts.
 let autoSaveChain = Promise.resolve();
 
 function scheduleAutoSave(group) {
@@ -813,7 +834,7 @@ function scheduleAutoSave(group) {
 }
 
 async function autoSaveSettings(group) {
-  const payload = buildFullSettingsPayload();
+  const payload = settingsPayload(group);
 
   const localErr = localValidationError(group, payload);
   if (localErr) {

@@ -96,7 +96,6 @@ type UserSettings struct {
 	NoAutoVoiceOnBlur                bool     `json:"no_auto_voice_on_blur"`
 	CelebrateBucketChange            bool     `json:"celebrate_bucket_change"`
 	SkipRevealAnswer                 bool     `json:"skip_reveal_answer"`
-	VoiceUnavailable                 bool     `json:"voice_unavailable"`
 	RandomModeRangeTranslToZh        string   `json:"random_mode_range_transl_to_zh"`
 	RandomModeRangeZhToTransl        string   `json:"random_mode_range_zh_to_transl"`
 	RandomModeRangeZhPinyinToTransl  string   `json:"random_mode_range_zh_pinyin_to_transl"`

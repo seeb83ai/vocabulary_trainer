@@ -62,9 +62,10 @@ function wizardToggleLang(langs, lang) {
   return langs.length === 1 ? langs : langs.filter(l => l !== lang);
 }
 
+// wizardSettingsPatch returns only the settings that the wizard asks for. The
+// server keeps all others.
 function wizardSettingsPatch(current, choices) {
   return {
-    ...current,
     max_new_words_per_day: choices.pace,
     gamification_enabled: choices.game,
     autoplay_always: choices.audio,
@@ -308,7 +309,7 @@ async function wizardFileDone(data, file, closeDialog) {
     await apiFetch('/api/settings', {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ...current, ...wizardLangSettings(current, langs) }),
+      body: JSON.stringify(wizardLangSettings(current, langs)),
     });
     await wizardSaveFilters(current, langs);
   } catch (err) {
@@ -325,7 +326,7 @@ async function wizardLibraryImport() {
     await apiFetch('/api/settings', {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ...current, ...wizardLangSettings(current, s.libLangs) }),
+      body: JSON.stringify(wizardLangSettings(current, s.libLangs)),
     });
     const jobs = s.match === 'all'
       ? await startMatchAllImport(s.sel, 'include')
