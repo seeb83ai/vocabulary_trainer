@@ -67,6 +67,26 @@ test.describe('Result screen shows the answer the server checked', () => {
     await captureForPR(page, 'train-submitted-answer');
   });
 
+  // Issue #747: the part in parentheses is optional, so it must not make an
+  // empty answer correct.
+  test('component card: an empty answer is wrong', async ({ page }) => {
+    const email = await setup(page);
+    const seedRes = await page.request.post('/api/words', {
+      data: { zh_text: '苹果', pinyin: 'píngguǒ', translations: { en: ['apple'] }, tags: [] },
+    });
+    expect(seedRes.ok()).toBeTruthy();
+    const definition = 'cliff; (variant of 厂)';
+    seedDueComponent(email, '厈', definition);
+    await page.route('**/api/quiz/next*', route => route.fulfill({
+      json: { ...componentCard, prompt: '厈', pinyin: 'hàn', definitions: { en: definition } },
+    }));
+
+    await page.goto('/train');
+    await expect(page.locator('#prompt-word')).toHaveText('厈', { timeout: 12_000 });
+    await page.locator('#answer-input').press('Enter');
+    await expect(page.locator('#result-icon')).toHaveText('Not quite', { timeout: 8_000 });
+  });
+
   test('word card: shows the answer the server received', async ({ page }) => {
     await setup(page);
     const seedRes = await page.request.post('/api/words', {

@@ -99,6 +99,10 @@
     { "answer": "river", "definition": "river/stream", "want": false },
     { "answer": "stream/river", "definition": "river/stream", "want": false },
     { "answer": "river/stream", "definition": "river/stream", "want": true },
-    { "answer": "", "definition": "tree", "want": false }
+    { "answer": "", "definition": "tree", "want": false },
+    { "answer": "", "definition": "tree; ", "want": false },
+    { "answer": "  ", "definition": "to see; (variant of 见)", "want": false },
+    { "answer": "?", "definition": "to see; (variant of 见)", "want": false },
+    { "answer": "(variant of 见)", "definition": "to see; (variant of 见)", "want": true }
   ]
 }
