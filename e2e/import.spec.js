@@ -28,6 +28,7 @@ test.describe('Vocabulary → Import', () => {
     }, { timeout: 15_000 }).toBe('done');
 
     await page.goto('/vocab');
+    await page.locator('#vocab-menu-btn').click();
     await page.locator('#open-import-btn').click();
     await page.locator('#import-tag-list button', { hasText: /^hsk3-2$/ }).click();
     await page.locator('#import-tag-list button', { hasText: /^hsk3-3$/ }).click();
@@ -78,6 +79,7 @@ test.describe('Vocabulary → Import', () => {
     });
 
     await page.goto('/vocab');
+    await page.locator('#vocab-menu-btn').click();
     await page.locator('#open-import-btn').click();
     await page.locator('#import-tag-list button', { hasText: /^hsk3-2$/ }).click();
     await page.locator('#import-next-btn').click();
@@ -106,6 +108,7 @@ test.describe('Vocabulary → Import', () => {
     await register(page, 'e2e-import-ref');
 
     await page.goto('/vocab');
+    await page.locator('#vocab-menu-btn').click();
     await page.locator('#open-import-btn').click();
     await page.locator('#import-tag-list button', { hasText: /^hsk3-1$/ }).click();
     await page.locator('#import-next-btn').click();
@@ -243,6 +246,7 @@ test.describe('Vocabulary → Import', () => {
     cli(`./cmd/import-cedict -db ${db} -file ../e2e/fixtures/library-update/cedict-update.u8 -lang en -append`);
 
     await page.goto('/vocab');
+    await page.locator('#vocab-menu-btn').click();
     await page.locator('#open-import-btn').click();
     const row = page.locator('#import-my-lists-rows li', { hasText: 'topic-e2esync' });
     await expect(row).toContainText('1 new · Update');
@@ -314,6 +318,7 @@ test.describe('Vocabulary → Import', () => {
     expect(add.status()).toBe(201);
 
     await page.goto('/vocab');
+    await page.locator('#vocab-menu-btn').click();
     await page.locator('#open-import-btn').click();
     const row = page.locator('#import-my-lists-rows li', { hasText: 'hsk3-1' });
     await expect(row).toContainText('1 new · Update');

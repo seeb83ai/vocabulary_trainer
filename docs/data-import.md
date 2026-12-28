@@ -31,7 +31,7 @@ Duplicate detection prevents the app from re-inserting entries where both the Ch
 
 ## HSK vocabulary import
 
-This tool adds an HSK word list to the shared library user (id=1). Users then import the list from the library on the training page or in **Vocabulary → Import**.
+This tool adds an HSK word list to the shared library user (id=1). Users then import the list from the library on the training page or in **Vocabulary → ⋯ → Import word lists**.
 
 The source is `complete.json` from [drkameleon/complete-hsk-vocabulary](https://github.com/drkameleon/complete-hsk-vocabulary) (MIT licence). The tool downloads the file, or reads a local copy with `-file`.
 
@@ -226,7 +226,7 @@ With HSK 2.0 + 3.0 and `-freq 8000`, there are about 12,600 candidate words (abo
 
 ## Topic word list import (import-topics)
 
-This tool loads the `data/topics/<topic>.csv` lists from `classify-topics` into the shared library (user 1). It tags each word with `topic-<topic>` (for example `topic-travel`) and marks each tag as importable. Users then see the topic lists next to the HSK lists in onboarding ("Let me choose word lists myself") and in Vocabulary → Import. When a user imports a list, translations come from CC-CEDICT/HanDeDict, as with the HSK lists. Words without a dictionary translation are skipped. `_none.csv` is not imported.
+This tool loads the `data/topics/<topic>.csv` lists from `classify-topics` into the shared library (user 1). It tags each word with `topic-<topic>` (for example `topic-travel`) and marks each tag as importable. Users then see the topic lists next to the HSK lists in onboarding ("Let me choose word lists myself") and in Vocabulary → ⋯ → Import word lists. When a user imports a list, translations come from CC-CEDICT/HanDeDict, as with the HSK lists. Words without a dictionary translation are skipped. `_none.csv` is not imported.
 
 If a word is not in the library yet (the non-HSK frequency words), the tool adds it with its CC-CEDICT pinyin. You can run the tool again safely: it only adds missing tags and words. Run `import-cedict` first, so that the new words get pinyin.
 
@@ -248,7 +248,7 @@ make import-topics
 
 A database migration (`v20261018200000_add_grammar_examples.go`) adds the examples from the tables of the [studycli.org Chinese grammar guide](https://studycli.org/learn-chinese/chinese-grammar/) to the shared library (user 1). There is no tool to run. The list has about 35 example sentences and about 80 words and short phrases (time words, pronouns, question words, possessives, measure words and grammar terms).
 
-- Each entry gets the importable tag `grammar`. Sentences also get `grammar_s`. Users import the list in onboarding or in Vocabulary → Import.
+- Each entry gets the importable tag `grammar`. Sentences also get `grammar_s`. Users import the list in onboarding or in Vocabulary → ⋯ → Import word lists.
 - If the library already has a word, the migration only adds the tag. It does not change the translations of the word.
 - A new word gets the pinyin from the page and an English and a German translation. A later library refresh replaces these translations with the CC-CEDICT/HanDeDict ones when the dictionary has the word. Sentences keep their translations.
 - The migration runs only when the library already has translations (a server with imported dictionaries and HSK lists). On a new or empty database, it does nothing, and the list does not come later.

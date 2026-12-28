@@ -4,7 +4,7 @@ import { test, expect } from '@playwright/test';
 import { captureForPR } from './helpers/screenshot.js';
 
 // Redesigned Vocabulary page (app redesign handoff): header with summary,
-// Import / Add word / ⋯ menu, a toolbar with Words/Components, search and
+// Add word / ⋯ menu, a toolbar with Words/Components, search and
 // filter chips, "More filters" (level, tags, missing language, sort), a row
 // list, and an Add/Edit sheet. Each test registers its own user.
 
@@ -103,15 +103,29 @@ test.describe('Vocabulary redesign – desktop', () => {
     await expect(page.locator('#words-tbody .vb-row')).toHaveCount(0);
   });
 
-  test('the ⋯ menu offers download, CSV upload and tag management', async ({ page }) => {
+  test('the ⋯ menu offers export, CSV import and tag management', async ({ page }) => {
     await registerUser(page);
     await seed(page, '你好', 'nǐ hǎo', { en: ['hello'] }, ['greetings']);
     await page.goto('/vocab');
 
     await page.locator('#vocab-menu-btn').click();
-    await expect(page.locator('#download-btn')).toBeVisible();
-    await expect(page.locator('#csv-upload-btn')).toBeVisible();
+    await expect(page.locator('.vb-header-actions > button')).toHaveText(['Add word']);
+    await expect(page.locator('#vocab-menu #open-import-btn')).toHaveText('Import word lists');
+    await expect(page.locator('#download-btn')).toHaveText('Export Vocabulary');
+    await expect(page.locator('#csv-upload-btn')).toHaveText('Import CSV');
     await captureForPR(page, 'vocab-menu');
+
+    // The dialogs have the same names as the menu items.
+    await page.locator('#download-btn').click();
+    await expect(page.locator('#download-modal h3')).toHaveText('Export Vocabulary');
+    await captureForPR(page, 'vocab-export-dialog');
+    await page.locator('#dl-cancel-btn').click();
+    await page.locator('#vocab-menu-btn').click();
+    await page.locator('#csv-upload-btn').click();
+    await expect(page.locator('#csv-upload-modal h3')).toHaveText('Import CSV Vocabulary');
+    await captureForPR(page, 'vocab-csv-import-dialog');
+    await page.locator('#csv-upload-cancel-btn').click();
+    await page.locator('#vocab-menu-btn').click();
     await page.locator('#open-tags-btn').click();
     await expect(page.locator('#vocab-sheet')).toBeVisible();
     await expect(page.locator('#panel-tags')).toBeVisible();
