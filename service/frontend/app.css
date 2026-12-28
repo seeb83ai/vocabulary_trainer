@@ -921,6 +921,7 @@ label.st-text { cursor: pointer; }
 .mm-main { max-width: 820px; padding-bottom: 120px; }
 .mm-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 14px 20px; flex-wrap: wrap; margin-bottom: 20px; }
 .mm-head .page-sub { margin-bottom: 0; }
+.mm-tools { display: flex; gap: 8px; flex-wrap: wrap; }
 .mm-list { display: flex; flex-direction: column; gap: 10px; }
 .mm-list.hidden { display: none; }
 .mm-row { background: #fff; border: 1px solid #e5e7eb; border-radius: 18px; padding: 14px 16px; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px 16px; align-items: center; }

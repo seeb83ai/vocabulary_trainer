@@ -214,7 +214,7 @@ func TestUpsertConfusion_IncrementsCount(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	items, err := s.GetConfusions(context.Background(), int64(2))
+	items, err := s.GetConfusions(context.Background(), int64(2), time.Time{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -236,7 +236,7 @@ func TestGetConfusions_LastSeenUpdated(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	items, err := s.GetConfusions(context.Background(), int64(2))
+	items, err := s.GetConfusions(context.Background(), int64(2), time.Time{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -302,7 +302,7 @@ func TestGetConfusions_PopulatesEnTexts(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	items, err := s.GetConfusions(context.Background(), int64(2))
+	items, err := s.GetConfusions(context.Background(), int64(2), time.Time{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -352,7 +352,7 @@ func TestGetConfusions_DropsRowReferencingAnotherUsersWord(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	items, err := s.GetConfusions(ctx, int64(1))
+	items, err := s.GetConfusions(ctx, int64(1), time.Time{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -458,7 +458,7 @@ func TestUpsertConfusion_DifferentModesSeparateRows(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	items, err := s.GetConfusions(context.Background(), int64(2))
+	items, err := s.GetConfusions(context.Background(), int64(2), time.Time{})
 	if err != nil {
 		t.Fatal(err)
 	}

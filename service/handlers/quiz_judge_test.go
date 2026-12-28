@@ -167,7 +167,7 @@ func TestJudgeAnswer(t *testing.T) {
 	}
 
 	// The check only reads: the caller stores the mix-up after the answer.
-	items, err := s.GetConfusions(ctx, user)
+	items, err := s.GetConfusions(ctx, user, time.Time{})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -76,7 +76,7 @@ All routes are registered in `service/handlers/routes.go`. `go test` checks that
 | `POST` | `/api/chinese-forms` | `{zh_text}` → `{simplified, traditional}`: the simplified and the traditional form of a text typed in either script, from CC-CEDICT/HanDeDict (char by char when the word is not in the dictionaries; no LLM) |
 | `GET` | `/api/github/config` | Whether in-app issue reporting is enabled (`{"enabled":bool}`) |
 | `POST` | `/api/github/issues` | Create a GitHub issue from an in-app report (only available when `GITHUB_TOKEN` + `GITHUB_ISSUE_REPO` are set; rate-limited per user and per IP). Optional `client_error` text is added as a folded *Last error* block |
-| `GET` | `/api/mismatches` | List all recorded confusion pairs (wrong answers that matched a different known word or hanzi component). With `show_traditional` on, word sides have `zh_traditional` / `confused_with_traditional` when the form differs |
+| `GET` | `/api/mismatches` | List the confusion pairs (wrong answers that matched a different known word or hanzi component) of the last 30 days. `?all=1` returns all pairs. `count` is always the all-time total. With `show_traditional` on, word sides have `zh_traditional` / `confused_with_traditional` when the form differs |
 | `GET` | `/api/hanzi/decompose` | Decompose Chinese characters into radicals and components (`chars` query param, max 20). Uses the decompositions that the user changed in the scene builder |
 | `GET` | `/api/hmm/actors` | List all HMM actor mappings (pinyin initial → person) |
 | `PUT` | `/api/hmm/actors/{initial}` | Update actor name for an initial |

@@ -8,16 +8,22 @@
         <h1 class="page-title" data-i18n="mismatches.title">Mismatches</h1>
         <p class="page-sub" data-i18n="mismatches.subtitle">Words you mixed up with other words you know.</p>
       </div>
-      <div id="mm-sort" class="hidden ui-seg" role="group" data-i18n-aria-label="mismatches.sort" aria-label="Sort">
-        <button id="mm-sort-often" type="button" aria-pressed="true" data-i18n="mismatches.mostOften">Most often</button>
-        <button id="mm-sort-recent" type="button" aria-pressed="false" data-i18n="mismatches.mostRecent">Most recent</button>
+      <div class="mm-tools">
+        <div id="mm-range" class="ui-seg" role="group" data-i18n-aria-label="mismatches.range" aria-label="Period">
+          <button id="mm-range-30" type="button" aria-pressed="true" data-i18n="mismatches.last30Days">Last 30 days</button>
+          <button id="mm-range-all" type="button" aria-pressed="false" data-i18n="mismatches.all">All</button>
+        </div>
+        <div id="mm-sort" class="hidden ui-seg" role="group" data-i18n-aria-label="mismatches.sort" aria-label="Sort">
+          <button id="mm-sort-often" type="button" aria-pressed="true" data-i18n="mismatches.mostOften">Most often</button>
+          <button id="mm-sort-recent" type="button" aria-pressed="false" data-i18n="mismatches.mostRecent">Most recent</button>
+        </div>
       </div>
     </div>
 
     <!-- Empty state -->
     <div id="empty-state" class="hidden tr-card mm-empty">
       <div class="mm-empty-tile hanzi">清</div>
-      <h2 class="mm-empty-title" data-i18n="mismatches.noConfusions">No mix-ups yet</h2>
+      <h2 id="empty-title" class="mm-empty-title" data-i18n="mismatches.noConfusions">No mix-ups yet</h2>
       <p class="mm-empty-body" data-i18n="mismatches.emptyBody">When you type a meaning that belongs to another word, the pair shows up here so you can practise it.</p>
       <a href="/train" class="ui-btn ui-btn-primary" data-i18n="mismatches.toTrain">Go to training</a>
     </div>
