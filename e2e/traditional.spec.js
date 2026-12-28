@@ -241,6 +241,41 @@ test.describe('Traditional input', () => {
     await expect(page.locator('#result-icon')).toHaveText('Not quite');
   });
 
+  // Issue #734: the retype screen refused the traditional form of a word that
+  // ends in punctuation, so the learner could not continue with it.
+  test('the retype after a wrong answer accepts the traditional form of a word that ends in ？', async ({ page }) => {
+    await registerFreshUser(page, 'trad-retype');
+    const res = await page.request.post('/api/words', {
+      data: { zh_text: '你好吗？', traditional: '你好嗎？', pinyin: '', translations: { en: ['how are you'] }, translation_sources: { en: ['user'] }, tags: [], start_training: true },
+    });
+    expect(res.status()).toBe(201);
+    const settings = await (await page.request.get('/api/settings')).json();
+    await page.request.patch('/api/settings', { data: { ...settings, show_traditional: true, wrong_answer_retry_mode: 'matched' } });
+    await useMode(page, 'transl_to_zh');
+    await page.goto('/train');
+    await expect(page.locator('#prompt-word')).toHaveText('how are you', { timeout: 12_000 });
+    await answer(page, '不知道');
+    await expect(page.locator('#result-icon')).toHaveText('Not quite');
+
+    const retype = page.locator('#wrong-retype-zh-input');
+    const next = page.locator('#next-btn');
+    await expect(next).toBeDisabled();
+    await retype.fill('你們好嗎');
+    await expect(next).toBeDisabled();
+    for (const text of ['你好嗎', '你好嗎？', '你好吗']) {
+      await retype.fill('');
+      await expect(next).toBeDisabled();
+      await retype.fill(text);
+      await expect(page.locator('#wrong-retype-zh-check')).toHaveText('✓');
+      await expect(next).toBeEnabled();
+      if (text === '你好嗎') {
+        // The color of the button has a transition.
+        await expect(next).toHaveCSS('background-color', 'rgb(37, 99, 235)');
+        await captureForPR(page, 'train-retype-traditional-punctuation');
+      }
+    }
+  });
+
   test('the character breakdown shows the traditional characters that differ', async ({ page }) => {
     await page.route('**/api/hanzi/decompose*', route => {
       const chars = [...new URL(route.request().url()).searchParams.get('chars')];

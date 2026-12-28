@@ -128,10 +128,10 @@ describe('wizardSettingsPatch', () => {
     expect(patch.secondary_lang).toBe('');
   });
 
-  it('keeps every other setting and applies pace, gamification and audio', () => {
+  it('contains only pace, gamification and audio without a language choice', () => {
     const current = { max_new_words_per_day: 5, gamification_enabled: true, autoplay_always: false, blur_pinyin: true };
     expect(wizardSettingsPatch(current, { pace: 20, game: false, audio: true })).toEqual({
-      max_new_words_per_day: 20, gamification_enabled: false, autoplay_always: true, blur_pinyin: true,
+      max_new_words_per_day: 20, gamification_enabled: false, autoplay_always: true,
     });
   });
 });

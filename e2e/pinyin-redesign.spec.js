@@ -105,3 +105,164 @@ test.describe('Pinyin redesign – phone', () => {
     await captureForPR(page, 'pinyin-question-phone');
   });
 });
+
+// Issue #738: a failed answer request must not block the training.
+test.describe('Pinyin – retry, dialogs and sound (issue #738)', () => {
+  test.use({ viewport: { width: 1280, height: 900 } });
+
+  const RIGHT_ANSWER = { ...WRONG_ANSWER, correct: true, your_answer: '11', confused_with: null };
+  const CARD_TYPE = { sound_id: 21, audio_file: 'ba4.mp3', mode: 'type' };
+
+  // failFirstAnswer lets the first answer request fail and records all bodies.
+  async function failFirstAnswer(page) {
+    const bodies = [];
+    await page.route('**/api/pinyin-quiz/answer', (r) => {
+      bodies.push(r.request().postDataJSON());
+      return bodies.length === 1
+        ? r.fulfill({ status: 500, json: { error: 'database is locked' } })
+        : r.fulfill({ json: RIGHT_ANSWER });
+    });
+    return bodies;
+  }
+
+  async function countNextRequests(page) {
+    const urls = [];
+    page.on('request', (r) => { if (r.url().includes('/api/pinyin-quiz/next')) urls.push(r.url()); });
+    return urls;
+  }
+
+  test('a failed answer shows the error and the learner can pick again', async ({ page }) => {
+    await mockPinyin(page, { next: CARD_MC });
+    const bodies = await failFirstAnswer(page);
+    await page.goto('/pinyin');
+    const options = page.locator('#mc-options .mc-btn');
+    await expect(options).toHaveCount(4, { timeout: 10_000 });
+    const before = await page.locator('#mc-options').innerHTML();
+
+    await options.filter({ hasText: 'mǎ' }).click();
+    await expect(page.locator('#error-msg')).toHaveText('database is locked');
+    expect(await page.locator('#mc-options').innerHTML()).toBe(before);
+
+    await options.filter({ hasText: 'mǎ' }).click();
+    await expect(page.locator('#result-area')).toBeVisible();
+    await expect(page.locator('#result-icon')).toHaveText('Correct');
+    await expect(page.locator('#error-state')).toBeHidden();
+    await expect(page.locator('#pinyin-progress-label')).toHaveText('1 of 5 today');
+    const sent = { sound_id: 11, answer: '11', mode: 'multiple_choice' };
+    expect(bodies).toEqual([sent, sent]);
+  });
+
+  test('a failed typed answer stays in the field and can be sent again', async ({ page }) => {
+    await mockPinyin(page, { next: CARD_TYPE });
+    const bodies = await failFirstAnswer(page);
+    await page.goto('/pinyin');
+    const input = page.locator('#answer-input');
+    await expect(input).toBeVisible({ timeout: 10_000 });
+
+    await input.fill('ba4');
+    await input.press('Enter');
+    await expect(page.locator('#error-msg')).toHaveText('database is locked');
+    await expect(input).toHaveValue('ba4');
+
+    await input.press('Enter');
+    await expect(page.locator('#result-area')).toBeVisible();
+    await expect(page.locator('#error-state')).toBeHidden();
+    expect(bodies.map(b => b.answer)).toEqual(['ba4', 'ba4']);
+  });
+
+  test('a late failure of an old card does not unlock the next card', async ({ page }) => {
+    await mockPinyin(page, { next: CARD_MC });
+    const held = [];
+    await page.route('**/api/pinyin-quiz/answer', (r) => { held.push(r); });
+    await page.goto('/pinyin');
+    const option = page.locator('#mc-options .mc-btn', { hasText: 'mǎ' });
+    await option.click({ timeout: 10_000 });
+    await expect.poll(() => held.length).toBe(1);
+
+    // A group chip loads a new card while the first answer is on its way.
+    const next = page.waitForResponse('**/api/pinyin-quiz/next**');
+    await page.locator('#tag-chips .tag-btn', { hasText: 'tones' }).click();
+    await next;
+    await option.click();
+    await expect.poll(() => held.length).toBe(2);
+
+    await held[0].fulfill({ status: 500, json: { error: 'database is locked' } });
+    await expect(page.locator('#error-msg')).toHaveText('database is locked');
+    await option.click();
+    await page.waitForTimeout(300);
+    expect(held.length).toBe(2);
+  });
+
+  test('Enter in the report dialog does not load the next card', async ({ page }) => {
+    await mockPinyin(page, { next: CARD_MC });
+    const nextRequests = await countNextRequests(page);
+    await page.goto('/pinyin');
+    await page.locator('#mc-options .mc-btn', { hasText: 'mà' }).click({ timeout: 10_000 });
+    await expect(page.locator('#result-area')).toBeVisible();
+
+    await page.locator('#nav-report').click({ timeout: 10_000 });
+    await expect(page.locator('#issue-modal')).toBeVisible({ timeout: 10_000 });
+    await page.locator('#issue-title').press('Enter');
+    await page.locator('#issue-description').fill('one');
+    await page.locator('#issue-description').press('Enter');
+    await expect(page.locator('#issue-description')).toHaveValue('one\n');
+    await page.locator('#issue-cancel').press('Enter');
+    await expect(page.locator('#issue-modal')).toBeHidden();
+    await expect(page.locator('#result-area')).toBeVisible();
+    expect(nextRequests).toHaveLength(1);
+
+    // Without the dialog, Enter still continues.
+    await page.keyboard.press('Enter');
+    await expect(page.locator('#card-area')).toBeVisible();
+    expect(nextRequests).toHaveLength(2);
+  });
+
+  test('Enter in the More sheet does not load the next card', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await mockPinyin(page, { next: CARD_MC });
+    const nextRequests = await countNextRequests(page);
+    await page.goto('/pinyin');
+    await page.locator('#mc-options .mc-btn', { hasText: 'mà' }).click({ timeout: 10_000 });
+    await expect(page.locator('#result-area')).toBeVisible();
+
+    await page.locator('#tab-more').click();
+    await page.locator('#more-sheet a[href="/settings"]').press('Enter');
+    await expect(page).toHaveURL(/\/settings$/);
+    expect(nextRequests).toHaveLength(1);
+  });
+
+  test('the sound of the last card stops when the learner continues', async ({ page }) => {
+    // 30 s of silence, so a clip that nobody stops still plays at the end.
+    const samples = 30 * 8000;
+    const wav = Buffer.alloc(44 + samples, 128);
+    wav.write('RIFF', 0); wav.writeUInt32LE(36 + samples, 4); wav.write('WAVEfmt ', 8);
+    wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22);
+    wav.writeUInt32LE(8000, 24); wav.writeUInt32LE(8000, 28);
+    wav.writeUInt16LE(1, 32); wav.writeUInt16LE(8, 34);
+    wav.write('data', 36); wav.writeUInt32LE(samples, 40);
+
+    await page.addInitScript(() => {
+      window.__clips = [];
+      const play = HTMLMediaElement.prototype.play;
+      HTMLMediaElement.prototype.play = function () {
+        window.__clips.push(this);
+        return play.call(this);
+      };
+    });
+    const playing = () => page.evaluate(() =>
+      window.__clips.filter(c => !c.paused && c.currentTime > 0).map(c => c.src.split('/').pop()));
+
+    await mockPinyin(page, { next: CARD_MC });
+    await page.route('**/api/pinyin-quiz/audio/**', r => r.fulfill({ contentType: 'audio/wav', body: wav }));
+    await page.goto('/pinyin');
+    await page.locator('#mc-options .mc-btn', { hasText: 'mà' }).click({ timeout: 10_000 });
+    await page.locator('#tone-variants .py-variant').first().click();
+    await expect.poll(playing).toEqual(['ma1.mp3']);
+
+    // No card is due any more: the done screen is silent.
+    await page.route('**/api/pinyin-quiz/next**', r => r.fulfill({ status: 404, json: { error: 'no pinyin sounds available' } }));
+    await page.locator('#next-btn').click();
+    await expect(page.locator('#success-state')).toBeVisible();
+    expect(await playing()).toEqual([]);
+  });
+});

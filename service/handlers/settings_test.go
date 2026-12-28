@@ -4,11 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 	"vocabulary_trainer/llm"
 	"vocabulary_trainer/models"
 )
@@ -1480,30 +1483,6 @@ func TestSettingsPatchWrongAnswerRetryModeInvalid(t *testing.T) {
 	}
 }
 
-func TestSettingsPatch_VoiceUnavailable(t *testing.T) {
-	s := openTestDB(t)
-	r := newRouter(s)
-
-	rec := do(t, r, "GET", "/api/settings", nil)
-	var st map[string]any
-	decodeJSON(t, rec, &st)
-	if st["voice_unavailable"] != false {
-		t.Errorf("voice_unavailable: want false by default, got %v", st["voice_unavailable"])
-	}
-
-	body := baseSettingsPatch()
-	body["voice_unavailable"] = true
-	rec = do(t, r, "PATCH", "/api/settings", body)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("patch status %d: %s", rec.Code, rec.Body.String())
-	}
-	rec2 := do(t, r, "GET", "/api/settings", nil)
-	decodeJSON(t, rec2, &st)
-	if st["voice_unavailable"] != true {
-		t.Errorf("voice_unavailable: want true after update, got %v", st["voice_unavailable"])
-	}
-}
-
 func TestSettingsPatch_GameModeFields(t *testing.T) {
 	s := openTestDB(t)
 	r := newRouter(s)
@@ -1940,7 +1919,6 @@ func nonDefaultSettings() []settingChange {
 		{"no_auto_voice_on_blur", true},
 		{"celebrate_bucket_change", true},
 		{"skip_reveal_answer", true},
-		{"voice_unavailable", true},
 		{"random_mode_range_transl_to_zh", "new,85-100"},
 		{"random_mode_range_zh_to_transl", "0-49,85-100"},
 		{"random_mode_range_zh_pinyin_to_transl", "new,50-69"},
@@ -2157,5 +2135,67 @@ func TestSettingsPatch_IgnoresFieldsOfOtherEndpoints(t *testing.T) {
 	}
 	if salt != wantSalt || deeplEnc != "deepl-enc" || llmEnc != "llm-enc" {
 		t.Errorf("API keys changed: salt %q (want %q), deepl %q, llm %q", salt, wantSalt, deeplEnc, llmEnc)
+	}
+}
+
+// Two requests at the same time must not undo each other: the read, the change
+// and the write are one transaction.
+func TestSettingsPatch_ParallelRequestsKeepAllChanges(t *testing.T) {
+	s := openTestDB(t)
+	r := newRouter(s)
+
+	want := getSettingsMap(t, r)
+	var wg sync.WaitGroup
+	for _, c := range nonDefaultSettings() {
+		// The two languages must differ, so their order is important.
+		if c.field == "primary_lang" || c.field == "secondary_lang" {
+			continue
+		}
+		want[c.field] = c.value
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if rec := do(t, r, http.MethodPatch, "/api/settings", map[string]any{c.field: c.value}); rec.Code != http.StatusOK {
+				t.Errorf("PATCH %s: status %d: %s", c.field, rec.Code, rec.Body)
+			}
+		}()
+	}
+	wg.Wait()
+	compareSettings(t, "after parallel requests", getSettingsMap(t, r), want)
+}
+
+// The database has one connection. A client that sends its body slowly must
+// not hold it.
+func TestSettingsPatch_SlowBodyDoesNotBlockOtherRequests(t *testing.T) {
+	s := openTestDB(t)
+	r := newRouter(s)
+
+	body, client := io.Pipe()
+	req := httptest.NewRequest(http.MethodPatch, "/api/settings", body)
+	rec := httptest.NewRecorder()
+	patched := make(chan struct{})
+	go func() {
+		defer close(patched)
+		r.ServeHTTP(rec, req)
+	}()
+	// The write returns when the handler has started to read the body.
+	if _, err := io.WriteString(client, `{"sentence_blank_ratio":`); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, _, _, _, err := s.GetUserSettingsRaw(ctx, 2); err != nil {
+		t.Errorf("read during the slow request: %v", err)
+	}
+
+	io.WriteString(client, `40}`)
+	client.Close()
+	<-patched
+	if rec.Code != http.StatusOK {
+		t.Fatalf("PATCH: status %d: %s", rec.Code, rec.Body)
+	}
+	if got := getSettingsMap(t, r)["sentence_blank_ratio"]; got != 40.0 {
+		t.Errorf("sentence_blank_ratio = %v, want 40", got)
 	}
 }

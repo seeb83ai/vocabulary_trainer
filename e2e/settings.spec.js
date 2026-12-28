@@ -38,6 +38,40 @@ test.describe('Settings – Auto-save', () => {
     await page.locator('input[name="accept-correct-mode"][value="typo"]').check();
     await expect(page.locator('[data-testid="toast"]')).toBeVisible();
   });
+
+  // Issue #704: a save sends only the fields of the changed section.
+  test('a save keeps a change that another tab made in a different section', async ({ page }) => {
+    await page.goto('/settings');
+    await expect(page.locator('body')).toHaveAttribute('data-settings-loaded', 'true');
+
+    const other = await page.request.patch('/api/settings', { data: { gamification_frequency: 42 } });
+    expect(other.ok()).toBe(true);
+
+    await page.locator('input[name="accept-correct-mode"][value="always"]').check();
+    await expect(page.locator('[data-testid="toast"]')).toBeVisible();
+
+    const st = await (await page.request.get('/api/settings')).json();
+    expect(st.accept_correct_mode).toBe('always');
+    expect(st.gamification_frequency).toBe(42);
+
+    await page.request.patch('/api/settings', { data: { gamification_frequency: 5, accept_correct_mode: 'typo' } });
+  });
+
+  test('an invalid section does not block the save of another section', async ({ page }) => {
+    await page.goto('/settings');
+    await expect(page.locator('body')).toHaveAttribute('data-settings-loaded', 'true');
+
+    // The server rejects a cycle with one step.
+    const rejected = page.waitForResponse(r => r.url().endsWith('/api/settings') && r.request().method() === 'PATCH');
+    for (let i = 1; i < 7; i++) await page.locator(`#cycle-step-${i}`).selectOption('');
+    expect((await rejected).status()).toBe(400);
+
+    const saved = page.waitForResponse(r => r.url().endsWith('/api/settings') && r.request().method() === 'PATCH');
+    await page.locator('input[name="accept-correct-mode"][value="always"]').check();
+    expect((await saved).status()).toBe(200);
+
+    await page.request.patch('/api/settings', { data: { accept_correct_mode: 'typo' } });
+  });
 });
 
 test.describe('Settings – Daily Learning', () => {

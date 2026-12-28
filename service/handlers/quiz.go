@@ -229,10 +229,9 @@ func answerRecord(userID, wordID int64, mode string, drill bool, st *models.User
 
 // answerBuckets returns the answer and help buckets of a word answer.
 func answerBuckets(mode string, pinyinSeen, audioPlayed, playPressed *bool, word *models.WordDetail, st *models.UserSettings) []string {
-	voiceUnavailable := st != nil && st.VoiceUnavailable
 	blurPinyin := st != nil && st.BlurPinyin
-	buckets := sm2.AnswerBuckets(mode, pinyinSeen, audioPlayed, voiceUnavailable)
-	return append(buckets, sm2.HelpBuckets(mode, pinyinSeen, playPressed, derefPinyin(word.Pinyin) != "", blurPinyin, voiceUnavailable)...)
+	buckets := sm2.AnswerBuckets(mode, pinyinSeen, audioPlayed)
+	return append(buckets, sm2.HelpBuckets(mode, pinyinSeen, playPressed, derefPinyin(word.Pinyin) != "", blurPinyin)...)
 }
 
 // RecordTime accumulates focused training seconds for today's daily stats.

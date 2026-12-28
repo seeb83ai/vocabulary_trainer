@@ -24,13 +24,25 @@ var validSortExprs = map[string]string{
 	"accuracy":    "CAST(COALESCE(p.total_correct + p.streak_bonus, 0) AS REAL) / NULLIF(COALESCE(p.total_attempts, 0), 0)|COALESCE(p.total_attempts, 0)",
 }
 
-// GetWords returns a paginated list of vocabulary entries (zh words with their en translations).
-// If reviewOnly is true, only words with needs_review = 1 are returned.
-// If hideUnseen is true, only words with at least one quiz attempt are returned.
-// bucket filters by accuracy tier (same rules as tierFilter / wordTier in app.js).
+// WordFilter selects and sorts the words of the vocabulary list. An empty
+// field does not filter.
+type WordFilter struct {
+	Query       string   // search in the zh text, pinyin and translations
+	Tags        []string // see tagFilterSQL
+	Bucket      string   // accuracy tier, see tierFilter
+	Due         string   // "today", "tomorrow", "known" or "lapsed"
+	ReviewOnly  bool     // only words with needs_review = 1
+	HideUnseen  bool     // only words with at least one quiz attempt
+	MissingLang string   // "en" or "de": only words without a translation in it
+	SortBy      string   // key of validSortExprs, default: creation time
+	SortDir     string   // "asc" or "desc" (default)
+}
+
+// GetWords returns one page of the vocabulary entries that match the filter (zh words with their
+// translations) and the total count. perPage <= 0 returns all entries.
 // The list shows the full vocabulary, so it includes words marked as known on
 // purpose and does not use wordPool.
-func (s *Store) GetWords(ctx context.Context, userID int64, q string, page, perPage int, sortBy, sortDir string, tags []string, reviewOnly bool, hideUnseen bool, bucket string, dueFilter string, missingLang string) ([]models.WordDetail, int, error) {
+func (s *Store) GetWords(ctx context.Context, userID int64, filter WordFilter, page, perPage int) ([]models.WordDetail, int, error) {
 	exportAll := perPage <= 0
 	if exportAll {
 		page = 1
@@ -44,23 +56,23 @@ func (s *Store) GetWords(ctx context.Context, userID int64, q string, page, perP
 	}
 	offset := (page - 1) * perPage
 
-	q = strings.TrimSpace(q)
+	q := strings.TrimSpace(filter.Query)
 
 	// Build optional tag filter clause
-	tagFilter, tagArgs := tagFilterSQL(tags)
+	tagFilter, tagArgs := tagFilterSQL(filter.Tags)
 
 	reviewFilter := ""
-	if reviewOnly {
+	if filter.ReviewOnly {
 		reviewFilter = " AND w.needs_review = 1"
 	}
 
 	hideUnseenFilter := ""
-	if hideUnseen {
+	if filter.HideUnseen {
 		hideUnseenFilter = " AND COALESCE(p.total_attempts, 0) > 0"
 	}
 
 	dueFilterSQL := ""
-	switch dueFilter {
+	switch filter.Due {
 	case "today":
 		dueFilterSQL = " AND p.due_date < date('now', '+1 day')"
 	case "tomorrow":
@@ -71,23 +83,24 @@ func (s *Store) GetWords(ctx context.Context, userID int64, q string, page, perP
 		dueFilterSQL = " AND p.consecutive_lapses >= 1 AND p.is_known = 0"
 	}
 
-	bucketFilter := tierFilter(bucket)
+	bucketFilter := tierFilter(filter.Bucket)
 
 	missingLangFilter := ""
 	var missingLangArgs []any
-	if missingLang == "en" || missingLang == "de" {
+	if filter.MissingLang == "en" || filter.MissingLang == "de" {
 		missingLangFilter = ` AND NOT EXISTS (
 			SELECT 1 FROM user_translations t
 			JOIN words tw ON t.translation_word_id = tw.id
 			WHERE t.zh_word_id = w.id AND tw.language = ?
 		)`
-		missingLangArgs = []any{missingLang}
+		missingLangArgs = []any{filter.MissingLang}
 	}
 
-	orderExpr, ok := validSortExprs[sortBy]
+	orderExpr, ok := validSortExprs[filter.SortBy]
 	if !ok {
 		orderExpr = "w.created_at"
 	}
+	sortDir := filter.SortDir
 	if sortDir != "asc" {
 		sortDir = "desc"
 	}
@@ -478,7 +491,7 @@ func (s *Store) GetZhTextByID(ctx context.Context, userID, wordID int64) (string
 func (s *Store) GetWordByID(ctx context.Context, userID, id int64) (*models.WordDetail, error) {
 	var wd models.WordDetail
 	var createdAt, dueDate string
-	var needsReview, known int
+	var needsReview, learning, known int
 	err := s.db.QueryRowContext(ctx,
 		`SELECT w.id, w.text, w.pinyin, w.created_at,
 		        COALESCE(p.repetitions, 0), COALESCE(p.easiness, 2.5),
@@ -486,7 +499,8 @@ func (s *Store) GetWordByID(ctx context.Context, userID, id int64) (*models.Word
 		        COALESCE(p.total_correct, 0), COALESCE(p.total_attempts, 0),
 		        COALESCE(p.streak_bonus, 0),
 		        COALESCE(p.due_date, CURRENT_TIMESTAMP),
-		        COALESCE(w.needs_review, 0), COALESCE(p.is_known, 0),
+		        COALESCE(w.needs_review, 0), COALESCE(p.learning_new_word, 1),
+		        COALESCE(p.is_known, 0),
 		        `+traditionalExpr+`
 		 FROM words w
 		 LEFT JOIN sm2_progress p ON p.word_id = w.id
@@ -494,10 +508,11 @@ func (s *Store) GetWordByID(ctx context.Context, userID, id int64) (*models.Word
 		Scan(&wd.ID, &wd.ZhText, &wd.Pinyin, &createdAt,
 			&wd.Repetitions, &wd.Easiness, &wd.IntervalDays,
 			&wd.TotalCorrect, &wd.TotalAttempts, &wd.StreakBonus,
-			&dueDate, &needsReview, &known, &wd.Traditional)
+			&dueDate, &needsReview, &learning, &known, &wd.Traditional)
 	wd.CreatedAt = parseDateTime(createdAt)
 	wd.DueDate = parseDateTime(dueDate)
 	wd.NeedsReview = needsReview == 1
+	wd.LearningNewWord = learning == 1
 	wd.Known = known == 1
 	if err == sql.ErrNoRows {
 		return nil, nil

@@ -20,8 +20,27 @@ type WordsHandler struct {
 	Audio *AudioHandler // optional; nil = TTS disabled
 }
 
+// readWordFilter reads the filter of the vocabulary list and the export.
+func readWordFilter(r *http.Request) db.WordFilter {
+	q := r.URL.Query()
+	var tags []string
+	if t := q.Get("tags"); t != "" {
+		tags = strings.Split(t, ",")
+	}
+	return db.WordFilter{
+		Query:       q.Get("q"),
+		Tags:        tags,
+		Bucket:      q.Get("bucket"),
+		Due:         q.Get("due"),
+		ReviewOnly:  q.Get("review") == "1",
+		HideUnseen:  q.Get("hide_unseen") == "1",
+		MissingLang: q.Get("missing_lang"),
+		SortBy:      q.Get("sort"),
+		SortDir:     q.Get("order"),
+	}
+}
+
 func (h *WordsHandler) List(w http.ResponseWriter, r *http.Request) {
-	q := r.URL.Query().Get("q")
 	page, _ := strconv.Atoi(r.URL.Query().Get("page"))
 	perPage, _ := strconv.Atoi(r.URL.Query().Get("per_page"))
 	if page < 1 {
@@ -31,18 +50,7 @@ func (h *WordsHandler) List(w http.ResponseWriter, r *http.Request) {
 		perPage = 20
 	}
 
-	sortBy := r.URL.Query().Get("sort")
-	sortDir := r.URL.Query().Get("order")
-	var tags []string
-	if t := r.URL.Query().Get("tags"); t != "" {
-		tags = strings.Split(t, ",")
-	}
-	reviewOnly := r.URL.Query().Get("review") == "1"
-	hideUnseen := r.URL.Query().Get("hide_unseen") == "1"
-	bucket := r.URL.Query().Get("bucket")
-	dueFilter := r.URL.Query().Get("due")
-	missingLang := r.URL.Query().Get("missing_lang")
-	words, total, err := h.Store.GetWords(r.Context(), UserIDFromContext(r.Context()), q, page, perPage, sortBy, sortDir, tags, reviewOnly, hideUnseen, bucket, dueFilter, missingLang)
+	words, total, err := h.Store.GetWords(r.Context(), UserIDFromContext(r.Context()), readWordFilter(r), page, perPage)
 	if err != nil {
 		internalError(w, err)
 		return
@@ -460,18 +468,7 @@ func (h *WordsHandler) Delete(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *WordsHandler) Export(w http.ResponseWriter, r *http.Request) {
-	q := r.URL.Query().Get("q")
-	sortBy := r.URL.Query().Get("sort")
-	sortDir := r.URL.Query().Get("order")
-	var tags []string
-	if t := r.URL.Query().Get("tags"); t != "" {
-		tags = strings.Split(t, ",")
-	}
-	reviewOnly := r.URL.Query().Get("review") == "1"
-	hideUnseen := r.URL.Query().Get("hide_unseen") == "1"
-	bucket := r.URL.Query().Get("bucket")
-	dueFilter := r.URL.Query().Get("due")
-	words, _, err := h.Store.GetWords(r.Context(), UserIDFromContext(r.Context()), q, 1, 0, sortBy, sortDir, tags, reviewOnly, hideUnseen, bucket, dueFilter, "")
+	words, _, err := h.Store.GetWords(r.Context(), UserIDFromContext(r.Context()), readWordFilter(r), 1, 0)
 	if err != nil {
 		internalError(w, err)
 		return

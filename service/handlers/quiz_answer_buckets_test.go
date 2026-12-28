@@ -51,31 +51,6 @@ func TestQuizAnswer_DrillAnswerNotRecordedInBuckets(t *testing.T) {
 	}
 }
 
-func TestQuizAnswer_VoiceUnavailableIsNotVoiceOnly(t *testing.T) {
-	s := openTestDB(t)
-	ctx := context.Background()
-	id := seedWord(t, s, "你好", "nǐ hǎo", []string{"hello"})
-	r := newRouter(s)
-	st, err := s.GetUserSettings(ctx, 2)
-	if err != nil {
-		t.Fatalf("GetUserSettings: %v", err)
-	}
-	st.VoiceUnavailable = true
-	if err := s.UpdateUserSettings(ctx, 2, *st); err != nil {
-		t.Fatalf("UpdateUserSettings: %v", err)
-	}
-
-	do(t, r, "POST", "/api/quiz/answer", models.AnswerRequest{
-		WordID: id, Mode: models.ModeVoiceToTransl, Answer: "hello",
-		PinyinSeen: boolPtr(false), AudioPlayed: boolPtr(false),
-	})
-
-	want := map[string]db.AnswerBucketCount{"zh_only": {Attempts: 1, Errors: 0}}
-	if got := todayBuckets(t, s, id); !reflect.DeepEqual(got, want) {
-		t.Errorf("buckets: got %v, want %v", got, want)
-	}
-}
-
 func TestAcceptCorrect_RemovesBucketError(t *testing.T) {
 	s := openTestDB(t)
 	id := seedWord(t, s, "你好", "nǐ hǎo", []string{"hello"})
