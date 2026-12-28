@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"unicode/utf8"
 	"vocabulary_trainer/db"
 	"vocabulary_trainer/models"
 
@@ -63,28 +62,15 @@ func (h *WordsHandler) List(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// cleanTranslations trims/drops blank translations, in lockstep with the
-// parallel sources array (sources[lang][i] describes translations[lang][i]),
-// so a blank entry doesn't shift a later translation's source out of sync.
-func cleanTranslations(translations, sources map[string][]string) (map[string][]string, map[string][]string) {
-	cleaned := map[string][]string{}
-	cleanedSources := map[string][]string{}
-	for lang, texts := range translations {
-		langSources := sources[lang]
-		for i, t := range texts {
-			s := strings.TrimSpace(t)
-			if s == "" {
-				continue
-			}
-			cleaned[lang] = append(cleaned[lang], s)
-			var source string
-			if i < len(langSources) {
-				source = langSources[i]
-			}
-			cleanedSources[lang] = append(cleanedSources[lang], source)
-		}
+// writeSaveError answers 400 with the reason when a word or translation is not
+// valid, else 500.
+func writeSaveError(w http.ResponseWriter, err error) {
+	var invalid db.InvalidWordError
+	if errors.As(err, &invalid) {
+		writeError(w, http.StatusBadRequest, invalid.Error())
+		return
 	}
-	return cleaned, cleanedSources
+	internalError(w, err)
 }
 
 func (h *WordsHandler) Create(w http.ResponseWriter, r *http.Request) {
@@ -96,79 +82,23 @@ func (h *WordsHandler) Create(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid JSON")
 		return
 	}
-	req.ZhText = strings.TrimSpace(req.ZhText)
-	req.Pinyin = strings.TrimSpace(req.Pinyin)
-	if req.ZhText == "" {
-		writeError(w, http.StatusBadRequest, "zh_text is required")
-		return
-	}
-	if utf8.RuneCountInString(req.ZhText) > 200 {
-		writeError(w, http.StatusBadRequest, "zh_text too long (max 200 characters)")
-		return
-	}
-	if utf8.RuneCountInString(req.Pinyin) > 200 {
-		writeError(w, http.StatusBadRequest, "pinyin too long (max 200 characters)")
-		return
-	}
-	if utf8.RuneCountInString(req.Traditional) > 200 {
-		writeError(w, http.StatusBadRequest, "traditional too long (max 200 characters)")
-		return
-	}
-	cleaned, cleanedSources := cleanTranslations(req.Translations, req.TranslationSources)
-	for _, texts := range cleaned {
-		if len(texts) > 40 {
-			writeError(w, http.StatusBadRequest, "too many translations (max 40)")
-			return
-		}
-		for _, t := range texts {
-			if utf8.RuneCountInString(t) > 500 {
-				writeError(w, http.StatusBadRequest, "translation too long (max 500 characters)")
-				return
-			}
-		}
-	}
-	totalTranslations := 0
-	for _, texts := range cleaned {
-		totalTranslations += len(texts)
-	}
-	if totalTranslations == 0 {
-		writeError(w, http.StatusBadRequest, "at least one translation is required")
-		return
-	}
-	if len(req.Tags) > 20 {
-		writeError(w, http.StatusBadRequest, "too many tags (max 20)")
-		return
-	}
-	for _, tag := range req.Tags {
-		if utf8.RuneCountInString(tag) > 50 {
-			writeError(w, http.StatusBadRequest, "tag too long (max 50 characters)")
-			return
-		}
-	}
-	req.Translations = cleaned
-	req.TranslationSources = cleanedSources
-	// A variant of a word the learner has (花（动词） for 花 (动词)) updates
-	// that word and keeps its spelling (issue #631).
-	existing, err := h.Store.ZhWordTextsByMatchKey(r.Context(), UserIDFromContext(r.Context()))
+	ctx := r.Context()
+	intake, err := h.Store.NewWordIntake(ctx, UserIDFromContext(ctx), db.IntakeOptions{ToPinyin: toPinyin})
 	if err != nil {
 		internalError(w, err)
 		return
 	}
-	if text, ok := existing[db.ZhMatchKey(req.ZhText)]; ok {
-		req.ZhText = text
-	}
-
-	// CreateWord handles StartTraining (acknowledge + component init) atomically
+	// Save handles StartTraining (acknowledge + component init) atomically
 	// inside its transaction; the handler only fires async TTS afterwards.
-	id, err := h.Store.CreateWord(r.Context(), UserIDFromContext(r.Context()), req)
+	word, err := intake.Save(ctx, req)
 	if err != nil {
-		internalError(w, err)
+		writeSaveError(w, err)
 		return
 	}
 	if h.Audio != nil {
-		go h.Audio.GenerateAsync(id, req.ZhText)
+		go h.Audio.GenerateAsync(word.ID, word.ZhText)
 	}
-	writeJSON(w, http.StatusCreated, map[string]int64{"id": id})
+	writeJSON(w, http.StatusCreated, map[string]int64{"id": word.ID})
 }
 
 func (h *WordsHandler) GetByID(w http.ResponseWriter, r *http.Request) {
@@ -203,57 +133,17 @@ func (h *WordsHandler) Update(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid JSON")
 		return
 	}
-	req.ZhText = strings.TrimSpace(req.ZhText)
-	req.Pinyin = strings.TrimSpace(req.Pinyin)
-	if req.ZhText == "" {
-		writeError(w, http.StatusBadRequest, "zh_text is required")
+	word := models.CreateWordRequest{ZhText: req.ZhText, Pinyin: req.Pinyin, Tags: req.Tags,
+		Translations: req.Translations, TranslationSources: req.TranslationSources}
+	if req.Traditional != nil {
+		word.Traditional = *req.Traditional
+	}
+	if err := db.NormalizeWord(&word); err != nil {
+		writeSaveError(w, err)
 		return
 	}
-	if utf8.RuneCountInString(req.ZhText) > 200 {
-		writeError(w, http.StatusBadRequest, "zh_text too long (max 200 characters)")
-		return
-	}
-	if utf8.RuneCountInString(req.Pinyin) > 200 {
-		writeError(w, http.StatusBadRequest, "pinyin too long (max 200 characters)")
-		return
-	}
-	if req.Traditional != nil && utf8.RuneCountInString(*req.Traditional) > 200 {
-		writeError(w, http.StatusBadRequest, "traditional too long (max 200 characters)")
-		return
-	}
-	cleaned, cleanedSources := cleanTranslations(req.Translations, req.TranslationSources)
-	for _, texts := range cleaned {
-		if len(texts) > 40 {
-			writeError(w, http.StatusBadRequest, "too many translations (max 40)")
-			return
-		}
-		for _, t := range texts {
-			if utf8.RuneCountInString(t) > 500 {
-				writeError(w, http.StatusBadRequest, "translation too long (max 500 characters)")
-				return
-			}
-		}
-	}
-	totalTranslations := 0
-	for _, texts := range cleaned {
-		totalTranslations += len(texts)
-	}
-	if totalTranslations == 0 {
-		writeError(w, http.StatusBadRequest, "at least one translation is required")
-		return
-	}
-	if len(req.Tags) > 20 {
-		writeError(w, http.StatusBadRequest, "too many tags (max 20)")
-		return
-	}
-	for _, tag := range req.Tags {
-		if utf8.RuneCountInString(tag) > 50 {
-			writeError(w, http.StatusBadRequest, "tag too long (max 50 characters)")
-			return
-		}
-	}
-	req.Translations = cleaned
-	req.TranslationSources = cleanedSources
+	req.ZhText, req.Pinyin = word.ZhText, word.Pinyin
+	req.Translations, req.TranslationSources = word.Translations, word.TranslationSources
 
 	if err := h.Store.UpdateWord(r.Context(), UserIDFromContext(r.Context()), id, req); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -314,7 +204,7 @@ func (h *WordsHandler) AddTranslation(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusNotFound, "word not found")
 			return
 		}
-		internalError(w, err)
+		writeSaveError(w, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)

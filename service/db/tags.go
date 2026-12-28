@@ -200,6 +200,11 @@ func setWordTags(ctx context.Context, tx *sql.Tx, wordID int64, tags []string) e
 	if _, err := tx.ExecContext(ctx, `DELETE FROM word_tags WHERE word_id = ?`, wordID); err != nil {
 		return fmt.Errorf("delete word tags: %w", err)
 	}
+	return addWordTags(ctx, tx, wordID, tags)
+}
+
+// addWordTags links tags to a word and keeps the tags it has.
+func addWordTags(ctx context.Context, tx *sql.Tx, wordID int64, tags []string) error {
 	for _, name := range tags {
 		name = strings.TrimSpace(name)
 		if name == "" {
@@ -234,20 +239,8 @@ func (s *Store) AddWordTags(ctx context.Context, userID, wordID int64, tags []st
 	if owned == 0 {
 		return nil
 	}
-	for _, name := range tags {
-		name = strings.TrimSpace(name)
-		if name == "" {
-			continue
-		}
-		tagID, err := getOrCreateTag(ctx, tx, name)
-		if err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx,
-			`INSERT OR IGNORE INTO word_tags (word_id, tag_id) VALUES (?, ?)`,
-			wordID, tagID); err != nil {
-			return fmt.Errorf("link tag: %w", err)
-		}
+	if err := addWordTags(ctx, tx, wordID, tags); err != nil {
+		return err
 	}
 	return tx.Commit()
 }
