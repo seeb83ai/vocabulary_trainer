@@ -24,7 +24,7 @@ async function registerFreshUser(page) {
 }
 
 /**
- * Upload a CSV through the "Upload CSV" dialog.
+ * Upload a CSV through the "Import CSV" dialog.
  * @param {import('@playwright/test').Page} page
  * @param {string} csv
  * @param {string} tag

@@ -534,7 +534,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // Header: Add word / Import / ⋯ menu, and the sheet
   $('open-add-btn').addEventListener('click', () => { endSubject(); resetForm(); openVocabSheet('add'); $('form-zh').focus(); });
-  $('open-import-btn').addEventListener('click', () => openVocabSheet('import'));
+  $('open-import-btn').addEventListener('click', () => { toggleVocabMenu(false); openVocabSheet('import'); });
   $('vocab-menu-btn').addEventListener('click', e => { e.stopPropagation(); toggleVocabMenu(); });
   document.addEventListener('click', e => {
     if (!$('vocab-menu').classList.contains('hidden') && !e.target.closest('.vb-menu-wrap')) toggleVocabMenu(false);
@@ -668,9 +668,10 @@ document.addEventListener('DOMContentLoaded', () => {
     toggleVocabMenu(false);
     openCsvUploadModal({ onDone: () => { loadWords(); loadTags(); setTimeout(closeCsvUploadModal, 2000); } });
   });
-  const openAnki = () => openAnkiImport({ onDone: () => { loadWords(); loadTags(); } });
-  $('anki-upload-btn').addEventListener('click', () => { toggleVocabMenu(false); openAnki(); });
-  $('import-anki-btn').addEventListener('click', openAnki);
+  $('anki-upload-btn').addEventListener('click', () => {
+    toggleVocabMenu(false);
+    openAnkiImport({ onDone: () => { loadWords(); loadTags(); } });
+  });
 
   // Import tab
   $('tab-add').addEventListener('click', () => switchTab('add'));

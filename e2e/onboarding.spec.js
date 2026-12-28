@@ -325,7 +325,7 @@ test.describe('First vocabulary setup wizard', () => {
     await page.locator('#ob-qs-custom').click();
     await page.locator('#wz-lib-csv').click();
     const modal = page.locator('#csv-upload-modal');
-    await expect(modal.locator('h3')).toHaveText('CSV-Vokabeln hochladen');
+    await expect(modal.locator('h3')).toHaveText('CSV-Vokabeln importieren');
     await expect(page.locator('#csv-upload-submit-btn')).toHaveText('Importieren');
     await expect(page.locator('#csv-upload-cancel-btn')).toHaveText('Abbrechen');
     await expect(page.locator('#csv-upload-tag-input')).toHaveAttribute('placeholder', 'Tag hinzufügen…');

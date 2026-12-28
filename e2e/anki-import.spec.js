@@ -36,13 +36,21 @@ async function wordsWithTag(page, tag) {
 }
 
 test.describe('Anki import', () => {
-  test('import a deck from the Import tab: review, edit, uncheck, import', async ({ page }) => {
+  test('the Import tab has no Anki entry, the ⋯ menu has the only one', async ({ page }) => {
     await registerFreshUser(page);
     await page.goto('/vocab');
+    await page.locator('#vocab-menu-btn').click();
     await page.locator('#open-import-btn').click();
-    await expect(page.locator('#import-anki-btn')).toBeVisible();
-    await captureForPR(page, 'vocab-anki-import-tab');
-    await page.locator('#import-anki-btn').click();
+    await expect(page.locator('#import-step1')).toBeVisible();
+    await expect(page.locator('#import-step1')).not.toContainText('Anki');
+    await captureForPR(page, 'vocab-import-tab');
+  });
+
+  test('import a deck from the ⋯ menu: review, edit, uncheck, import', async ({ page }) => {
+    await registerFreshUser(page);
+    await page.goto('/vocab');
+    await page.locator('#vocab-menu-btn').click();
+    await page.locator('#anki-upload-btn').click();
     await expect(page.locator('#anki-modal')).toBeVisible();
     await captureForPR(page, 'vocab-anki-pick-file');
 
@@ -139,8 +147,8 @@ test.describe('Anki import', () => {
     await page.setViewportSize({ width: 390, height: 844 });
     await registerFreshUser(page);
     await page.goto('/vocab');
-    await page.locator('#open-import-btn').click();
-    await page.locator('#import-anki-btn').click();
+    await page.locator('#vocab-menu-btn').click();
+    await page.locator('#anki-upload-btn').click();
     await page.locator('#anki-file').setInputFiles(DECK);
     await expect(page.locator('#anki-review')).toBeVisible({ timeout: 10_000 });
     const width = await page.evaluate(() => document.documentElement.scrollWidth);
