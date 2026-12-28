@@ -387,8 +387,8 @@ individual rows in `schema_migrations` on first run after the upgrade.
 | `e2e/audio-stop.spec.js` | Browser tests: audio that still loads does not play on the next card; a second tap on play while the clip loads plays it only once (issue #620) |
 | `e2e/answer-audio.spec.js` | Browser tests: 🔊 button next to a wrong Chinese answer that is not a vocabulary word (`/api/audio/text`), no button for a Latin answer (issue #638) |
 | `e2e/submitted-answer.spec.js` | Browser tests: the result screen shows the answer the server checked (`your_answer`), not text typed while the answer is checked (component card, word card, landing-page demo) |
-| `e2e/word-is-component.spec.js` | Browser tests: a character that is a word and a component is trained only as the word, the word accepts the component definitions, *More info* shows the component meanings (issue #651) |
-| `e2e/traditional.spec.js` | Browser tests: traditional form in the Vocabulary list (reference, own word char by char, more than one form), edit in the sheet, reset to library; *Show Traditional Chinese* setting (new-word card, Chinese prompt, result, skip screen, no hint before a to-Chinese answer, Mismatches, disabled without dictionary data); traditional input (on/off) and the traditional block in the character breakdown |
+| `e2e/word-is-component.spec.js` | Browser tests: a character that is a word and a component is trained only as the word, the word accepts the component definitions, *More info* shows the component meanings (issue #651), the retype and *Got it* screens accept them (issue #734) |
+| `e2e/traditional.spec.js` | Browser tests: traditional form in the Vocabulary list (reference, own word char by char, more than one form), edit in the sheet, reset to library; *Show Traditional Chinese* setting (new-word card, Chinese prompt, result, skip screen, no hint before a to-Chinese answer, Mismatches, disabled without dictionary data); traditional input (on/off), retype with the traditional form of a word that ends in `？`, and the traditional block in the character breakdown |
 | `e2e/char-breakdown.spec.js` | Browser tests: the character breakdown shows the pinyin of each character (issue #693) |
 | `e2e/gloss-hanzi.spec.js` | Browser tests: a gloss with Chinese characters (`warum (siehe 为什么)`) is not the To-Chinese prompt, and the *Also* line removes its hanzi parts (issue #679) |
 | `e2e/mismatches.spec.js` | Browser tests: component-vs-word mismatch detection UI, mismatches page rendering |
@@ -405,7 +405,7 @@ individual rows in `schema_migrations` on first run after the upgrade.
 |---|---|
 | `test-helpers/load-frontend.js` | `loadFrontend(files, names, { html, fetch })` — runs the shipped page scripts in one scope for Vitest and returns the named functions and variables, `pendingFetch` |
 | `service/sm2/testdata/tier_cases.json` | Cases for Go and Vitest: `ClassifyTier` and `wordTier` |
-| `service/sm2/testdata/answer_cases.json` | Cases for Go and Vitest: `NormalizeAnswer`/`ExpandVariants`/`CheckAnswer` and `normalizeAnswer`/`expandVariants`/`isTransCorrect` |
+| `service/sm2/testdata/answer_cases.json` | Cases for Go and Vitest: `NormalizeAnswer`/`ExpandVariants`/`CheckAnswer`/`CheckComponentAnswer` and `normalizeAnswer`/`expandVariants`/`checkAnswer`/`isZhCorrect`/`checkComponentAnswer` |
 | `service/handlers/testdata/hanzi_text_cases.json` | Cases for Go and Vitest: `stripHanziParts`, noise glosses, `isSpeakableZh` |
 | `service/models/testdata/zh_answer_mode_cases.json` | Cases for Go and Vitest: `IsZhAnswerMode` and `isZhAnswerMode` |
 | `service/db/testdata/tag_group_cases.json`, `service/db/testdata/coverage_cases.json` | Cases for Go and Vitest: `tagGroupKey`, component coverage selection |

@@ -304,6 +304,9 @@ type QuizCard struct {
 	// IsAlsoComponent is set on word cards whose zh text is also tracked as a
 	// hanzi component — the reciprocal of IsAlsoWord.
 	IsAlsoComponent bool `json:"is_also_component,omitempty"`
+	// ComponentDefinitions (lang → definition) are set on a new_word card with
+	// IsAlsoComponent: typing one of these meanings counts too (issue #734).
+	ComponentDefinitions map[string]string `json:"component_definitions,omitempty"`
 	// Tier is the word's current proficiency tier label ("New", "Struggling",
 	// …) for the tier chip on the question card; empty for never-attempted
 	// words and non-word cards.

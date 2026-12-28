@@ -436,7 +436,7 @@ function renderWordAnswerResult(result, answer) {
 
       // Show "Accept as correct" button based on user's mode setting.
       // ponytail: transl_to_zh / voice_to_zh store zh answers as en/de translations — wrong shape, hide both buttons.
-      if (!isZhAnswerMode(currentCard.mode) && shouldShowAcceptTypo(answer, result, acceptCorrectMode, currentCard.mode)) {
+      if (!isZhAnswerMode(currentCard.mode) && shouldShowAcceptTypo(answer, result, acceptCorrectMode)) {
         const acceptBtn = $('accept-correct-btn');
         acceptBtn.disabled = false;
         acceptBtn.textContent = t('result.acceptTypo');
@@ -448,7 +448,7 @@ function renderWordAnswerResult(result, answer) {
       loadDecomposition(result.zh_text, 'result-decompose', 'result-decompose-toggle', result.traditional);
       autoPlayResultAudio(currentCard, result);
 
-      showWrongRetypeGate(result.zh_text, mergeTranslationMaps(result.translations, result.translations_extra), result.traditional);
+      showWrongRetypeGate(result.zh_text, mergeTranslationMaps(result.translations, result.translations_extra), result.traditional, result.component_definitions);
     };
 
     if (result.ambiguous || result.homophone) {
@@ -551,7 +551,7 @@ function renderWordAnswerResult(result, answer) {
         ev.preventDefault();
         const typed = disambigInput.value.trim();
         if (!typed) return;
-        if (isDisambigCorrect(typed, currentCard.mode, result.zh_text, mergeTranslationMaps(result.translations, result.translations_extra), result.traditional)) {
+        if (isDisambigCorrect(typed, currentCard.mode, result.zh_text, mergeTranslationMaps(result.translations, result.translations_extra), result.traditional, result.component_definitions)) {
           // Correct — upgrade to correct via AcceptCorrect. One request at a
           // time: a second submit would render the correct screen twice.
           if (ev.target.dataset.busy) return;
@@ -825,10 +825,10 @@ function showHMMResult(resp) {
 // accepts the answer and advances immediately, intentionally bypassing
 // the retype requirement, since accepting the answer already confirms
 // it without needing a retype.
-function showWrongRetypeGate(zhText, translations, traditional = '') {
+function showWrongRetypeGate(zhText, translations, traditional = '', componentDefs) {
   if (wrongAnswerRetryMode !== 'off') {
     const { requireZh, requireTrans } = wrongRetypeFieldsForCard(wrongAnswerRetryMode, currentCard.mode);
-    wrongRetypeTarget = { zhText, translations, requireZh, requireTrans, traditional };
+    wrongRetypeTarget = { zhText, translations, requireZh, requireTrans, traditional, componentDefs };
     $('wrong-retype-zh-input').value = '';
     $('wrong-retype-trans-input').value = '';
     $('wrong-retype-trans-input').placeholder = t(translPlaceholderKey(currentAnswerLang()));
@@ -935,7 +935,7 @@ function showComponentResult(resp) {
 
   if (!resp.correct) {
     const normCorrects = splitComponentDefs(resp.correct_answers);
-    showWrongRetypeGate(currentCard.prompt, { meanings: normCorrects });
+    showWrongRetypeGate(currentCard.prompt, {}, '', resp.correct_answers);
     if (shouldShowAcceptBtn(answer, normCorrects, acceptCorrectMode)) {
       const acceptBtn = $('accept-correct-btn');
       acceptBtn.disabled = false;
