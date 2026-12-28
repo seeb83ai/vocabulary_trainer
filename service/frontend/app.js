@@ -211,12 +211,18 @@ function isTimeoutError(err) {
 // Returns a function that hands out a fresh AbortSignal and cancels the one
 // it handed out before. For reloads (filters, search) the newest request
 // wins, so an older response can't render over a newer one.
+// It is also the scope of a word, component or card on the screen: take a
+// signal when it opens and give it to each of its loaders. The next one ends
+// the scope. A loader must not write after an await when its signal is aborted.
+// scope: the signal also ends with this one (a lookup inside a word form).
 function latestRequest() {
   let ctrl = null;
-  return () => {
+  return (scope) => {
     ctrl?.abort();
-    ctrl = new AbortController();
-    return ctrl.signal;
+    const current = ctrl = new AbortController();
+    if (scope?.aborted) current.abort();
+    else scope?.addEventListener('abort', () => current.abort());
+    return current.signal;
   };
 }
 

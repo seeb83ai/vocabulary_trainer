@@ -253,9 +253,12 @@ function watchImports() {
 // A filter change starts a new load before the old one ends. The newest load
 // wins, so an older card can't render over a newer one.
 const nextCardRequest = latestRequest();
+// The scope of the card on the screen and of its result: it ends when the
+// next card starts to load.
+let cardSignal = null;
 
 async function loadNextCard(trackCurrent = false) {
-  const signal = nextCardRequest();
+  const signal = cardSignal = nextCardRequest();
   _noCardsPaused = true;  // pause until we confirm a card is ready
   // A clip of the card we leave must not play on the next screen (#620).
   stopAudio();
@@ -446,7 +449,7 @@ async function loadNextCard(trackCurrent = false) {
       $('new-word-inputs').classList.add('hidden');
       $('new-word-got-it-btn').disabled = false;
     }
-    loadNewWordBreakdown(currentCard.prompt);
+    loadNewWordBreakdown(currentCard.prompt, signal);
     await loadStats();
     if (signal.aborted) return;
     // The word being introduced has first_seen_at IS NULL and is not counted in
@@ -658,6 +661,7 @@ async function submitAnswer(e) {
   isSubmitted = true;
 
   const answer = $('answer-input').value;
+  const signal = cardSignal;
 
   try {
     if (currentCard.card_type === 'component') {
@@ -665,6 +669,7 @@ async function submitAnswer(e) {
         method: 'POST',
         body: JSON.stringify({ character: currentCard.prompt, answer, langs: selectedLangs }),
       });
+      if (signal.aborted) return;
       maybeCelebrateThenShow(result, showComponentResult);
       return;
     }
@@ -678,6 +683,7 @@ async function submitAnswer(e) {
           answer: answer,
         }),
       });
+      if (signal.aborted) return;
       maybeCelebrateThenShow(result, showHMMResult);
       return;
     }
@@ -701,10 +707,11 @@ async function submitAnswer(e) {
         ...answerHelp,
       }),
     });
+    if (signal.aborted) return;
     // Show the answer the server checked (your_answer), not the field.
     maybeCelebrateThenShow(result, (r) => renderWordAnswerResult(r, r.your_answer || ''));
   } catch (err) {
-    isSubmitted = false;
+    if (!signal.aborted) isSubmitted = false;
     showToastError(err.message);
   }
 }
@@ -941,13 +948,14 @@ document.addEventListener('DOMContentLoaded', () => {
     // With skip_reveal_answer on, the skip response holds the answer and a
     // "Skipped" screen shows it before the next card (issue #536).
     let resp;
+    const signal = cardSignal;
     try {
       resp = await skipCurrentCardForToday(skipRevealAnswer);
     } catch (err) {
       showToastError(err.message);
       return;
     }
-    if (skipRevealAnswer && resp) {
+    if (skipRevealAnswer && resp && !signal.aborted) {
       isSubmitted = true;
       showSkipResult(resp);
       return;

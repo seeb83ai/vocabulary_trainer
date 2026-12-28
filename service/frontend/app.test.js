@@ -335,6 +335,22 @@ describe('latestRequest', () => {
     b();
     expect(sa.aborted).toBe(false);
   });
+
+  it('ends the signal with the scope it belongs to', () => {
+    const scope = latestRequest();
+    const lookup = latestRequest();
+    const s = lookup(scope());
+    expect(s.aborted).toBe(false);
+    scope();
+    expect(s.aborted).toBe(true);
+  });
+
+  it('gives an ended signal for an ended scope', () => {
+    const scope = latestRequest();
+    const old = scope();
+    scope();
+    expect(latestRequest()(old).aborted).toBe(true);
+  });
 });
 
 describe('withBusyButton', () => {

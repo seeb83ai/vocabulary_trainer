@@ -60,18 +60,21 @@ function buildPromptLine(actor, location, room, props) {
 // loadHMMBuilder shows the scene builder of the word or component at apiPath.
 // opts.preloadedCtx — scene context that the caller already has (no request)
 // opts.kind         — 'word' (default) or 'character', for the copied AI prompt
+// opts.signal       — scope of the word or component. When it ends, the builder
+//                     cancels its requests (but not a save) and writes nothing.
 async function loadHMMBuilder(containerId, apiPath, opts = {}) {
   const container = document.getElementById(containerId);
   if (!container) return;
-  const readOnly = opts.readOnly || false;
+  const { readOnly = false, signal } = opts;
 
   container.innerHTML = `<div class="text-sm text-gray-400">${t('hmm.loadingData')}</div>`;
 
   let ctx = opts.preloadedCtx;
   if (!ctx) {
     try {
-      ctx = await apiFetch(`${apiPath}/hmm/context`);
+      ctx = await apiFetch(`${apiPath}/hmm/context`, { signal });
     } catch (e) {
+      if (signal?.aborted) return;
       container.innerHTML = '';
       return;
     }
@@ -80,11 +83,12 @@ async function loadHMMBuilder(containerId, apiPath, opts = {}) {
   // Build a global radical→prop_name lookup for autofill on new rows.
   const propsLookup = {};
   try {
-    const allProps = await apiFetch('/api/hmm/props');
+    const allProps = await apiFetch('/api/hmm/props', { signal });
     for (const p of allProps) {
       if (p.radical && p.prop_name) propsLookup[p.radical] = p.prop_name;
     }
   } catch (e) { /* non-fatal */ }
+  if (signal?.aborted) return;
 
   if (readOnly) {
     renderReadOnlyBuilder(container, ctx);
@@ -263,15 +267,19 @@ function renderEditableBuilder(container, apiPath, ctx, propsLookup = {}, opts =
     </div>
   `;
 
+  // Look up the elements in this builder only. The page can have a second one.
+  const root = container.firstElementChild;
+  const byId = id => root.querySelector(`#${id}`);
+
   // Toggle help box
-  document.getElementById('hmm-help-toggle').addEventListener('click', () => {
-    document.getElementById('hmm-help-box').classList.toggle('hidden');
+  byId('hmm-help-toggle').addEventListener('click', () => {
+    byId('hmm-help-box').classList.toggle('hidden');
   });
 
   // IDS insert buttons — insert operator at cursor position in the target input
-  container.querySelectorAll('.hmm-ids-insert').forEach(btn => {
+  root.querySelectorAll('.hmm-ids-insert').forEach(btn => {
     btn.addEventListener('click', () => {
-      const input = document.getElementById(btn.dataset.target);
+      const input = byId(btn.dataset.target);
       if (!input) return;
       const start = input.selectionStart ?? input.value.length;
       const end = input.selectionEnd ?? input.value.length;
@@ -284,22 +292,22 @@ function renderEditableBuilder(container, apiPath, ctx, propsLookup = {}, opts =
 
   // Update prompt line dynamically
   function updatePrompt() {
-    const actor = document.getElementById('hmm-actor').value.trim();
-    const loc = document.getElementById('hmm-location').value.trim();
-    const room = document.getElementById('hmm-room').value.trim();
-    const propNames = [...container.querySelectorAll('.hmm-prop-input')]
+    const actor = byId('hmm-actor').value.trim();
+    const loc = byId('hmm-location').value.trim();
+    const room = byId('hmm-room').value.trim();
+    const propNames = [...root.querySelectorAll('.hmm-prop-input')]
       .map(el => el.value.trim()).filter(Boolean);
-    document.getElementById('hmm-prompt-line').innerHTML = buildPromptLine(actor, loc, room, propNames);
+    byId('hmm-prompt-line').innerHTML = buildPromptLine(actor, loc, room, propNames);
   }
-  container.querySelectorAll('input').forEach(el => el.addEventListener('input', updatePrompt));
+  root.querySelectorAll('input').forEach(el => el.addEventListener('input', updatePrompt));
   updatePrompt();
 
   // LLM prompt copy button
-  document.getElementById('hmm-llm-prompt-btn').addEventListener('click', () => {
-    const actor    = document.getElementById('hmm-actor').value.trim()    || '???';
-    const loc      = document.getElementById('hmm-location').value.trim() || '???';
-    const room     = document.getElementById('hmm-room').value.trim()     || '???';
-    const propNames = [...container.querySelectorAll('.hmm-prop-input')]
+  byId('hmm-llm-prompt-btn').addEventListener('click', () => {
+    const actor    = byId('hmm-actor').value.trim()    || '???';
+    const loc      = byId('hmm-location').value.trim() || '???';
+    const room     = byId('hmm-room').value.trim()     || '???';
+    const propNames = [...root.querySelectorAll('.hmm-prop-input')]
       .map(el => el.value.trim()).filter(Boolean);
     const zhWord   = opts.zh  || '';
     const enTexts  = (opts.en || []).join(', ') || Object.values(opts.translations || {}).flat().join(', ') || '???';
@@ -318,7 +326,7 @@ My mnemonic setup:
 Please suggest 3 vivid, memorable movie scene examples where ${actor} is in ${loc}, in the ${room}, interacting with ${propsStr} in a way that encodes the meaning "${enTexts}". Each scene should be concrete, visual, and strange enough to be memorable.`;
 
     navigator.clipboard.writeText(prompt).then(() => {
-      const btn = document.getElementById('hmm-llm-prompt-btn');
+      const btn = byId('hmm-llm-prompt-btn');
       const span = btn.querySelector('span');
       span.textContent = 'Copied!';
       setTimeout(() => { span.textContent = 'Copy scene prompt for AI'; }, 2000);
@@ -326,9 +334,9 @@ Please suggest 3 vivid, memorable movie scene examples where ${actor} is in ${lo
   });
 
   // Show ✨ button if the server or the user has an LLM key; disable it when the user may not use it.
-  apiFetch('/api/config').then(cfg => {
-    if (!cfg || !(cfg.llm_configured || cfg.llm_available)) return;
-    const generateBtn = document.getElementById('hmm-llm-generate-btn');
+  apiFetch('/api/config', { signal: opts.signal }).then(cfg => {
+    if (opts.signal?.aborted || !cfg || !(cfg.llm_configured || cfg.llm_available)) return;
+    const generateBtn = byId('hmm-llm-generate-btn');
     generateBtn.classList.remove('hidden');
     if (!cfg.llm_available) {
       generateBtn.disabled = true;
@@ -338,7 +346,7 @@ Please suggest 3 vivid, memorable movie scene examples where ${actor} is in ${lo
     }
 
     generateBtn.addEventListener('click', async () => {
-      const label = document.getElementById('hmm-llm-generate-label');
+      const label = byId('hmm-llm-generate-label');
       generateBtn.disabled = true;
       label.textContent = 'Generating…';
       try {
@@ -347,20 +355,23 @@ Please suggest 3 vivid, memorable movie scene examples where ${actor} is in ${lo
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            actor:    document.getElementById('hmm-actor').value.trim(),
-            location: document.getElementById('hmm-location').value.trim(),
-            room:     document.getElementById('hmm-room').value.trim(),
-            props:    [...container.querySelectorAll('.hmm-prop-input')]
+            actor:    byId('hmm-actor').value.trim(),
+            location: byId('hmm-location').value.trim(),
+            room:     byId('hmm-room').value.trim(),
+            props:    [...root.querySelectorAll('.hmm-prop-input')]
                         .map(el => el.value.trim()).filter(Boolean),
           }),
           timeoutMs: API_SLOW_TIMEOUT_MS,
+          signal: opts.signal,
         });
+        if (opts.signal?.aborted) return;
         if (result && result.text) {
-          document.getElementById('hmm-scene-text').value = result.text.trim();
+          byId('hmm-scene-text').value = result.text.trim();
         }
         label.textContent = 'Done!';
         setTimeout(() => { label.textContent = 'Generate scene'; }, 2000);
       } catch (e) {
+        if (isAbortError(e)) return;
         if (isTimeoutError(e)) showToastError(e.message);
         label.textContent = 'Error';
         setTimeout(() => { label.textContent = 'Generate scene'; }, 2000);
@@ -371,7 +382,7 @@ Please suggest 3 vivid, memorable movie scene examples where ${actor} is in ${lo
   }).catch(() => {/* non-fatal — LLM button stays hidden */});
 
   // Remove prop row (delegated)
-  container.querySelector('#hmm-props-list').addEventListener('click', e => {
+  byId('hmm-props-list').addEventListener('click', e => {
     if (!e.target.classList.contains('hmm-remove-prop')) return;
     const row = e.target.closest('.hmm-prop-row');
     if (!row) return;
@@ -382,8 +393,8 @@ Please suggest 3 vivid, memorable movie scene examples where ${actor} is in ${lo
   });
 
   // Add new prop row (radical + name only — autofills name from global library)
-  document.getElementById('hmm-add-prop').addEventListener('click', () => {
-    const list = document.getElementById('hmm-props-list');
+  byId('hmm-add-prop').addEventListener('click', () => {
+    const list = byId('hmm-props-list');
     const row = document.createElement('div');
     row.className = propRowClass;
     row.innerHTML = `
@@ -433,8 +444,8 @@ Please suggest 3 vivid, memorable movie scene examples where ${actor} is in ${lo
   });
 
   // Save handler
-  document.getElementById('hmm-save-btn').addEventListener('click', async () => {
-    const btn = document.getElementById('hmm-save-btn');
+  byId('hmm-save-btn').addEventListener('click', async () => {
+    const btn = byId('hmm-save-btn');
     btn.disabled = true;
     try {
       // Delete removed props
@@ -444,7 +455,7 @@ Please suggest 3 vivid, memorable movie scene examples where ${actor} is in ${lo
       deletedRadicals.clear();
 
       // Collect remaining props (decomposition rows use data-radical; new rows use the radical input)
-      const props = [...container.querySelectorAll('.hmm-prop-row')].map(row => {
+      const props = [...root.querySelectorAll('.hmm-prop-row')].map(row => {
         const radInput = row.querySelector('.hmm-prop-radical');
         const radical = radInput ? radInput.value.trim() : row.dataset.radical;
         const prop_name = row.querySelector('.hmm-prop-input')?.value.trim() || '';
@@ -454,15 +465,15 @@ Please suggest 3 vivid, memorable movie scene examples where ${actor} is in ${lo
       await apiFetch(`${apiPath}/hmm`, {
         method: 'PUT',
         body: JSON.stringify({
-          scene_text: document.getElementById('hmm-scene-text').value,
-          actor_name: document.getElementById('hmm-actor').value.trim(),
-          location_name: document.getElementById('hmm-location').value.trim(),
-          room_name: document.getElementById('hmm-room').value.trim(),
+          scene_text: byId('hmm-scene-text').value,
+          actor_name: byId('hmm-actor').value.trim(),
+          location_name: byId('hmm-location').value.trim(),
+          room_name: byId('hmm-room').value.trim(),
           props,
-          decomposition: document.getElementById('hmm-decomp')?.value.trim() || '',
+          decomposition: byId('hmm-decomp')?.value.trim() || '',
         }),
       });
-      const status = document.getElementById('hmm-save-status');
+      const status = byId('hmm-save-status');
       status.classList.remove('hidden');
       setTimeout(() => status.classList.add('hidden'), 2000);
     } catch (e) {

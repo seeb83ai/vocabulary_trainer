@@ -341,6 +341,20 @@ function updateCompReviewFilterBtn() {
 
 // ── Sheet (Add / Edit / Import / Tags / Component) and header menu ────────────
 
+// The sheet shows one word or component at a time. subjectSignal is its scope:
+// it is aborted when the sheet closes or shows another word or component.
+const nextSubject = latestRequest();
+let subjectSignal = nextSubject();
+
+// endSubject cancels the requests of the open word or component and clears it.
+// The text of a new word that is not saved stays in the form.
+function endSubject() {
+  subjectSignal = nextSubject();
+  clearTimeout(pinyinTimer);
+  if (editingWordId) resetForm();
+  resetComponentEdit();
+}
+
 function openVocabSheet(tab) {
   if (tab) switchTab(tab);
   show('vocab-sheet');
@@ -349,6 +363,7 @@ function openVocabSheet(tab) {
 
 function closeVocabSheet() {
   hide('vocab-sheet');
+  endSubject();
   document.body.style.overflow = '';
 }
 
@@ -399,7 +414,7 @@ document.addEventListener('DOMContentLoaded', () => {
     // Handle ?edit=<wordId> for deep-linking to edit form (e.g. from training page)
     const editParam = new URLSearchParams(window.location.search).get('edit');
     if (editParam) {
-      apiFetch(`/api/words/${editParam}`).then(word => {
+      apiFetch(`/api/words/${editParam}`, { signal: subjectSignal }).then(word => {
         if (word) openEditForm(word);
       }).catch(() => {});
     }
@@ -417,7 +432,9 @@ document.addEventListener('DOMContentLoaded', () => {
       resetForm();
       openVocabSheet('add');
       $('form-zh').value = addParam;
+      const signal = subjectSignal;
       applyChineseForms().then(() => {
+        if (signal.aborted) return;
         const trad = addParams.get('traditional');
         if (trad) {
           $('form-traditional').value = trad;
@@ -516,7 +533,7 @@ document.addEventListener('DOMContentLoaded', () => {
   });
 
   // Header: Add word / Import / ⋯ menu, and the sheet
-  $('open-add-btn').addEventListener('click', () => { resetForm(); openVocabSheet('add'); $('form-zh').focus(); });
+  $('open-add-btn').addEventListener('click', () => { endSubject(); resetForm(); openVocabSheet('add'); $('form-zh').focus(); });
   $('open-import-btn').addEventListener('click', () => openVocabSheet('import'));
   $('vocab-menu-btn').addEventListener('click', e => { e.stopPropagation(); toggleVocabMenu(); });
   document.addEventListener('click', e => {
@@ -578,7 +595,9 @@ document.addEventListener('DOMContentLoaded', () => {
   });
   $('form-zh').addEventListener('blur', async () => {
     clearTimeout(pinyinTimer);
+    const signal = subjectSignal;
     await applyChineseForms();
+    if (signal.aborted) return;
     fetchAndFillPinyin($('form-zh').value.trim());
   });
 
@@ -593,7 +612,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
   $('form-delete-btn').addEventListener('click', () => withBusyButton($('form-delete-btn'), async () => {
     if (!editingWordId) return;
-    if (await deleteWord(editingWordId)) {
+    const signal = subjectSignal;
+    if (await deleteWord(editingWordId) && !signal.aborted) {
       resetForm();
       closeVocabSheet();
     }
@@ -661,6 +681,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   $('comp-edit-save-btn').addEventListener('click', async () => {
     if (!editingCompChar) return;
+    const char = editingCompChar;
     const btn = $('comp-edit-save-btn');
     btn.disabled = true;
     const byLang = {};
@@ -672,7 +693,7 @@ document.addEventListener('DOMContentLoaded', () => {
     });
     try {
       for (const [lang, parts] of Object.entries(byLang)) {
-        await apiFetch(`/api/components/${encodeURIComponent(editingCompChar)}/translation`, {
+        await apiFetch(`/api/components/${encodeURIComponent(char)}/translation`, {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ lang, definition: parts.join(', ') }),
@@ -686,14 +707,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   });
 
-  $('comp-edit-cancel-btn').addEventListener('click', () => {
-    editingCompChar = null;
-    hide('comp-hanziway-link');
-    const tabComp = $('tab-comp');
-    tabComp.classList.add('is-disabled');
-    switchTab('add');
-    closeVocabSheet();
-  });
+  $('comp-edit-cancel-btn').addEventListener('click', closeVocabSheet);
 
   // Import language filter toggle buttons
   ['en', 'de'].forEach(lang => {
