@@ -193,11 +193,11 @@ func TestIsolation_QuizNext_OnlyOwnWords(t *testing.T) {
 
 	// Acknowledge both words so they become quizzable.
 	ctx := context.Background()
-	words1, _, _ := s.GetWords(ctx, a, "", 1, 100, "", "", nil, false, false, "", "", "")
+	words1, _, _ := s.GetWords(ctx, a, db.WordFilter{}, 1, 100)
 	for _, w := range words1 {
 		_ = s.AcknowledgeWord(ctx, a, w.ID)
 	}
-	words2, _, _ := s.GetWords(ctx, 2, "", 1, 100, "", "", nil, false, false, "", "", "")
+	words2, _, _ := s.GetWords(ctx, 2, db.WordFilter{}, 1, 100)
 	for _, w := range words2 {
 		_ = s.AcknowledgeWord(ctx, 2, w.ID)
 	}

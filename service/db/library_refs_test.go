@@ -155,7 +155,7 @@ func TestLibraryReference_ReadPathsUseOverlay(t *testing.T) {
 	refDevour := seedReference(t, s, 2, devour)
 
 	// Word list: search by a library gloss finds the reference.
-	words, total, err := s.GetWords(ctx, 2, "swallow", 1, 50, "", "", nil, false, false, "", "", "")
+	words, total, err := s.GetWords(ctx, 2, WordFilter{Query: "swallow"}, 1, 50)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -196,7 +196,7 @@ func TestLibraryReference_ReadPathsUseOverlay(t *testing.T) {
 	}
 
 	// Missing-language filter: references have no de gloss.
-	_, missing, err := s.GetWords(ctx, 2, "", 1, 50, "", "", nil, false, false, "", "", "de")
+	_, missing, err := s.GetWords(ctx, 2, WordFilter{MissingLang: "de"}, 1, 50)
 	if err != nil || missing != 2 {
 		t.Errorf("missing de = %d, %v; want 2", missing, err)
 	}

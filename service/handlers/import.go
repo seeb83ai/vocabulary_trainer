@@ -108,7 +108,7 @@ func (h *ImportHandler) Preview(w http.ResponseWriter, r *http.Request) {
 	}
 	tag := strings.Join(tags, ",")
 
-	words, total, err := h.Store.GetWords(r.Context(), sourceUserID, "", 1, 0, "", "", tags, false, false, "", "", "")
+	words, total, err := h.Store.GetWords(r.Context(), sourceUserID, db.WordFilter{Tags: tags}, 1, 0)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to load preview")
 		return

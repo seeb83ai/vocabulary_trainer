@@ -60,7 +60,7 @@ func TestImportTopics(t *testing.T) {
 		t.Errorf("first run: %+v, want created=2 tagged=4 topics=2", res)
 	}
 
-	words, _, err := store.GetWords(ctx, libraryUserID, "", 1, 0, "", "", nil, false, false, "", "", "")
+	words, _, err := store.GetWords(ctx, libraryUserID, vocabdb.WordFilter{}, 1, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,7 +128,7 @@ func TestImportTopics_DryRunWritesNothing(t *testing.T) {
 	if res.created != 1 {
 		t.Errorf("dry run: %+v, want created=1", res)
 	}
-	words, _, err := store.GetWords(ctx, libraryUserID, "", 1, 0, "", "", nil, false, false, "", "", "")
+	words, _, err := store.GetWords(ctx, libraryUserID, vocabdb.WordFilter{}, 1, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

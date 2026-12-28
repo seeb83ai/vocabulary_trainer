@@ -17,19 +17,11 @@ async function executeDownload() {
   };
   const format = document.querySelector('input[name="dl-format"]:checked').value;
 
-  const params = new URLSearchParams({ q: searchQuery });
-  if (sortBy) { params.set('sort', sortBy); params.set('order', sortDir); }
-  if (selectedFilterTags.length) params.set('tags', selectedFilterTags.join(','));
-  if (reviewFilterActive) params.set('review', '1');
-  if (hideUnseenActive) params.set('hide_unseen', '1');
-  if (selectedTierFilter) params.set('bucket', selectedTierFilter);
-  if (dueFilter) params.set('due', dueFilter);
-
   const btn = $('dl-confirm-btn');
   btn.textContent = t('download.downloading');
   btn.disabled = true;
   try {
-    const words = await apiFetch(`/api/words/export?${params}`);
+    const words = await apiFetch(`/api/words/export?${wordFilterParams()}`);
     const { content, mime, ext } = buildDownload(words, cols, format);
     const blob = new Blob(['\uFEFF' + content], { type: mime + ';charset=utf-8' });
     const url = URL.createObjectURL(blob);

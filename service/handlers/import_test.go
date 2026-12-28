@@ -735,7 +735,7 @@ func TestImportWorker_ResumesInterruptedJobWithoutDuplicates(t *testing.T) {
 	if got.Status != "done" || got.Imported != 1 {
 		t.Errorf("job = %+v, want done with the one missing word imported", got)
 	}
-	words, total, err := s.GetWords(ctx, 2, "", 1, 0, "", "", []string{"HSK1"}, false, false, "", "", "")
+	words, total, err := s.GetWords(ctx, 2, db.WordFilter{Tags: []string{"HSK1"}}, 1, 0)
 	if err != nil || total != 2 {
 		t.Fatalf("user words = %d (%v), want 2 without duplicates", len(words), err)
 	}

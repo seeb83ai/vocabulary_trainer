@@ -177,7 +177,7 @@ func tagDescription(version, level int) string {
 // get the level tag; missing ones are created with pinyin and the tag.
 func importLibrary(ctx context.Context, store *vocabdb.Store, entries []entry, version int, dryRun bool) (result, error) {
 	var res result
-	existing, _, err := store.GetWords(ctx, libraryUserID, "", 1, 0, "", "", nil, false, false, "", "", "")
+	existing, _, err := store.GetWords(ctx, libraryUserID, vocabdb.WordFilter{}, 1, 0)
 	if err != nil {
 		return res, fmt.Errorf("load library words: %w", err)
 	}

@@ -42,7 +42,7 @@ All routes are registered in `service/handlers/routes.go`. `go test` checks that
 | `POST` | `/api/component/skip` | Skip a component (`character`): defer the due date by `days` (default 7). `reveal` works as for `/api/quiz/skip` |
 | `GET` | `/api/components` | List the components in training (`q`, `page`, `per_page`, `review=1` query params) |
 | `GET` | `/api/components/coverage` | List every hanzi component appearing in the user's current zh vocabulary with the zh word IDs it covers, plus which of them already have a component_progress row (`trained_characters`) — used by the Settings page to preview how many components a candidate coverage-target percentage would select for training, how many are already in training, and how many of those would be out of scope at that target |
-| `GET` | `/api/words` | List words (`q`, `page`, `per_page`, `sort`, `order`, `tags` query params; `due=today\|tomorrow\|known\|lapsed`) |
+| `GET` | `/api/words` | List words, one page (`page`, `per_page`), with these filters: `q`, `sort`, `order`, `tags`, `review=1`, `hide_unseen=1`, `bucket`, `due=today\|tomorrow\|known\|lapsed`, `missing_lang=en\|de` |
 | `POST` | `/api/words` | Create a vocabulary entry. Optional `traditional` (the traditional form; without it, the app looks it up in the dictionaries) |
 | `POST` | `/api/words/upload-csv` | Bulk import from a CSV file (multipart: `file`, `tags`, `start_training_count`, optional `default_source` = `user` or `cedict`; optional `source` CSV column) |
 | `POST` | `/api/words/anki/parse` | Read an Anki deck export (multipart: `file`, an `.apkg`). Writes nothing. Returns `tag` (from the deck name, for example `anki-chinese-hsk1`), `note_types` (`id`, `name`, `fields`, guessed `mapping` per field: `chinese`, `traditional`, `pinyin`, a language code or `ignore`) and `notes` (`note_type`, cleaned `fields`, `tags` with the `anki-` prefix, `suspended`, `existing_fields`: indexes of fields that are a word you have) |
@@ -56,7 +56,7 @@ All routes are registered in `service/handlers/routes.go`. `go test` checks that
 | `GET` | `/api/words/{id}` | Get a single word with translations and `traditional` (the traditional form, `""` when there is none or it is the same; more than one form is separated by `/`) |
 | `PUT` | `/api/words/{id}` | Update a word. Optional `traditional`: the traditional form (on a library word, the library form removes your own value). Without `traditional`, the form stays, or the app looks it up again when `zh_text` changes |
 | `DELETE` | `/api/words/{id}` | Delete a word |
-| `GET` | `/api/words/export` | Export all matching words as a JSON array (`q`, `sort`, `order`, `tags`, `review=1`, `hide_unseen=1`, `bucket`, `due` query params) |
+| `GET` | `/api/words/export` | Export all matching words as a JSON array, with the same filters as `GET /api/words` |
 | `POST` | `/api/words/{id}/translations` | Add a single English translation to an existing word |
 | `POST` | `/api/words/{id}/review` | Flag a word for review |
 | `DELETE` | `/api/words/{id}/review` | Remove the review flag from a word |
