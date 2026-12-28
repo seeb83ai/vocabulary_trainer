@@ -33,7 +33,7 @@ function ensureCsvUploadModal() {
       <!-- Format explanation -->
       <div class="bg-gray-50 rounded-lg p-4 text-sm text-gray-600 space-y-1">
         <p class="font-medium text-gray-700">${escHtml(t('csv.formatTitle'))}</p>
-        <p>${t('csv.formatColumns', { chinese: c('chinese'), pinyin: c('pinyin'), en: c('en'), de: c('de') })}</p>
+        <p>${t('csv.formatColumns', { chinese: c('chinese'), pinyin: c('pinyin'), en: c('en'), de: c('de'), tags: c('tags') })}</p>
         <p>${t('csv.formatMulti', { sep: c(';') })}</p>
         <p>${t('csv.formatSource', { source: c('source'), user: c('user'), cedict: c('cedict') })}</p>
         <p class="text-gray-500 font-mono text-xs break-all">chinese,pinyin,en,de<br>我要回家了,wǒ yào huí jiā le,I go home,Ich gehe nach Hause; Ich gehe heim</p>

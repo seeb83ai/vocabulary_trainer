@@ -39,11 +39,21 @@ async function executeDownload() {
   }
 }
 
+// csvList joins the values of a CSV cell. The CSV upload splits the cell at
+// ";", so a semicolon in a value becomes "\;" (splitCSVCell in upload_csv.go).
+function csvList(values) {
+  return (values || []).map(v => v.replace(/;/g, '\\;')).join('; ');
+}
+
+// buildDownload makes the content of the file. The CSV upload must be able to
+// read the CSV file, so it has one column per language.
 function buildDownload(words, cols, format) {
+  const csv = format === 'csv';
+  const langs = csv ? ['en', 'de'].filter(l => words.some(w => (w.translations?.[l] || []).length)) : [];
   const headers = [];
   if (cols.zh)       headers.push('Chinese');
   if (cols.pinyin)   headers.push('Pinyin');
-  if (cols.en)       headers.push('Translations');
+  if (cols.en)       headers.push(...(csv ? langs : ['Translations']));
   if (cols.tags)     headers.push('Tags');
   if (cols.tier)     headers.push('Level');
   if (cols.accuracy) headers.push('Accuracy');
@@ -54,8 +64,9 @@ function buildDownload(words, cols, format) {
     const vals = [];
     if (cols.zh)     vals.push(word.zh_text || '');
     if (cols.pinyin) vals.push(word.pinyin || '');
-    if (cols.en)     vals.push(Object.values(word.translations || {}).flat().join('; '));
-    if (cols.tags)   vals.push((word.tags || []).join('; '));
+    if (cols.en && csv) vals.push(...langs.map(l => csvList(word.translations?.[l])));
+    else if (cols.en) vals.push(Object.values(word.translations || {}).flat().join('; '));
+    if (cols.tags)   vals.push(csv ? csvList(word.tags) : (word.tags || []).join('; '));
     if (cols.tier) {
       const t = wordTier(word.total_correct, word.total_attempts, word.learning_new_word, word.streak_bonus);
       vals.push(t ? t.label : '');

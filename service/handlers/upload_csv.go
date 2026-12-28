@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"bufio"
 	"context"
 	"encoding/csv"
 	"errors"
@@ -8,6 +9,7 @@ import (
 	"log"
 	"math/rand"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -98,7 +100,12 @@ func (h *UploadCSVHandler) UploadCSV(w http.ResponseWriter, r *http.Request) {
 	}
 	defer f.Close()
 
-	reader := csv.NewReader(f)
+	// The download of the vocabulary and Excel write a BOM at the start.
+	file := bufio.NewReader(f)
+	if bom, _ := file.Peek(3); string(bom) == "\uFEFF" {
+		file.Discard(3)
+	}
+	reader := csv.NewReader(file)
 	reader.TrimLeadingSpace = true
 
 	header, err := reader.Read()
@@ -124,20 +131,32 @@ func (h *UploadCSVHandler) UploadCSV(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	// Every column after chinese[/pinyin] is a language, except an optional
-	// "source" column that sets user or cedict per row.
+	// "source" column that sets user or cedict per row, an optional "tags"
+	// column, and the progress columns of the download, which are not read.
 	type langCol struct {
 		idx  int
 		lang string
 	}
-	sourceIdx := -1
+	sourceIdx, tagsIdx := -1, -1
 	var langCols []langCol
 	for i := langStart; i < len(header); i++ {
 		name := strings.ToLower(strings.TrimSpace(header[i]))
-		if name == "source" && sourceIdx < 0 {
+		switch name {
+		case "source":
 			sourceIdx = i
-			continue
+		case "tags":
+			tagsIdx = i
+		case "level", "accuracy", "attempts", "due date":
+		case "translations":
+			writeError(w, http.StatusBadRequest, "the column 'Translations' of an older download mixes the languages: download the vocabulary again, or use one column per language (en, de)")
+			return
+		default:
+			if !slices.Contains(dictLangs, name) {
+				writeError(w, http.StatusBadRequest, fmt.Sprintf("unknown CSV column %q: use a language (en, de), source or tags", header[i]))
+				return
+			}
+			langCols = append(langCols, langCol{idx: i, lang: name})
 		}
-		langCols = append(langCols, langCol{idx: i, lang: name})
 	}
 	if len(langCols) == 0 {
 		writeError(w, http.StatusBadRequest, "CSV needs at least one language column besides 'source'")
@@ -199,11 +218,16 @@ func (h *UploadCSVHandler) UploadCSV(w http.ResponseWriter, r *http.Request) {
 			if col.idx >= len(row) {
 				continue
 			}
-			for _, seg := range strings.Split(row[col.idx], ";") {
-				seg = strings.TrimSpace(seg)
-				if seg != "" {
-					translations[col.lang] = append(translations[col.lang], seg)
-					sources[col.lang] = append(sources[col.lang], rowSource)
+			for _, seg := range splitCSVCell(row[col.idx]) {
+				translations[col.lang] = append(translations[col.lang], seg)
+				sources[col.lang] = append(sources[col.lang], rowSource)
+			}
+		}
+		rowTags := slices.Clone(tags)
+		if tagsIdx >= 0 && tagsIdx < len(row) {
+			for _, t := range splitCSVCell(row[tagsIdx]) {
+				if !slices.Contains(rowTags, t) {
+					rowTags = append(rowTags, t)
 				}
 			}
 		}
@@ -214,7 +238,7 @@ func (h *UploadCSVHandler) UploadCSV(w http.ResponseWriter, r *http.Request) {
 			Pinyin:             pinyin,
 			Translations:       translations,
 			TranslationSources: sources,
-			Tags:               tags,
+			Tags:               rowTags,
 			Traditional:        traditional,
 		})
 		if err != nil {
@@ -254,6 +278,18 @@ func (h *UploadCSVHandler) UploadCSV(w http.ResponseWriter, r *http.Request) {
 		"total":    len(importedIDs) + len(updatedIDs),
 		"skipped":  skipped,
 	})
+}
+
+// splitCSVCell splits the values of a cell at ";", trims them and drops empty
+// ones. "\;" is a semicolon in a value (csvList in vocab-download.js).
+func splitCSVCell(cell string) []string {
+	var values []string
+	for _, v := range strings.Split(strings.ReplaceAll(cell, `\;`, "\x00"), ";") {
+		if v = strings.TrimSpace(strings.ReplaceAll(v, "\x00", ";")); v != "" {
+			values = append(values, v)
+		}
+	}
+	return values
 }
 
 // simplifiedZhText returns the text an imported word is stored under: a word
