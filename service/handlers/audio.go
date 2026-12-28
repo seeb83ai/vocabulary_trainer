@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -9,6 +10,9 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -183,12 +187,17 @@ func (h *AudioHandler) GenerateAsync(wordID int64, zhText string) {
 	}
 }
 
+// speechPath returns the path of the MP3 of text.
+func (h *AudioHandler) speechPath(text string) string {
+	sum := sha256.Sum256([]byte(strings.TrimSpace(text)))
+	return filepath.Join(h.AudioDir, "t_"+hex.EncodeToString(sum[:])+".mp3")
+}
+
 // prepare returns the path of the MP3 of text and makes the file if it is
 // missing. Requests for the same text at the same time share one speech call.
 func (h *AudioHandler) prepare(text string) (string, error) {
 	text = strings.TrimSpace(text)
-	sum := sha256.Sum256([]byte(text))
-	path := filepath.Join(h.AudioDir, "t_"+hex.EncodeToString(sum[:])+".mp3")
+	path := h.speechPath(text)
 
 	h.mu.Lock()
 	if _, err := os.Stat(path); err == nil {
@@ -216,6 +225,98 @@ func (h *AudioHandler) prepare(text string) (string, error) {
 	}()
 	call.err = h.generateToPath(path, text)
 	return path, call.err
+}
+
+// Names of the MP3 files of older versions: {word id}.mp3 and
+// c_{hex codepoint}.mp3 (a component).
+var (
+	oldWordFile      = regexp.MustCompile(`^([0-9]+)\.mp3$`)
+	oldComponentFile = regexp.MustCompile(`^c_([0-9a-f]+)\.mp3$`)
+)
+
+// ConvertOldFiles gives the MP3 files of older versions the name of their
+// text. When a text has more than one file, the file with the new name stays,
+// else the newest one. An empty file is deleted. A file of a deleted word stays,
+// because its text is not known. Call it before the server handles requests.
+func (h *AudioHandler) ConvertOldFiles(ctx context.Context) error {
+	entries, err := os.ReadDir(h.AudioDir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	type oldFile struct {
+		info   os.FileInfo
+		wordID int64  // 0 for a component
+		text   string // "" for a word
+	}
+	var files []oldFile
+	words := false
+	for _, e := range entries {
+		f := oldFile{}
+		if m := oldWordFile.FindStringSubmatch(e.Name()); m != nil {
+			if f.wordID, err = strconv.ParseInt(m[1], 10, 64); err != nil {
+				continue
+			}
+			words = true
+		} else if m := oldComponentFile.FindStringSubmatch(e.Name()); m != nil {
+			char, err := strconv.ParseInt(m[1], 16, 32)
+			if err != nil {
+				continue
+			}
+			f.text = string(canonicalForTTS(rune(char)))
+		} else {
+			continue
+		}
+		if f.info, err = e.Info(); err != nil {
+			return err
+		}
+		if f.info.Mode().IsRegular() {
+			files = append(files, f)
+		}
+	}
+	if len(files) == 0 {
+		return nil
+	}
+	var texts map[int64]string
+	if words {
+		if texts, err = h.Store.ZhWordTexts(ctx); err != nil {
+			return err
+		}
+	}
+	slices.SortStableFunc(files, func(a, b oldFile) int { return b.info.ModTime().Compare(a.info.ModTime()) })
+
+	renamed, deleted, unknown := 0, 0, 0
+	for _, f := range files {
+		text := f.text
+		if f.wordID != 0 {
+			text = texts[f.wordID]
+		}
+		old := filepath.Join(h.AudioDir, f.info.Name())
+		if text == "" {
+			unknown++
+			continue
+		}
+		path := h.speechPath(text)
+		_, err := os.Stat(path)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		if err == nil || f.info.Size() == 0 {
+			if err := os.Remove(old); err != nil {
+				return err
+			}
+			deleted++
+			continue
+		}
+		if err := os.Rename(old, path); err != nil {
+			return err
+		}
+		renamed++
+	}
+	log.Printf("Audio files of older versions: %d renamed, %d deleted (duplicate or empty), %d kept (no word)", renamed, deleted, unknown)
+	return nil
 }
 
 // generateToPath calls the TTS service and writes the result to mp3Path.

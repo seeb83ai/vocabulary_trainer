@@ -222,7 +222,7 @@ The app keeps cached MP3 files. Audio made with Edge before the change to Google
 
 The name of a file is `t_{sha256 of the text}.mp3`. Words, components and typed answers of all users with the same text share one file, so the app needs one request to the TTS service for each text. The app does not delete the file when no word uses the text any more.
 
-Older versions stored the audio as `{word id}.mp3` (for example `42.mp3`) and `c_{hex}.mp3` (for example `c_6728.mp3`). The app does not read these files any more. You can delete them:
+Older versions stored the audio as `{word id}.mp3` (for example `42.mp3`) and `c_{hex}.mp3` (for example `c_6728.mp3`). At startup, the app renames these files, so it does not make the audio again. If a text has more than one file, the app keeps one and deletes the others. It also deletes empty files. A file of a deleted word keeps its old name, and the app does not use it. You can delete these files after the first start:
 
 ```bash
 cd /data/audio && rm -f [0-9]*.mp3 c_*.mp3

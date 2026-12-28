@@ -293,7 +293,7 @@ individual rows in `schema_migrations` on first run after the upgrade.
 | `service/handlers/import.go` | Word list import handler — `Import` queues a job (202), `Job` and `ActiveJobs` report progress |
 | `service/handlers/import_worker.go` | `ImportWorker` — runs queued import jobs in chunks, resumes interrupted jobs at startup |
 | `service/handlers/demo.go` | Public landing-page demo quiz (stateless `Cards`, `Answer`) |
-| `service/handlers/audio.go` | TTS audio of a text: `prepare` (cached file `t_{sha256}.mp3`, one speech call per text), `GenerateAsync`, the serving handlers (words, components, and Chinese text such as a typed answer), `writeFileAtomic` |
+| `service/handlers/audio.go` | TTS audio of a text: `prepare` (cached file `t_{sha256}.mp3`, one speech call per text), `GenerateAsync`, `ConvertOldFiles` (at startup: gives files of older versions the new name), the serving handlers (words, components, and Chinese text such as a typed answer), `writeFileAtomic` |
 | `service/handlers/github_issues.go` | In-app GitHub issue reporting (`Create`, `ConfigFlag`); optional, gated on `GITHUB_TOKEN`/`GITHUB_ISSUE_REPO` |
 
 ### Frontend (`service/frontend/`)

@@ -2,6 +2,7 @@ package handlers_test
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -538,21 +539,84 @@ func TestAudio_ServesRanges(t *testing.T) {
 	}
 }
 
-// Files of older versions ({word id}.mp3, c_{hex}.mp3) are not read any more:
-// after a change of the text they could have the audio of another text.
-func TestAudio_IgnoresFilesOfOlderVersions(t *testing.T) {
+// The files of older versions ({word id}.mp3, c_{hex}.mp3) get the name of
+// their text, so the upgrade needs no new speech calls.
+func TestAudio_ConvertOldFiles(t *testing.T) {
+	ctx := context.Background()
 	s := openTestDB(t)
-	audioH, _ := newSpeechHandler(t, s)
-	id := seedWord(t, s, "木", "mù", []string{"wood"})
-	for _, name := range []string{fmt.Sprintf("%d.mp3", id), "c_6728.mp3"} {
-		if err := os.WriteFile(filepath.Join(audioH.AudioDir, name), []byte("old file"), 0644); err != nil {
+	audioH, tts := newSpeechHandler(t, s)
+	dir := audioH.AudioDir
+	hello := seedWord(t, s, "你好", "nǐ hǎo", []string{"hello"})
+	tea := seedWord(t, s, "茶", "chá", []string{"tea"})
+	bye := seedWord(t, s, "再见", "zài jiàn", []string{"bye"})
+	otherTea, err := s.CreateWord(ctx, 1, models.CreateWordRequest{ZhText: "茶", Translations: map[string][]string{"en": {"tea"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	write := func(name, audio string, age time.Duration) {
+		t.Helper()
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte(audio), 0644); err != nil {
+			t.Fatal(err)
+		}
+		at := time.Now().Add(-age)
+		if err := os.Chtimes(path, at, at); err != nil {
 			t.Fatal(err)
 		}
 	}
-	for _, path := range []string{fmt.Sprintf("/api/audio/%d", id), "/api/audio/component/" + url.PathEscape("木")} {
-		if rec := getAudio(audioH, 2, path); rec.Body.String() != "mp3:木" {
-			t.Errorf("%s = %d %q, want new audio", path, rec.Code, rec.Body.String())
+	write(fmt.Sprintf("%d.mp3", hello), "hello", time.Hour)
+	// Two words with the same text: the newest file wins.
+	write(fmt.Sprintf("%d.mp3", tea), "old tea", 2*time.Hour)
+	write(fmt.Sprintf("%d.mp3", otherTea), "new tea", time.Hour)
+	// A file with the new name wins over an old file.
+	write(filepath.Base(speechFile(dir, "再见")), "bye", 2*time.Hour)
+	write(fmt.Sprintf("%d.mp3", bye), "old bye", time.Hour)
+	write("c_6728.mp3", "wood", time.Hour)
+	write("c_624c.mp3", "hand", time.Hour) // 扌 has the audio of 手
+	write("c_6c34.mp3", "", time.Hour)     // empty: a failed speech call
+	// These files stay: no word, or not a file of an older version.
+	write("999999.mp3", "no word", time.Hour)
+	write("c_xyz.mp3", "other", time.Hour)
+	write("notes.txt", "other", time.Hour)
+	if err := os.MkdirAll(filepath.Join(dir, "texts", "1"), 0755); err != nil {
+		t.Fatal(err)
+	}
+
+	want := []string{"999999.mp3", "c_xyz.mp3", "notes.txt", "texts"}
+	for _, text := range []string{"你好", "茶", "再见", "木", "手"} {
+		want = append(want, filepath.Base(speechFile(dir, text)))
+	}
+	slices.Sort(want)
+	for run := 1; run <= 2; run++ {
+		if err := audioH.ConvertOldFiles(ctx); err != nil {
+			t.Fatalf("run %d: %v", run, err)
 		}
+		if got := dirNames(t, dir); !slices.Equal(got, want) {
+			t.Fatalf("run %d: files = %v, want %v", run, got, want)
+		}
+	}
+	for path, audio := range map[string]string{
+		fmt.Sprintf("/api/audio/%d", hello):           "hello",
+		fmt.Sprintf("/api/audio/%d", tea):             "new tea",
+		fmt.Sprintf("/api/audio/%d", bye):             "bye",
+		"/api/audio/component/" + url.PathEscape("木"): "wood",
+		"/api/audio/component/" + url.PathEscape("扌"): "hand",
+	} {
+		if rec := getAudio(audioH, 2, path); rec.Body.String() != audio {
+			t.Errorf("%s = %d %q, want %q", path, rec.Code, rec.Body.String(), audio)
+		}
+	}
+	if n := len(tts.calls); n != 0 {
+		t.Errorf("%d speech calls, want 0", n)
+	}
+}
+
+// A new installation has no audio folder yet.
+func TestAudio_ConvertOldFiles_NoFolder(t *testing.T) {
+	audioH := &handlers.AudioHandler{Store: openTestDB(t), AudioDir: filepath.Join(t.TempDir(), "audio")}
+	if err := audioH.ConvertOldFiles(context.Background()); err != nil {
+		t.Error(err)
 	}
 }
 

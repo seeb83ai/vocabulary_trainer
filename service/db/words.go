@@ -421,6 +421,25 @@ func (s *Store) ZhWordTextsByMatchKey(ctx context.Context, userID int64) (map[st
 	return out, rows.Err()
 }
 
+// ZhWordTexts returns the text of each zh word of all users by word ID.
+func (s *Store) ZhWordTexts(ctx context.Context) (map[int64]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id, text FROM words WHERE language = 'zh'`)
+	if err != nil {
+		return nil, fmt.Errorf("zh word texts: %w", err)
+	}
+	defer rows.Close()
+	out := map[int64]string{}
+	for rows.Next() {
+		var id int64
+		var text string
+		if err := rows.Scan(&id, &text); err != nil {
+			return nil, fmt.Errorf("scan zh word text: %w", err)
+		}
+		out[id] = text
+	}
+	return out, rows.Err()
+}
+
 // IsComponentForUser reports whether text is tracked as a hanzi component in
 // the user's component_progress — the reciprocal of IsZhWordForUser.
 func (s *Store) IsComponentForUser(ctx context.Context, userID int64, text string) (bool, error) {
