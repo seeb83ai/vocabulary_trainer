@@ -98,6 +98,40 @@ func TestComponentAnswer_WrongAnswer(t *testing.T) {
 // TestComponentAnswer_WrongAnswer_TriggersMismatch covers issue #280: a wrong
 // component answer that happens to be the translation of a different word
 // must be reported as a mismatch (confused_with), not just marked wrong.
+// An empty answer is wrong, also when a part of the definition is empty after
+// the text in parentheses is removed (issue #747). It is no mix-up either.
+func TestComponentAnswer_EmptyAnswerIsWrong(t *testing.T) {
+	ctx := context.Background()
+	s := openTestDB(t)
+	for char, def := range map[string]string{"见": "to see; (variant of 見)", "木": "tree; "} {
+		if err := s.SeedHanziDecompositionForTest(ctx, char, def); err != nil {
+			t.Fatalf("seed: %v", err)
+		}
+		s.InsertComponentProgressForTest(ctx, int64(2), char, time.Now().Add(-time.Hour))
+	}
+	// 见 is a word too, and a word accepts the component definitions.
+	wordID := seedWord(t, s, "见", "jiàn", []string{"to meet"})
+
+	r := newRouter(s)
+	for path, body := range map[string]map[string]any{
+		"/api/component/answer": {"character": "木", "answer": ""},
+		"/api/quiz/answer":      {"word_id": wordID, "mode": models.ModeZhToTransl, "answer": ""},
+	} {
+		rec := do(t, r, http.MethodPost, path, body)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s: want 200, got %d: %s", path, rec.Code, rec.Body.String())
+		}
+		var resp map[string]any
+		decodeJSON(t, rec, &resp)
+		if resp["correct"] != false {
+			t.Errorf("%s: correct = %v, want false", path, resp["correct"])
+		}
+		if resp["confused_with"] != nil {
+			t.Errorf("%s: confused_with = %v, want none", path, resp["confused_with"])
+		}
+	}
+}
+
 func TestComponentAnswer_WrongAnswer_TriggersMismatch(t *testing.T) {
 	s := openTestDB(t)
 	ctx := context.Background()

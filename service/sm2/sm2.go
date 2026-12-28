@@ -466,8 +466,12 @@ func OneCharDiff(answer, word string) (typed, correct string, ok bool) {
 // hanzi component definition. The definition is split on ';' and ',' — each
 // resulting part is a valid answer after normalisation. Parenthesised segments
 // within a part are optional (the answer is accepted with or without them).
+// An empty answer never counts, because a part can be empty too: "tree; ".
 func CheckComponentAnswer(userAnswer, definition string) bool {
 	ua := normalize(userAnswer)
+	if ua == "" {
+		return false
+	}
 	for _, part := range strings.FieldsFunc(definition, func(r rune) bool { return r == ';' || r == ',' }) {
 		if normalize(part) == ua {
 			return true
