@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"maps"
 	"sort"
 	"strings"
 	"testing"
@@ -1908,6 +1909,26 @@ func TestGetZhTextByID_NotFound(t *testing.T) {
 	}
 	if text != "" {
 		t.Errorf("want empty string for missing word, got %q", text)
+	}
+}
+
+func TestZhWordTexts_AllUsersOnlyZh(t *testing.T) {
+	s := openTestDB(t)
+	ctx := context.Background()
+	want := map[int64]string{}
+	for userID, zh := range map[int64]string{1: "茶", 2: "女"} {
+		id, err := s.CreateWord(ctx, userID, models.CreateWordRequest{ZhText: zh, Translations: map[string][]string{"en": {"x"}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		want[id] = zh
+	}
+	got, err := s.ZhWordTexts(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("texts = %v, want %v", got, want)
 	}
 }
 

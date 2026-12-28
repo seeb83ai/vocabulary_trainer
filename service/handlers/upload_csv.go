@@ -293,7 +293,7 @@ func (h *UploadCSVHandler) UploadCSV(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			if h.Audio != nil {
-				ttsTasks = append(ttsTasks, ttsTask{id: id, text: zhText, regen: true})
+				ttsTasks = append(ttsTasks, ttsTask{id: id, text: zhText})
 			}
 			updatedIDs = append(updatedIDs, id)
 		}
@@ -348,11 +348,10 @@ func canonicalZhText(ctx context.Context, store *db.Store, existing map[string]s
 	return zhText, traditional
 }
 
-// ttsTask records a deferred TTS (re)generation to run in a bounded pool.
+// ttsTask records a deferred TTS generation to run in a bounded pool.
 type ttsTask struct {
-	id    int64
-	text  string
-	regen bool
+	id   int64
+	text string
 }
 
 // runTTSTasks runs the deferred TTS jobs in a background worker pool with
@@ -371,11 +370,7 @@ func runTTSTasks(audio *AudioHandler, tasks []ttsTask) {
 			go func(t ttsTask) {
 				defer wg.Done()
 				defer func() { <-sem }()
-				if t.regen {
-					audio.RegenerateAsync(t.id, t.text)
-				} else {
-					audio.GenerateAsync(t.id, t.text)
-				}
+				audio.GenerateAsync(t.id, t.text)
 			}(t)
 		}
 		wg.Wait()

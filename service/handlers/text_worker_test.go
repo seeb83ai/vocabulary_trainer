@@ -3,7 +3,9 @@ package handlers_test
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -203,5 +205,40 @@ func TestTextWorker_TTSErrorsBackOffThenGiveUp(t *testing.T) {
 	got, _ := s.GetText(ctx, 2, id)
 	if got.Status != models.TextStatusReady || got.Sentences[0].Audio != models.TextAudioFailed {
 		t.Errorf("after giving up = %q %q, want ready with failed audio", got.Status, got.Sentences[0].Audio)
+	}
+}
+
+// A reader that has the old file open keeps the complete old audio, because
+// the worker replaces the file and does not write into it.
+func TestTextWorker_ReplacesAudioFileAtOnce(t *testing.T) {
+	s := openTestDB(t)
+	ctx := context.Background()
+	seedKnownWords(t, s)
+	now := time.Now()
+	w, _ := newTestWorker(t, s, &now)
+	id := createTestText(t, s, db.SentenceFocusAll)
+	w.UseClient(id, &mockLLMClient{text: workerTextReply})
+	path := handlers.TextAudioPath(w.AudioDir, id, 0)
+	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("old audio"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	reader, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+
+	w.RunOnce(ctx)
+	if data, err := io.ReadAll(reader); err != nil || string(data) != "old audio" {
+		t.Errorf("open reader = %q, %v, want the old audio", data, err)
+	}
+	if data, err := os.ReadFile(path); err != nil || string(data) != "mp3:我吃米饭。" {
+		t.Errorf("file = %q, %v, want the new audio", data, err)
+	}
+	if names := dirNames(t, filepath.Dir(path)); len(names) != 1 {
+		t.Errorf("files = %q, want only the MP3", names)
 	}
 }

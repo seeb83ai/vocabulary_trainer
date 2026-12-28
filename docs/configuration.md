@@ -218,7 +218,15 @@ The operator's `LOCAL_LLM_URL` is trusted and has none of these limits.
 
 The app generates audio with the Google Translate TTS endpoint (`translate.google.com/translate_tts`, Mandarin `zh-CN`). This is the audio of the speaker button on Google Translate. It needs no API key, but it is not an official API: Google can limit or block it at any time. If the request fails (error status, no audio, timeout after 10 s), the app logs the error and uses the Microsoft Edge neural TTS WebSocket API with the `zh-CN-XiaoxiaoNeural` voice. Both clients are written in Go, with no Python dependency or API key. The app caches MP3 files in `AUDIO_DIR` (default: `data/audio/`) and serves them from the Go server.
 
-The app keeps cached MP3 files. Audio made with Edge before the change to Google stays until you delete it. To make all audio again with Google, delete the files in `AUDIO_DIR`. The app makes each file again when a user plays it.
+The app keeps cached MP3 files. Audio made with Edge before the change to Google stays until you delete it. To make all audio again with Google, delete the `t_*.mp3` files in `AUDIO_DIR`. The app makes each file again when a user plays it. Keep the `texts/` folder: the app does not make the audio of a finished reading text again.
+
+The name of a file is `t_{sha256 of the text}.mp3`. Words, components and typed answers of all users with the same text share one file, so the app needs one request to the TTS service for each text. The app does not delete the file when no word uses the text any more.
+
+Older versions stored the audio as `{word id}.mp3` (for example `42.mp3`) and `c_{hex}.mp3` (for example `c_6728.mp3`). At startup, the app renames these files, so it does not make the audio again. If a text has more than one file, the app keeps one and deletes the others. It also deletes empty files. A file of a deleted word keeps its old name, and the app does not use it. You can delete these files after the first start:
+
+```bash
+cd /data/audio && rm -f [0-9]*.mp3 c_*.mp3
+```
 
 TTS is always enabled. Set `AUDIO_DIR` to control where the app stores cached MP3 files:
 

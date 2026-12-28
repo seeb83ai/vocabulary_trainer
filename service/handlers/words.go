@@ -274,7 +274,7 @@ func (h *WordsHandler) Update(w http.ResponseWriter, r *http.Request) {
 		initComponents(r.Context(), h.Store, UserIDFromContext(r.Context()), id, req.ZhText)
 	}
 	if h.Audio != nil {
-		go h.Audio.RegenerateAsync(id, req.ZhText)
+		go h.Audio.GenerateAsync(id, req.ZhText)
 	}
 	wd, err := h.Store.GetWordByID(r.Context(), UserIDFromContext(r.Context()), id)
 	if err != nil {
