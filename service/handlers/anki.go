@@ -543,7 +543,7 @@ func (h *AnkiHandler) Import(w http.ResponseWriter, r *http.Request) {
 			skipped++
 			continue
 		}
-		ttsTasks = append(ttsTasks, ttsTask{id: saved.ID, text: saved.ZhText, regen: !saved.Created})
+		ttsTasks = append(ttsTasks, ttsTask{id: saved.ID, text: saved.ZhText})
 		if saved.Created {
 			imported++
 		} else {

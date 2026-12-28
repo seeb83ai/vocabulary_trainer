@@ -6,10 +6,11 @@ const page = loadFrontend(['i18n.js', 'app.js', 'settings.js'], [
   'parseModeRangeForUI', 'modeRangeValue', 'computeCoverageSelection', 'localValidationError',
   'stepNumberValue', 't', 'updateComponentCoverageSummary', 'componentCoverageData',
   'componentCoverageWordCounts', 'componentCoverageTotalWords', 'componentCoverageTrainedCharacters',
+  'settingsPayload',
 ], { html: 'settings.html', fetch: pendingFetch });
 const {
   parseModeRangeForUI, modeRangeValue, computeCoverageSelection, localValidationError,
-  stepNumberValue, t,
+  stepNumberValue, t, settingsPayload,
 } = page;
 
 describe('parseModeRangeForUI', () => {
@@ -89,6 +90,44 @@ describe('updateComponentCoverageSummary (issue #352)', () => {
 
   it('says that every component is added without a target', () => {
     expect(summary('0', [])).toContain(t('settings.allComponentsAdded', { n: 3 }));
+  });
+});
+
+// ── settingsPayload ─────────────────────────────────────────────────────────
+// Issue #704: a save sends only the fields of the changed section.
+describe('settingsPayload', () => {
+  const sections = [...document.querySelectorAll('[data-settings-autosave]')];
+
+  it('sends only the fields of the section', () => {
+    expect(Object.keys(settingsPayload('lang')).sort()).toEqual(['primary_lang', 'secondary_lang', 'show_traditional']);
+    expect(Object.keys(settingsPayload('accept-mode'))).toEqual(['accept_correct_mode']);
+    expect(Object.keys(settingsPayload('cycle')).sort())
+      .toEqual(['cycle_advance_on_known_only', 'cycle_advance_on_success_only', 'cycle_sequence']);
+    expect(Object.keys(settingsPayload('audio'))).toEqual(['autoplay_always']);
+    expect(Object.keys(settingsPayload('keyboard')).sort()).toEqual(['autofocus_desktop', 'autofocus_mobile']);
+    expect(Object.keys(settingsPayload('subwords'))).toEqual(['auto_subwords']);
+    expect(Object.keys(settingsPayload('component-threshold'))).toEqual(['component_coverage_threshold']);
+  });
+
+  it('has no field in two groups', () => {
+    const groups = [...new Set(sections.map(el => el.dataset.settingsAutosave))];
+    const fields = groups.flatMap(g => Object.keys(settingsPayload(g)));
+    expect(fields.length).toBeGreaterThan(60);
+    expect(fields.filter((f, i) => fields.indexOf(f) !== i)).toEqual([]);
+  });
+
+  it('changes its payload when any control of the section changes', () => {
+    for (const section of sections) {
+      const group = section.dataset.settingsAutosave;
+      for (const el of section.querySelectorAll('input[type="checkbox"], input[type="number"]')) {
+        const before = JSON.stringify(settingsPayload(group));
+        const old = [el.checked, el.value];
+        if (el.type === 'checkbox') el.checked = !el.checked;
+        else el.value = '7';
+        expect(JSON.stringify(settingsPayload(group)), `${group}: #${el.id}`).not.toBe(before);
+        [el.checked, el.value] = old;
+      }
+    }
   });
 });
 

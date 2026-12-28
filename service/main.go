@@ -129,6 +129,10 @@ func main() {
 		AudioDir: audioDir,
 	}
 	log.Printf("TTS enabled: audio=%s", audioDir)
+	// On an error, the app makes the missing audio again on the first play.
+	if err := audioH.ConvertOldFiles(context.Background()); err != nil {
+		log.Printf("Convert audio files of older versions: %v", err)
+	}
 
 	emailSender := email.NewSenderFromEnv()
 	if emailSender != nil {

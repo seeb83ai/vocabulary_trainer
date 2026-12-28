@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"encoding/json"
+	"errors"
 	"log"
 	"net/http"
 	"strings"
@@ -49,421 +50,170 @@ func (h *SettingsHandler) Get(w http.ResponseWriter, r *http.Request) {
 // Patch handles PATCH /api/settings — updates language prefs and quiz mode settings.
 // Fields that the body omits keep their stored value.
 func (h *SettingsHandler) Patch(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		PrimaryLang                      string   `json:"primary_lang"`
-		SecondaryLang                    string   `json:"secondary_lang"`
-		ProgNew                          string   `json:"prog_new"`
-		ProgTierStruggling               string   `json:"prog_tier_struggling"`
-		ProgTierLearning                 string   `json:"prog_tier_learning"`
-		ProgTierPracticing               string   `json:"prog_tier_practicing"`
-		ProgTierMastered                 string   `json:"prog_tier_mastered"`
-		NewWordMode0                     string   `json:"new_word_mode_0"`
-		NewWordMode1                     string   `json:"new_word_mode_1"`
-		NewWordMode2                     string   `json:"new_word_mode_2"`
-		CycleSequence                    string   `json:"cycle_sequence"`
-		CycleAdvanceOnSuccessOnly        bool     `json:"cycle_advance_on_success_only"`
-		CycleAdvanceOnKnownOnly          bool     `json:"cycle_advance_on_known_only"`
-		NewWordRequireZh                 bool     `json:"new_word_require_zh"`
-		NewWordRequireTrans              bool     `json:"new_word_require_trans"`
-		AcceptCorrectMode                string   `json:"accept_correct_mode"`
-		MaxNewWordsPerDay                *int     `json:"max_new_words_per_day"`
-		NewWordCooldownMinutes           int      `json:"new_word_cooldown_minutes"`
-		SkipNewWordsVisible              bool     `json:"skip_new_words_visible"`
-		ExtendSessionWithExtraWords      bool     `json:"extend_session_with_extra_words"`
-		BaselineDueTodayEnabled          bool     `json:"baseline_due_today_enabled"`
-		BaselineDueTodayValue            int      `json:"baseline_due_today_value"`
-		BaselineStrugglingEnabled        bool     `json:"baseline_struggling_enabled"`
-		BaselineStrugglingValue          int      `json:"baseline_struggling_value"`
-		BaselineLearningEnabled          bool     `json:"baseline_learning_enabled"`
-		BaselineLearningValue            int      `json:"baseline_learning_value"`
-		BaselineNewBucketEnabled         bool     `json:"baseline_new_bucket_enabled"`
-		BaselineNewBucketValue           int      `json:"baseline_new_bucket_value"`
-		BaselineAccuracyEnabled          bool     `json:"baseline_accuracy_enabled"`
-		BaselineAccuracyValue            int      `json:"baseline_accuracy_value"`
-		LeechThreshold                   *int     `json:"leech_threshold"`
-		BaselineLapsedEnabled            *bool    `json:"baseline_lapsed_enabled"`
-		BaselineLapsedValue              *int     `json:"baseline_lapsed_value"`
-		GamificationEnabled              *bool    `json:"gamification_enabled"`
-		GamificationFrequency            *int     `json:"gamification_frequency"`
-		GameModeMismatch                 bool     `json:"game_mode_mismatch"`
-		GameModeNewest                   bool     `json:"game_mode_newest"`
-		GameModeHardest                  bool     `json:"game_mode_hardest"`
-		GameModeLastMistakes             bool     `json:"game_mode_last_mistakes"`
-		GamificationHidePinyinFromBucket string   `json:"gamification_hide_pinyin_from_bucket"`
-		MatchGamePinyinReveal            string   `json:"match_game_pinyin_reveal"`
-		MatchGameSM2Update               string   `json:"match_game_sm2_update"`
-		MatchGameShowSummary             *bool    `json:"match_game_show_summary"`
-		BlurPinyin                       bool     `json:"blur_pinyin"`
-		NoAutoVoiceOnBlur                bool     `json:"no_auto_voice_on_blur"`
-		CelebrateBucketChange            bool     `json:"celebrate_bucket_change"`
-		SkipRevealAnswer                 bool     `json:"skip_reveal_answer"`
-		VoiceUnavailable                 bool     `json:"voice_unavailable"`
-		RandomModeRangeTranslToZh        string   `json:"random_mode_range_transl_to_zh"`
-		RandomModeRangeZhToTransl        string   `json:"random_mode_range_zh_to_transl"`
-		RandomModeRangeZhPinyinToTransl  string   `json:"random_mode_range_zh_pinyin_to_transl"`
-		RandomModeRangeZhToTranslNoSound string   `json:"random_mode_range_zh_to_transl_no_sound"`
-		RandomModeRangeVoiceToTransl     string   `json:"random_mode_range_voice_to_transl"`
-		RandomModeRangeVoiceToZh         string   `json:"random_mode_range_voice_to_zh"`
-		WrongAnswerRetryMode             string   `json:"wrong_answer_retry_mode"`
-		ComponentCoverageThreshold       *float64 `json:"component_coverage_threshold"`
-		SentenceBlankEnabled             bool     `json:"sentence_blank_enabled"`
-		SentenceBlankRatio               int      `json:"sentence_blank_ratio"`
-		SentenceHighlightEnabled         bool     `json:"sentence_highlight_enabled"`
-		ShowTraditional                  bool     `json:"show_traditional"`
-		AutoSubwords                     bool     `json:"auto_subwords"`
-		TranslationRankingEnabled        bool     `json:"translation_ranking_enabled"`
-		AutoplayAlways                   bool     `json:"autoplay_always"`
-		AutofocusDesktop                 bool     `json:"autofocus_desktop"`
-		AutofocusMobile                  bool     `json:"autofocus_mobile"`
-		MaxTranslationsShown             int      `json:"max_translations_shown"`
-		TranslationHideUnranked          bool     `json:"translation_hide_unranked"`
-		TranslationUserOrder             string   `json:"translation_user_order"`
-	}
-	// Fill req with the stored settings first: decoding the body leaves the
-	// fields that it omits unchanged.
-	current, _, _, _, err := h.store.GetUserSettingsRaw(r.Context(), UserIDFromContext(r.Context()))
-	if err != nil {
-		internalError(w, err)
-		return
-	}
-	stored, err := json.Marshal(current)
-	if err != nil {
-		internalError(w, err)
-		return
-	}
-	if err := json.Unmarshal(stored, &req); err != nil {
-		internalError(w, err)
-		return
-	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	// Read the body before PatchUserSettings starts its transaction: a slow
+	// client must not hold the only database connection.
+	var body json.RawMessage
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid JSON")
 		return
 	}
 
-	if req.PrimaryLang == "" {
-		writeError(w, http.StatusBadRequest, "primary_lang is required")
-		return
-	}
-	if req.PrimaryLang != "en" && req.PrimaryLang != "de" {
-		writeError(w, http.StatusBadRequest, "primary_lang must be 'en' or 'de'")
-		return
-	}
-	if req.SecondaryLang != "" && req.SecondaryLang != "en" && req.SecondaryLang != "de" {
-		writeError(w, http.StatusBadRequest, "secondary_lang must be 'en' or 'de'")
-		return
-	}
-	if req.SecondaryLang != "" && req.PrimaryLang == req.SecondaryLang {
-		writeError(w, http.StatusBadRequest, "primary_lang and secondary_lang must differ")
-		return
-	}
-
-	modeFields := []string{
-		req.ProgNew, req.ProgTierStruggling, req.ProgTierLearning,
-		req.ProgTierPracticing, req.ProgTierMastered,
-		req.NewWordMode0, req.NewWordMode1, req.NewWordMode2,
-	}
-	for _, m := range modeFields {
-		if !isValidQuizMode(m) {
-			writeError(w, http.StatusBadRequest, "invalid quiz mode: "+m)
-			return
+	var invalid error
+	err := h.store.PatchUserSettings(r.Context(), UserIDFromContext(r.Context()), func(st *models.UserSettings) error {
+		// Decoding into the stored settings leaves omitted fields unchanged.
+		if err := json.Unmarshal(body, st); err != nil {
+			invalid = errors.New("invalid JSON")
+		} else {
+			invalid = validateSettings(st)
 		}
-	}
-
-	cycleSeq := req.CycleSequence
-	if cycleSeq == "" {
-		cycleSeq = sm2.DefaultCycleSequence
-	} else {
-		steps := strings.Split(cycleSeq, ",")
-		if len(steps) < 2 {
-			writeError(w, http.StatusBadRequest, "cycle_sequence must have at least 2 steps")
-			return
-		}
-		if len(steps) > 7 {
-			writeError(w, http.StatusBadRequest, "cycle_sequence must have at most 7 steps")
-			return
-		}
-		for _, step := range steps {
-			if !isValidCycleMode(strings.TrimSpace(step)) {
-				writeError(w, http.StatusBadRequest, "invalid cycle mode: "+step)
-				return
-			}
-		}
-	}
-
-	if req.AcceptCorrectMode == "" {
-		req.AcceptCorrectMode = "typo"
-	}
-	if !isValidAcceptCorrectMode(req.AcceptCorrectMode) {
-		writeError(w, http.StatusBadRequest, "invalid accept_correct_mode: must be never, typo, or always")
+		return invalid
+	})
+	if invalid != nil {
+		writeError(w, http.StatusBadRequest, invalid.Error())
 		return
 	}
-
-	if req.GamificationHidePinyinFromBucket == "" {
-		req.GamificationHidePinyinFromBucket = "70-84"
-	}
-	if !isValidGamificationHidePinyinBucket(req.GamificationHidePinyinFromBucket) {
-		writeError(w, http.StatusBadRequest, "invalid gamification_hide_pinyin_from_bucket: must be new, 0-49, 50-69, 70-84, or 85-100")
-		return
-	}
-
-	if req.MatchGamePinyinReveal == "" {
-		req.MatchGamePinyinReveal = "always"
-	}
-	if !isValidMatchGamePinyinReveal(req.MatchGamePinyinReveal) {
-		writeError(w, http.StatusBadRequest, "invalid match_game_pinyin_reveal: must be off, always, or after_correct")
-		return
-	}
-
-	if req.MatchGameSM2Update == "" {
-		req.MatchGameSM2Update = models.MatchGameSM2UpdateAlways
-	}
-	if !isValidMatchGameSM2Update(req.MatchGameSM2Update) {
-		writeError(w, http.StatusBadRequest, "invalid match_game_sm2_update: must be never, wrong_only, or always")
-		return
-	}
-
-	if req.WrongAnswerRetryMode == "" {
-		req.WrongAnswerRetryMode = "off"
-	}
-	if !isValidWrongAnswerRetryMode(req.WrongAnswerRetryMode) {
-		writeError(w, http.StatusBadRequest, "invalid wrong_answer_retry_mode: must be off, matched, or both")
-		return
-	}
-
-	if req.TranslationUserOrder == "" {
-		req.TranslationUserOrder = "first"
-	}
-	if req.TranslationUserOrder != "first" && req.TranslationUserOrder != "last" {
-		writeError(w, http.StatusBadRequest, "invalid translation_user_order: must be first or last")
-		return
-	}
-
-	// Resolve max_new_words_per_day: nil means null was sent → keep stored value.
-	var resolvedMaxNew int
-	if req.MaxNewWordsPerDay == nil {
-		if existing, err := h.store.GetUserSettings(r.Context(), UserIDFromContext(r.Context())); err == nil {
-			resolvedMaxNew = existing.MaxNewWordsPerDay
-		}
-		if resolvedMaxNew < 1 {
-			resolvedMaxNew = 5
-		}
-	} else {
-		resolvedMaxNew = *req.MaxNewWordsPerDay
-	}
-	if resolvedMaxNew < 1 {
-		writeError(w, http.StatusBadRequest, "max_new_words_per_day must be at least 1")
-		return
-	}
-	if req.BaselineDueTodayValue < 0 {
-		writeError(w, http.StatusBadRequest, "baseline_due_today_value must be >= 0")
-		return
-	}
-	if req.BaselineStrugglingValue < 0 {
-		writeError(w, http.StatusBadRequest, "baseline_struggling_value must be >= 0")
-		return
-	}
-	if req.BaselineLearningValue < 0 {
-		writeError(w, http.StatusBadRequest, "baseline_learning_value must be >= 0")
-		return
-	}
-	if req.BaselineNewBucketValue < 0 {
-		writeError(w, http.StatusBadRequest, "baseline_new_bucket_value must be >= 0")
-		return
-	}
-	if req.BaselineAccuracyValue < 0 || req.BaselineAccuracyValue > 100 {
-		writeError(w, http.StatusBadRequest, "baseline_accuracy_value must be between 0 and 100")
-		return
-	}
-	// leech_threshold and the lapsed baseline: nil means null was sent → keep
-	// stored value.
-	resolvedLeechThreshold, resolvedLapsedEnabled, resolvedLapsedValue := 5, true, 10
-	if req.LeechThreshold == nil || req.BaselineLapsedEnabled == nil || req.BaselineLapsedValue == nil {
-		if existing, err := h.store.GetUserSettings(r.Context(), UserIDFromContext(r.Context())); err == nil {
-			resolvedLeechThreshold = existing.LeechThreshold
-			resolvedLapsedEnabled = existing.BaselineLapsedEnabled
-			resolvedLapsedValue = existing.BaselineLapsedValue
-		}
-	}
-	if req.LeechThreshold != nil {
-		resolvedLeechThreshold = *req.LeechThreshold
-	}
-	if req.BaselineLapsedEnabled != nil {
-		resolvedLapsedEnabled = *req.BaselineLapsedEnabled
-	}
-	if req.BaselineLapsedValue != nil {
-		resolvedLapsedValue = *req.BaselineLapsedValue
-	}
-	if resolvedLeechThreshold < 0 {
-		writeError(w, http.StatusBadRequest, "leech_threshold must be >= 0")
-		return
-	}
-	if resolvedLapsedValue < 0 {
-		writeError(w, http.StatusBadRequest, "baseline_lapsed_value must be >= 0")
-		return
-	}
-	if req.SentenceBlankRatio < 0 || req.SentenceBlankRatio > 100 {
-		writeError(w, http.StatusBadRequest, "sentence_blank_ratio must be between 0 and 100")
-		return
-	}
-	// 0 falls back to the default rather than storing a nonsensical "show 0"
-	// value.
-	resolvedMaxTranslationsShown := req.MaxTranslationsShown
-	if resolvedMaxTranslationsShown < 1 {
-		resolvedMaxTranslationsShown = 3
-	}
-
-	// Resolve gamification_enabled: nil means null was sent → keep the stored
-	// value.
-	var resolvedGamificationEnabled bool
-	if req.GamificationEnabled == nil {
-		if existing, err := h.store.GetUserSettings(r.Context(), UserIDFromContext(r.Context())); err == nil {
-			resolvedGamificationEnabled = existing.GamificationEnabled
-		}
-	} else {
-		resolvedGamificationEnabled = *req.GamificationEnabled
-	}
-
-	// nil means null was sent → keep the stored value.
-	resolvedMatchGameShowSummary := true
-	if req.MatchGameShowSummary == nil {
-		if existing, err := h.store.GetUserSettings(r.Context(), UserIDFromContext(r.Context())); err == nil {
-			resolvedMatchGameShowSummary = existing.MatchGameShowSummary
-		}
-	} else {
-		resolvedMatchGameShowSummary = *req.MatchGameShowSummary
-	}
-
-	randCfg := models.RandomModeConfig{
-		TranslToZh:        req.RandomModeRangeTranslToZh,
-		ZhToTransl:        req.RandomModeRangeZhToTransl,
-		ZhPinyinToTransl:  req.RandomModeRangeZhPinyinToTransl,
-		ZhToTranslNoSound: req.RandomModeRangeZhToTranslNoSound,
-		VoiceToTransl:     req.RandomModeRangeVoiceToTransl,
-		VoiceToZh:         req.RandomModeRangeVoiceToZh,
-	}
-	for name, v := range map[string]string{
-		"random_mode_range_transl_to_zh":          randCfg.TranslToZh,
-		"random_mode_range_zh_to_transl":          randCfg.ZhToTransl,
-		"random_mode_range_zh_pinyin_to_transl":   randCfg.ZhPinyinToTransl,
-		"random_mode_range_zh_to_transl_no_sound": randCfg.ZhToTranslNoSound,
-		"random_mode_range_voice_to_transl":       randCfg.VoiceToTransl,
-		"random_mode_range_voice_to_zh":           randCfg.VoiceToZh,
-	} {
-		if !sm2.ValidModeRange(v) {
-			writeError(w, http.StatusBadRequest, "invalid "+name+": "+v)
-			return
-		}
-	}
-	if uncovered := sm2.BucketsWithoutEligibleMode(randCfg); len(uncovered) > 0 {
-		writeError(w, http.StatusBadRequest, "no eligible random/cycle mode for bucket(s): "+strings.Join(uncovered, ", "))
-		return
-	}
-
-	resolvedFrequency := 5
-	if req.GamificationFrequency == nil {
-		if existing, err := h.store.GetUserSettings(r.Context(), UserIDFromContext(r.Context())); err == nil {
-			resolvedFrequency = existing.GamificationFrequency
-		}
-		if resolvedFrequency < 1 {
-			resolvedFrequency = 5
-		}
-	} else {
-		resolvedFrequency = *req.GamificationFrequency
-	}
-	if resolvedFrequency < 1 || resolvedFrequency > 1440 {
-		writeError(w, http.StatusBadRequest, "gamification_frequency must be between 1 and 1440")
-		return
-	}
-
-	var resolvedComponentThreshold float64
-	if req.ComponentCoverageThreshold == nil {
-		if existing, err := h.store.GetUserSettings(r.Context(), UserIDFromContext(r.Context())); err == nil {
-			resolvedComponentThreshold = existing.ComponentCoverageThreshold
-		}
-	} else {
-		resolvedComponentThreshold = *req.ComponentCoverageThreshold
-	}
-	if resolvedComponentThreshold < 0 || resolvedComponentThreshold > 100 {
-		writeError(w, http.StatusBadRequest, "component_coverage_threshold must be between 0 and 100")
-		return
-	}
-
-	userID := UserIDFromContext(r.Context())
-	st := models.UserSettings{
-		PrimaryLang:                      req.PrimaryLang,
-		SecondaryLang:                    req.SecondaryLang,
-		ProgNew:                          req.ProgNew,
-		ProgTierStruggling:               req.ProgTierStruggling,
-		ProgTierLearning:                 req.ProgTierLearning,
-		ProgTierPracticing:               req.ProgTierPracticing,
-		ProgTierMastered:                 req.ProgTierMastered,
-		NewWordMode0:                     req.NewWordMode0,
-		NewWordMode1:                     req.NewWordMode1,
-		NewWordMode2:                     req.NewWordMode2,
-		CycleSequence:                    cycleSeq,
-		CycleAdvanceOnSuccessOnly:        req.CycleAdvanceOnSuccessOnly,
-		CycleAdvanceOnKnownOnly:          req.CycleAdvanceOnKnownOnly,
-		NewWordRequireZh:                 req.NewWordRequireZh,
-		NewWordRequireTrans:              req.NewWordRequireTrans,
-		AcceptCorrectMode:                req.AcceptCorrectMode,
-		MaxNewWordsPerDay:                resolvedMaxNew,
-		NewWordCooldownMinutes:           req.NewWordCooldownMinutes,
-		SkipNewWordsVisible:              req.SkipNewWordsVisible,
-		ExtendSessionWithExtraWords:      req.ExtendSessionWithExtraWords,
-		BaselineDueTodayEnabled:          req.BaselineDueTodayEnabled,
-		BaselineDueTodayValue:            req.BaselineDueTodayValue,
-		BaselineStrugglingEnabled:        req.BaselineStrugglingEnabled,
-		BaselineStrugglingValue:          req.BaselineStrugglingValue,
-		BaselineLearningEnabled:          req.BaselineLearningEnabled,
-		BaselineLearningValue:            req.BaselineLearningValue,
-		BaselineNewBucketEnabled:         req.BaselineNewBucketEnabled,
-		BaselineNewBucketValue:           req.BaselineNewBucketValue,
-		BaselineAccuracyEnabled:          req.BaselineAccuracyEnabled,
-		BaselineAccuracyValue:            req.BaselineAccuracyValue,
-		LeechThreshold:                   resolvedLeechThreshold,
-		BaselineLapsedEnabled:            resolvedLapsedEnabled,
-		BaselineLapsedValue:              resolvedLapsedValue,
-		GamificationEnabled:              resolvedGamificationEnabled,
-		GamificationFrequency:            resolvedFrequency,
-		GameModeMismatch:                 req.GameModeMismatch,
-		GameModeNewest:                   req.GameModeNewest,
-		GameModeHardest:                  req.GameModeHardest,
-		GameModeLastMistakes:             req.GameModeLastMistakes,
-		GamificationHidePinyinFromBucket: req.GamificationHidePinyinFromBucket,
-		MatchGamePinyinReveal:            req.MatchGamePinyinReveal,
-		MatchGameSM2Update:               req.MatchGameSM2Update,
-		MatchGameShowSummary:             resolvedMatchGameShowSummary,
-		BlurPinyin:                       req.BlurPinyin,
-		NoAutoVoiceOnBlur:                req.NoAutoVoiceOnBlur,
-		CelebrateBucketChange:            req.CelebrateBucketChange,
-		SkipRevealAnswer:                 req.SkipRevealAnswer,
-		VoiceUnavailable:                 req.VoiceUnavailable,
-		RandomModeRangeTranslToZh:        randCfg.TranslToZh,
-		RandomModeRangeZhToTransl:        randCfg.ZhToTransl,
-		RandomModeRangeZhPinyinToTransl:  randCfg.ZhPinyinToTransl,
-		RandomModeRangeZhToTranslNoSound: randCfg.ZhToTranslNoSound,
-		RandomModeRangeVoiceToTransl:     randCfg.VoiceToTransl,
-		RandomModeRangeVoiceToZh:         randCfg.VoiceToZh,
-		WrongAnswerRetryMode:             req.WrongAnswerRetryMode,
-		ComponentCoverageThreshold:       resolvedComponentThreshold,
-		SentenceBlankEnabled:             req.SentenceBlankEnabled,
-		SentenceBlankRatio:               req.SentenceBlankRatio,
-		SentenceHighlightEnabled:         req.SentenceHighlightEnabled,
-		ShowTraditional:                  req.ShowTraditional,
-		AutoSubwords:                     req.AutoSubwords,
-		TranslationRankingEnabled:        req.TranslationRankingEnabled,
-		AutoplayAlways:                   req.AutoplayAlways,
-		AutofocusDesktop:                 req.AutofocusDesktop,
-		AutofocusMobile:                  req.AutofocusMobile,
-		MaxTranslationsShown:             resolvedMaxTranslationsShown,
-		TranslationHideUnranked:          req.TranslationHideUnranked,
-		TranslationUserOrder:             req.TranslationUserOrder,
-	}
-	if err := h.store.UpdateUserSettings(r.Context(), userID, st); err != nil {
-		writeError(w, http.StatusInternalServerError, "internal error")
+	if err != nil {
+		internalError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+// validateSettings sets the default for an empty value where the setting has
+// one, and returns an error for the client when a value is not valid.
+func validateSettings(st *models.UserSettings) error {
+	if st.PrimaryLang == "" {
+		return errors.New("primary_lang is required")
+	}
+	if st.PrimaryLang != "en" && st.PrimaryLang != "de" {
+		return errors.New("primary_lang must be 'en' or 'de'")
+	}
+	if st.SecondaryLang != "" && st.SecondaryLang != "en" && st.SecondaryLang != "de" {
+		return errors.New("secondary_lang must be 'en' or 'de'")
+	}
+	if st.PrimaryLang == st.SecondaryLang {
+		return errors.New("primary_lang and secondary_lang must differ")
+	}
+
+	for _, m := range []string{
+		st.ProgNew, st.ProgTierStruggling, st.ProgTierLearning,
+		st.ProgTierPracticing, st.ProgTierMastered,
+		st.NewWordMode0, st.NewWordMode1, st.NewWordMode2,
+	} {
+		if !isValidQuizMode(m) {
+			return errors.New("invalid quiz mode: " + m)
+		}
+	}
+
+	if st.CycleSequence == "" {
+		st.CycleSequence = sm2.DefaultCycleSequence
+	}
+	steps := strings.Split(st.CycleSequence, ",")
+	if len(steps) < 2 {
+		return errors.New("cycle_sequence must have at least 2 steps")
+	}
+	if len(steps) > 7 {
+		return errors.New("cycle_sequence must have at most 7 steps")
+	}
+	for _, step := range steps {
+		if !isValidCycleMode(strings.TrimSpace(step)) {
+			return errors.New("invalid cycle mode: " + step)
+		}
+	}
+
+	if st.AcceptCorrectMode == "" {
+		st.AcceptCorrectMode = "typo"
+	}
+	if !isValidAcceptCorrectMode(st.AcceptCorrectMode) {
+		return errors.New("invalid accept_correct_mode: must be never, typo, or always")
+	}
+	if st.GamificationHidePinyinFromBucket == "" {
+		st.GamificationHidePinyinFromBucket = "70-84"
+	}
+	if !isValidGamificationHidePinyinBucket(st.GamificationHidePinyinFromBucket) {
+		return errors.New("invalid gamification_hide_pinyin_from_bucket: must be new, 0-49, 50-69, 70-84, or 85-100")
+	}
+	if st.MatchGamePinyinReveal == "" {
+		st.MatchGamePinyinReveal = "always"
+	}
+	if !isValidMatchGamePinyinReveal(st.MatchGamePinyinReveal) {
+		return errors.New("invalid match_game_pinyin_reveal: must be off, always, or after_correct")
+	}
+	if st.MatchGameSM2Update == "" {
+		st.MatchGameSM2Update = models.MatchGameSM2UpdateAlways
+	}
+	if !isValidMatchGameSM2Update(st.MatchGameSM2Update) {
+		return errors.New("invalid match_game_sm2_update: must be never, wrong_only, or always")
+	}
+	if st.WrongAnswerRetryMode == "" {
+		st.WrongAnswerRetryMode = "off"
+	}
+	if !isValidWrongAnswerRetryMode(st.WrongAnswerRetryMode) {
+		return errors.New("invalid wrong_answer_retry_mode: must be off, matched, or both")
+	}
+	if st.TranslationUserOrder == "" {
+		st.TranslationUserOrder = "first"
+	}
+	if st.TranslationUserOrder != "first" && st.TranslationUserOrder != "last" {
+		return errors.New("invalid translation_user_order: must be first or last")
+	}
+
+	if st.MaxNewWordsPerDay < 1 {
+		return errors.New("max_new_words_per_day must be at least 1")
+	}
+	if st.BaselineDueTodayValue < 0 {
+		return errors.New("baseline_due_today_value must be >= 0")
+	}
+	if st.BaselineStrugglingValue < 0 {
+		return errors.New("baseline_struggling_value must be >= 0")
+	}
+	if st.BaselineLearningValue < 0 {
+		return errors.New("baseline_learning_value must be >= 0")
+	}
+	if st.BaselineNewBucketValue < 0 {
+		return errors.New("baseline_new_bucket_value must be >= 0")
+	}
+	if st.BaselineAccuracyValue < 0 || st.BaselineAccuracyValue > 100 {
+		return errors.New("baseline_accuracy_value must be between 0 and 100")
+	}
+	if st.LeechThreshold < 0 {
+		return errors.New("leech_threshold must be >= 0")
+	}
+	if st.BaselineLapsedValue < 0 {
+		return errors.New("baseline_lapsed_value must be >= 0")
+	}
+	if st.SentenceBlankRatio < 0 || st.SentenceBlankRatio > 100 {
+		return errors.New("sentence_blank_ratio must be between 0 and 100")
+	}
+	// 0 falls back to the default rather than storing a nonsensical "show 0"
+	// value.
+	if st.MaxTranslationsShown < 1 {
+		st.MaxTranslationsShown = 3
+	}
+
+	for _, f := range []struct{ name, value string }{
+		{"random_mode_range_transl_to_zh", st.RandomModeRangeTranslToZh},
+		{"random_mode_range_zh_to_transl", st.RandomModeRangeZhToTransl},
+		{"random_mode_range_zh_pinyin_to_transl", st.RandomModeRangeZhPinyinToTransl},
+		{"random_mode_range_zh_to_transl_no_sound", st.RandomModeRangeZhToTranslNoSound},
+		{"random_mode_range_voice_to_transl", st.RandomModeRangeVoiceToTransl},
+		{"random_mode_range_voice_to_zh", st.RandomModeRangeVoiceToZh},
+	} {
+		if !sm2.ValidModeRange(f.value) {
+			return errors.New("invalid " + f.name + ": " + f.value)
+		}
+	}
+	if uncovered := sm2.BucketsWithoutEligibleMode(st.RandomModeConfig()); len(uncovered) > 0 {
+		return errors.New("no eligible random/cycle mode for bucket(s): " + strings.Join(uncovered, ", "))
+	}
+
+	if st.GamificationFrequency < 1 || st.GamificationFrequency > 1440 {
+		return errors.New("gamification_frequency must be between 1 and 1440")
+	}
+	if st.ComponentCoverageThreshold < 0 || st.ComponentCoverageThreshold > 100 {
+		return errors.New("component_coverage_threshold must be between 0 and 100")
+	}
+	return nil
 }
 
 // BackfillSubwords handles POST /api/settings/backfill-subwords.

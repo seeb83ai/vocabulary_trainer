@@ -143,8 +143,9 @@ Keep `README.md` short: pitch, quick start, one-line feature list, links. Put de
 - **No extra abstractions.** Don't add interfaces, wrapper types, middleware layers, or utility helpers
   unless they are used in at least two places.
 - **Handlers use `*db.Store` directly.** Do not declare an interface for the store or for a part of it (issue #706).
-  Exception: a function whose test needs a fake store, for example `componentIniter` in `words.go`. For a failed read
-  or write, change the test database with `ExecForTest` (see `record_answer_test.go`).
+  Exception: a function whose test needs a fake store, for example `textVocab` in `text_generator.go`. For a failed read
+  or write, change the test database with `ExecForTest` (see `record_answer_test.go`). For a slow write, use a trigger
+  that blocks (see `enter_training_test.go`).
 - Match the style of the surrounding code exactly (package layout, error handling pattern, SQL style).
 - SQL queries stay in `service/db/` — no SQL anywhere else. Each file in that package owns a logical domain (see File map).
 - All datetime columns are scanned as `string` and parsed with `parseDateTime()` — never scan directly into `time.Time`.
@@ -226,13 +227,14 @@ individual rows in `schema_migrations` on first run after the upgrade.
 |---|---|
 | `service/db/db.go` | `Store`, `Open`, `Close`, `parseDateTime`, `upsertWord`, `initSM2` |
 | `service/db/migrate.go` | Version-based schema migrations (`Migrate()`, `migrations` slice) |
-| `service/db/users.go` | User CRUD, email verification, password update, user settings |
+| `service/db/users.go` | User CRUD, email verification, password update, user settings: `settingColumns` (one line per setting of `PATCH /api/settings`, builds the SELECT and the UPDATE), `PatchUserSettings` (read, change and write in one transaction) |
 | `service/db/sessions.go` | Server-side sessions (`CreateSession`, `GetSessionUserID`, `DeleteSession`); stores only the SHA-256 of the token; `UpdateUserPassword` deletes all sessions of the user |
-| `service/db/words.go` | Word CRUD, translation links, `GetNextCard`, `tierFilter`, `tagFilterSQL` (tag groups: OR in a group, AND between groups), `validSortExprs` |
+| `service/db/words.go` | Word CRUD, `WordFilter` (search, filters and sort order of `GetWords`, for the list and the export), translation links, `GetNextCard`, `tierFilter`, `tagFilterSQL` (tag groups: OR in a group, AND between groups), `validSortExprs` |
 | `service/db/word_intake.go` | `WordIntake` — saves a word from any source (*Add word* form, CSV, Anki). The only place with the rules for a word that the learner has (`IntakeOptions`: add or replace; it deletes nothing that the source does not have). `NormalizeWord` checks the limits for all sources (`InvalidWordError`). `addGlosses`, `replaceGlosses`, `linkOwnGlosses` |
 | `service/db/tags.go` | Tag management — `GetAllTags`, `GetTagDetails`, `UpsertTagMeta` (a learner's description is in `user_tag_descriptions`, only the library user changes the shared tag row), `GetImportableSourceTags` |
 | `service/db/training_pool.go` | `wordPool` — the words that training may use (not known, tags, tier) for all queries that serve or count words, `dueNow`/`dueToday`, `dueLadder` (search order for due words, components, mnemonics and pinyin) |
-| `service/db/pacing.go` | `NewWordPacing` — decides if the user may get a new word now (daily cap, cap reset, baseline gates, cooldown), `ResetNewWordCap` (per user, in memory). `Next`, `Stats` and `AcknowledgeRandom` use it |
+| `service/db/pacing.go` | `NewWordPacing` — decides if the user may get a new word now (daily cap, cap reset, baseline gates, cooldown), `ResetNewWordCap` (per user, in memory). `Next` and `Stats` use it |
+| `service/db/enter_training.go` | The step "a word enters training": `EnterTraining` (progress, then components, then sub-words when `auto_subwords` is on), `EnterTrainingAsync` (*Got it*: components and sub-words in the background, `WaitForComponentInit` for tests), `StartQuickReview` (import with *Quick review*: progress only), `AcknowledgeWord` (the progress step alone). `CreateWord` uses its helpers inside its transaction |
 | `service/db/quiz.go` | Core SM-2 progress — `GetSM2Progress`, `UpdateSM2Progress`, `GetStats`, prev-state, `SharesTranslation` |
 | `service/db/record_answer.go` | The only place that saves a word answer: `RecordAnswer` (quiz, drill, match game) and `AcceptAnswer` (accept as correct), each in one transaction. `answerWritesBySource` lists which writes each source makes. Helpers inside the transaction take a `querier`, never `s.db` |
 | `service/db/confusion.go` | Word/component confusion detection, resolution, mismatch history |
@@ -294,13 +296,13 @@ individual rows in `schema_migrations` on first run after the upgrade.
 | `service/handlers/import.go` | Word list import handler — `Import` queues a job (202), `Job` and `ActiveJobs` report progress |
 | `service/handlers/import_worker.go` | `ImportWorker` — runs queued import jobs in chunks, resumes interrupted jobs at startup |
 | `service/handlers/demo.go` | Public landing-page demo quiz (stateless `Cards`, `Answer`) |
-| `service/handlers/audio.go` | TTS audio serving handler (words, components, and Chinese text such as a typed answer) |
+| `service/handlers/audio.go` | TTS audio of a text: `prepare` (cached file `t_{sha256}.mp3`, one speech call per text), `GenerateAsync`, `ConvertOldFiles` (at startup: gives files of older versions the new name), the serving handlers (words, components, and Chinese text such as a typed answer), `writeFileAtomic` |
 | `service/handlers/github_issues.go` | In-app GitHub issue reporting (`Create`, `ConfigFlag`); optional, gated on `GITHUB_TOKEN`/`GITHUB_ISSUE_REPO` |
 
 ### Frontend (`service/frontend/`)
 | Path | Purpose |
 |---|---|
-| `service/frontend/app.js` | `apiFetch` (15 s timeout, `timeoutMs` option, caller `signal`), request guards (`latestRequest`, `withBusyButton`, `timeoutSignal`, `isAbortError`, `isTimeoutError`), `escHtml`, DOM helpers (`$`, `show`, `hide`, `setText`), app shell (More sheet, fullscreen), UI-language sync (`changeUILang`, `syncUILang`), report-issue dialog (with the last client error from `recordClientError`), audio (`playAudio`, `playComponentAudio`, `stopAudio` — one clip at a time), tag groups (`tagGroupKey`, `groupTags`, `renderTagGroups`, ⓘ `.tag-help` pop) |
+| `service/frontend/app.js` | `apiFetch` (15 s timeout, `timeoutMs` option, caller `signal`), request guards (`latestRequest` — newest request wins, also the scope of one word, component or card: give its signal to each loader, `withBusyButton`, `timeoutSignal`, `isAbortError`, `isTimeoutError`), `escHtml`, DOM helpers (`$`, `show`, `hide`, `setText`), app shell (More sheet, fullscreen), UI-language sync (`changeUILang`, `syncUILang`), report-issue dialog (with the last client error from `recordClientError`), audio (`playAudio`, `playComponentAudio`, `stopAudio` — one clip at a time), tag groups (`tagGroupKey`, `groupTags`, `renderTagGroups`, ⓘ `.tag-help` pop) |
 | `service/frontend/i18n.js` | Internationalisation helpers |
 | `service/frontend/demo.js` | Landing-page demo quiz widget |
 | `service/frontend/intro-video.js` | Landing-page intro video: preview → dialog, landscape or portrait file from `service/frontend/landing/video/` |
@@ -314,7 +316,7 @@ individual rows in `schema_migrations` on first run after the upgrade.
 | `service/frontend/train-card.js` | Core load/show/submit quiz loop, page state, init |
 | `service/frontend/onboarding-wizard.js` | First-vocabulary-setup wizard on the Train empty state (HSK version → level → optional topics → pace/preferences, then import) and the shared-library picker ("Import my own list instead", with *Upload CSV* / *Import Anki deck*; `wizardFileLangs` picks the meaning languages of the file) |
 | `service/frontend/app.css` | Shared shell styles (self-hosted Plus Jakarta Sans / Noto Sans SC subset from `service/frontend/fonts/`) and wizard styles |
-| `service/frontend/vocab-list.js` | Word table/pagination/filters, page init |
+| `service/frontend/vocab-list.js` | Word table/pagination/filters, `wordFilterParams` (query for the list and the download), page init, sheet (`openVocabSheet`, `closeVocabSheet`) and `subjectSignal`, the scope of its open word or component (`endSubject`) |
 | `service/frontend/vocab-form.js` | Add/edit/delete word form, translate/pinyin lookup |
 | `service/frontend/vocab-tags.js` | Tag autocomplete for the edit form |
 | `service/frontend/import-lists.js` | Shared library-list import helpers (multi-select, HSK version quick start, import job polling and progress) for onboarding, the train page banner and Vocabulary → Import |
@@ -330,7 +332,7 @@ individual rows in `schema_migrations` on first run after the upgrade.
 | `service/frontend/pinyin.js` | Pinyin listening training state machine |
 | `service/frontend/mnemonics.js` | HMM mnemonics page logic |
 | `service/frontend/mismatches.js` | Mismatch review page logic |
-| `service/frontend/hmm-builder.js` | HMM scene builder component: `loadHMMBuilder(containerId, apiPath, opts)` for a word (`/api/words/{id}`) or a component (`/api/components/{char}`) |
+| `service/frontend/hmm-builder.js` | HMM scene builder component: `loadHMMBuilder(containerId, apiPath, opts)` for a word (`/api/words/{id}`) or a component (`/api/components/{char}`). `opts.signal` is the scope of the word or component |
 | `service/frontend/layout.html` | Shared nav/head template (copy into new pages) |
 
 ### CLI tools
@@ -362,9 +364,9 @@ individual rows in `schema_migrations` on first run after the upgrade.
 | `e2e/quiz.spec.js` | Browser tests: quiz card display, answer submission, next card |
 | `e2e/onboarding.spec.js` | Browser tests: setup wizard (4 steps, topics, known/review below-start words, saved settings), shared-library picker (any/all tags), CSV upload and Anki import from the library screen, training starts while the import runs |
 | `e2e/import.spec.js` | Browser tests: Vocabulary → Import multi-select, tagging words the user already has, live import progress, library references (languages from settings, private edits), Your lists (update, include removed, library changes); runs the CLI tools against the E2E DB (`E2E_DB_PATH`) |
-| `e2e/vocab-redesign.spec.js` | Browser tests: Vocabulary header/summary, filter chips, More filters + sort, row list, Add/Edit sheet (known/reset/delete), ⋯ menu, phone layout |
+| `e2e/vocab-redesign.spec.js` | Browser tests: Vocabulary header/summary, filter chips, More filters + sort, row list, Add/Edit sheet (known/reset/delete), ⋯ menu, download with the filters of the list, phone layout |
 | `e2e/library-redesign.spec.js` | Browser tests: Mismatches cards + client-side sort + count pill + empty state; Mnemonics tabs with filled counts, actor groups, auto-save (HMM API mocked) |
-| `e2e/pinyin-redesign.spec.js` | Browser tests: Pinyin sticky bar + group chips, 2×2 options, wrong-answer result with all tones, done/empty states, phone layout (pinyin API mocked) |
+| `e2e/pinyin-redesign.spec.js` | Browser tests: Pinyin sticky bar + group chips, 2×2 options, wrong-answer result with all tones, done/empty states, phone layout, retry after a failed answer, *Enter* in an open dialog, sound stops on the next card (issue #738) (pinyin API mocked) |
 | `e2e/stats-redesign.spec.js` | Browser tests: Stats summary tiles (streak vs training time), Levels bar + rows incl. Unseen, folded table, segmented tabs, phone layout |
 | `e2e/train-redesign.spec.js` | Browser tests: Train session bar + session sheet, tier chip, More info box, mix-up layout, new-word card, inline match game, all-done week grid, error card |
 | `e2e/shell.spec.js` | Browser tests: app shell (desktop sidebar, phone tab bar + More sheet, 4-tab variant), app language in Settings |
@@ -381,16 +383,18 @@ individual rows in `schema_migrations` on first run after the upgrade.
 | `e2e/voice-to-zh.spec.js` | Browser tests: Voice → Chinese card, homophone screen with retype, status row after it, skip with "voice not available" asks the same word in the fallback mode (both voice modes), Settings range row |
 | `e2e/answer-buckets.spec.js` | Browser tests: answer and help buckets from pinyin seen/tapped and sound played/pressed, autoplay (and autoplay blocked by blurred pinyin), accept-correct removes the error |
 | `e2e/request-guards.spec.js` | Browser tests: one request per double tap (Train, Vocabulary Save, Add prop, demo), newest result wins after fast filter/search changes (Train, Vocabulary, Stats, Pinyin), settings saves kept in order, timeouts with a fake clock (toast, error card, slow-call timeout, registration) |
+| `e2e/subject-scope.spec.js` | Browser tests: a late response does not change another word, component or card (word form, component sheet, scene builder, Train breakdowns, answer and added translation), saves are not cancelled and keep their own values (issue #733) |
 | `e2e/sentences.spec.js` | Browser tests: Vocabulary → Generate sentences (tag selection, focus words and even coverage, pick and add with a `_s` tag, no-LLM hint, phone layout); LLM endpoint mocked |
 | `e2e/texts.spec.js` | Browser tests: Reading page — generate sheet and list states, failed text retry/delete, no-LLM hint and daily limit, reader subtitles (on/off/tap) and word popup, player (skip missing audio, slow speed), phone layout; `/api/texts` mocked |
 | `e2e/client-errors.spec.js` | Browser tests: a result screen that fails to draw shows the error and loads the next card; the report dialog offers the last error (message, failed API call or stack) |
 | `e2e/training-pool.spec.js` | Browser tests: a word marked as known leaves the difficult-words drill and its counter, a level filter introduces no new word (issue #714) |
 | `e2e/session-progress.spec.js` | Browser tests: Train session bar "X of Y today" counts component and mnemonic scene answers; *Accept as correct* counts a word or component card once |
 | `e2e/audio-stop.spec.js` | Browser tests: audio that still loads does not play on the next card; a second tap on play while the clip loads plays it only once (issue #620) |
+| `e2e/word-audio.spec.js` | Browser tests: a word with a changed text gets the audio of the new text, not the one in the browser cache (issue #736) |
 | `e2e/answer-audio.spec.js` | Browser tests: 🔊 button next to a wrong Chinese answer that is not a vocabulary word (`/api/audio/text`), no button for a Latin answer (issue #638) |
 | `e2e/submitted-answer.spec.js` | Browser tests: the result screen shows the answer the server checked (`your_answer`), not text typed while the answer is checked (component card, word card, landing-page demo) |
-| `e2e/word-is-component.spec.js` | Browser tests: a character that is a word and a component is trained only as the word, the word accepts the component definitions, *More info* shows the component meanings (issue #651) |
-| `e2e/traditional.spec.js` | Browser tests: traditional form in the Vocabulary list (reference, own word char by char, more than one form), edit in the sheet, reset to library; *Show Traditional Chinese* setting (new-word card, Chinese prompt, result, skip screen, no hint before a to-Chinese answer, Mismatches, disabled without dictionary data); traditional input (on/off) and the traditional block in the character breakdown |
+| `e2e/word-is-component.spec.js` | Browser tests: a character that is a word and a component is trained only as the word, the word accepts the component definitions, *More info* shows the component meanings (issue #651), the retype and *Got it* screens accept them (issue #734) |
+| `e2e/traditional.spec.js` | Browser tests: traditional form in the Vocabulary list (reference, own word char by char, more than one form), edit in the sheet, reset to library; *Show Traditional Chinese* setting (new-word card, Chinese prompt, result, skip screen, no hint before a to-Chinese answer, Mismatches, disabled without dictionary data); traditional input (on/off), retype with the traditional form of a word that ends in `？`, and the traditional block in the character breakdown |
 | `e2e/char-breakdown.spec.js` | Browser tests: the character breakdown shows the pinyin of each character (issue #693) |
 | `e2e/gloss-hanzi.spec.js` | Browser tests: a gloss with Chinese characters (`warum (siehe 为什么)`) is not the To-Chinese prompt, and the *Also* line removes its hanzi parts (issue #679) |
 | `e2e/mismatches.spec.js` | Browser tests: component-vs-word mismatch detection UI, mismatches page rendering |
@@ -407,7 +411,7 @@ individual rows in `schema_migrations` on first run after the upgrade.
 |---|---|
 | `test-helpers/load-frontend.js` | `loadFrontend(files, names, { html, fetch })` — runs the shipped page scripts in one scope for Vitest and returns the named functions and variables, `pendingFetch` |
 | `service/sm2/testdata/tier_cases.json` | Cases for Go and Vitest: `ClassifyTier` and `wordTier` |
-| `service/sm2/testdata/answer_cases.json` | Cases for Go and Vitest: `NormalizeAnswer`/`ExpandVariants`/`CheckAnswer` and `normalizeAnswer`/`expandVariants`/`isTransCorrect` |
+| `service/sm2/testdata/answer_cases.json` | Cases for Go and Vitest: `NormalizeAnswer`/`ExpandVariants`/`CheckAnswer`/`CheckComponentAnswer` and `normalizeAnswer`/`expandVariants`/`checkAnswer`/`isZhCorrect`/`checkComponentAnswer` |
 | `service/handlers/testdata/hanzi_text_cases.json` | Cases for Go and Vitest: `stripHanziParts`, noise glosses, `isSpeakableZh` |
 | `service/models/testdata/zh_answer_mode_cases.json` | Cases for Go and Vitest: `IsZhAnswerMode` and `isZhAnswerMode` |
 | `service/db/testdata/tag_group_cases.json`, `service/db/testdata/coverage_cases.json` | Cases for Go and Vitest: `tagGroupKey`, component coverage selection |

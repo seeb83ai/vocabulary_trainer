@@ -73,7 +73,19 @@ function renderComponentDue(comp) {
 
 let editingCompChar = null;
 
+// resetComponentEdit clears the Component tab and disables it.
+function resetComponentEdit() {
+  editingCompChar = null;
+  $('comp-edit-char').textContent = '';
+  $('comp-edit-pinyin').textContent = '';
+  $('comp-edit-form').innerHTML = '';
+  hide('comp-hanziway-link');
+  $('tab-comp').classList.add('is-disabled');
+}
+
 function openComponentEdit(char) {
+  endSubject();
+  const signal = subjectSignal;
   editingCompChar = char;
   $('comp-edit-char').textContent = char;
   const hanziwayLink = $('comp-hanziway-link');
@@ -84,9 +96,10 @@ function openComponentEdit(char) {
   openVocabSheet('comp');
 
   Promise.all([
-    apiFetch(`/api/components/${encodeURIComponent(char)}/translations`),
-    apiFetch(`/api/components/${encodeURIComponent(char)}/hmm/context`).catch(() => null),
+    apiFetch(`/api/components/${encodeURIComponent(char)}/translations`, { signal }),
+    apiFetch(`/api/components/${encodeURIComponent(char)}/hmm/context`, { signal }).catch(() => null),
   ]).then(([data, hmmCtx]) => {
+    if (signal.aborted) return;
     $('comp-edit-pinyin').textContent = hmmCtx?.pinyin || '';
 
     const langs = [primaryLang];
@@ -122,9 +135,10 @@ function openComponentEdit(char) {
     if (enDef) translations['en'] = enDef.split(/[,;]+/).map(s => s.trim()).filter(Boolean);
     if (deDef) translations['de'] = deDef.split(/[,;]+/).map(s => s.trim()).filter(Boolean);
     loadHMMBuilder('comp-hmm-builder', `/api/components/${encodeURIComponent(char)}`, {
-      preloadedCtx: hmmCtx, kind: 'character', zh: char, translations,
+      preloadedCtx: hmmCtx, kind: 'character', zh: char, translations, signal,
     });
   }).catch(e => {
+    if (signal.aborted) return;
     $('comp-edit-form').innerHTML = `<span class="text-red-500 text-sm">${escHtml(e.message)}</span>`;
   });
 }

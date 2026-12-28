@@ -1,4 +1,5 @@
 // @ts-check
+import { readFile } from 'node:fs/promises';
 import { test, expect } from '@playwright/test';
 import { captureForPR } from './helpers/screenshot.js';
 
@@ -115,6 +116,24 @@ test.describe('Vocabulary redesign – desktop', () => {
     await expect(page.locator('#vocab-sheet')).toBeVisible();
     await expect(page.locator('#panel-tags')).toBeVisible();
     await expect(page.locator('#tags-list')).toContainText('greetings');
+  });
+
+  test('the download has the words of the filtered list (issue #737)', async ({ page }) => {
+    await registerUser(page);
+    await seed(page, '你好', 'nǐ hǎo', { en: ['hello'], de: ['hallo'] });
+    await seed(page, '鞋', 'xié', { en: ['shoe'] });
+    await page.goto('/vocab');
+    const rows = page.locator('#words-tbody .vb-row');
+    await expect(rows).toHaveCount(2, { timeout: 10_000 });
+    await page.locator('#missing-de-chip').click();
+    await expect(rows).toHaveCount(1);
+    await expect(rows.first()).toContainText('鞋');
+
+    await page.locator('#vocab-menu-btn').click();
+    await page.locator('#download-btn').click();
+    const [download] = await Promise.all([page.waitForEvent('download'), page.locator('#dl-confirm-btn').click()]);
+    expect(download.suggestedFilename()).toBe('vocabulary.csv');
+    expect(await readFile(await download.path(), 'utf8')).toBe('\uFEFFChinese,Pinyin,Translations\n鞋,xié,shoe');
   });
 
   test('the description of a tag is private', async ({ page, browser }) => {

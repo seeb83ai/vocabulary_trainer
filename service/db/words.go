@@ -4,11 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"log"
 	"sort"
 	"strconv"
 	"strings"
-	"time"
 	"unicode"
 	"vocabulary_trainer/models"
 	"vocabulary_trainer/sm2"
@@ -26,13 +24,25 @@ var validSortExprs = map[string]string{
 	"accuracy":    "CAST(COALESCE(p.total_correct + p.streak_bonus, 0) AS REAL) / NULLIF(COALESCE(p.total_attempts, 0), 0)|COALESCE(p.total_attempts, 0)",
 }
 
-// GetWords returns a paginated list of vocabulary entries (zh words with their en translations).
-// If reviewOnly is true, only words with needs_review = 1 are returned.
-// If hideUnseen is true, only words with at least one quiz attempt are returned.
-// bucket filters by accuracy tier (same rules as tierFilter / wordTier in app.js).
+// WordFilter selects and sorts the words of the vocabulary list. An empty
+// field does not filter.
+type WordFilter struct {
+	Query       string   // search in the zh text, pinyin and translations
+	Tags        []string // see tagFilterSQL
+	Bucket      string   // accuracy tier, see tierFilter
+	Due         string   // "today", "tomorrow", "known" or "lapsed"
+	ReviewOnly  bool     // only words with needs_review = 1
+	HideUnseen  bool     // only words with at least one quiz attempt
+	MissingLang string   // "en" or "de": only words without a translation in it
+	SortBy      string   // key of validSortExprs, default: creation time
+	SortDir     string   // "asc" or "desc" (default)
+}
+
+// GetWords returns one page of the vocabulary entries that match the filter (zh words with their
+// translations) and the total count. perPage <= 0 returns all entries.
 // The list shows the full vocabulary, so it includes words marked as known on
 // purpose and does not use wordPool.
-func (s *Store) GetWords(ctx context.Context, userID int64, q string, page, perPage int, sortBy, sortDir string, tags []string, reviewOnly bool, hideUnseen bool, bucket string, dueFilter string, missingLang string) ([]models.WordDetail, int, error) {
+func (s *Store) GetWords(ctx context.Context, userID int64, filter WordFilter, page, perPage int) ([]models.WordDetail, int, error) {
 	exportAll := perPage <= 0
 	if exportAll {
 		page = 1
@@ -46,23 +56,23 @@ func (s *Store) GetWords(ctx context.Context, userID int64, q string, page, perP
 	}
 	offset := (page - 1) * perPage
 
-	q = strings.TrimSpace(q)
+	q := strings.TrimSpace(filter.Query)
 
 	// Build optional tag filter clause
-	tagFilter, tagArgs := tagFilterSQL(tags)
+	tagFilter, tagArgs := tagFilterSQL(filter.Tags)
 
 	reviewFilter := ""
-	if reviewOnly {
+	if filter.ReviewOnly {
 		reviewFilter = " AND w.needs_review = 1"
 	}
 
 	hideUnseenFilter := ""
-	if hideUnseen {
+	if filter.HideUnseen {
 		hideUnseenFilter = " AND COALESCE(p.total_attempts, 0) > 0"
 	}
 
 	dueFilterSQL := ""
-	switch dueFilter {
+	switch filter.Due {
 	case "today":
 		dueFilterSQL = " AND p.due_date < date('now', '+1 day')"
 	case "tomorrow":
@@ -73,23 +83,24 @@ func (s *Store) GetWords(ctx context.Context, userID int64, q string, page, perP
 		dueFilterSQL = " AND p.consecutive_lapses >= 1 AND p.is_known = 0"
 	}
 
-	bucketFilter := tierFilter(bucket)
+	bucketFilter := tierFilter(filter.Bucket)
 
 	missingLangFilter := ""
 	var missingLangArgs []any
-	if missingLang == "en" || missingLang == "de" {
+	if filter.MissingLang == "en" || filter.MissingLang == "de" {
 		missingLangFilter = ` AND NOT EXISTS (
 			SELECT 1 FROM user_translations t
 			JOIN words tw ON t.translation_word_id = tw.id
 			WHERE t.zh_word_id = w.id AND tw.language = ?
 		)`
-		missingLangArgs = []any{missingLang}
+		missingLangArgs = []any{filter.MissingLang}
 	}
 
-	orderExpr, ok := validSortExprs[sortBy]
+	orderExpr, ok := validSortExprs[filter.SortBy]
 	if !ok {
 		orderExpr = "w.created_at"
 	}
+	sortDir := filter.SortDir
 	if sortDir != "asc" {
 		sortDir = "desc"
 	}
@@ -421,6 +432,25 @@ func (s *Store) ZhWordTextsByMatchKey(ctx context.Context, userID int64) (map[st
 	return out, rows.Err()
 }
 
+// ZhWordTexts returns the text of each zh word of all users by word ID.
+func (s *Store) ZhWordTexts(ctx context.Context) (map[int64]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id, text FROM words WHERE language = 'zh'`)
+	if err != nil {
+		return nil, fmt.Errorf("zh word texts: %w", err)
+	}
+	defer rows.Close()
+	out := map[int64]string{}
+	for rows.Next() {
+		var id int64
+		var text string
+		if err := rows.Scan(&id, &text); err != nil {
+			return nil, fmt.Errorf("scan zh word text: %w", err)
+		}
+		out[id] = text
+	}
+	return out, rows.Err()
+}
+
 // IsComponentForUser reports whether text is tracked as a hanzi component in
 // the user's component_progress — the reciprocal of IsZhWordForUser.
 func (s *Store) IsComponentForUser(ctx context.Context, userID int64, text string) (bool, error) {
@@ -480,7 +510,7 @@ func (s *Store) GetZhTextByID(ctx context.Context, userID, wordID int64) (string
 func (s *Store) GetWordByID(ctx context.Context, userID, id int64) (*models.WordDetail, error) {
 	var wd models.WordDetail
 	var createdAt, dueDate string
-	var needsReview, known int
+	var needsReview, learning, known int
 	err := s.db.QueryRowContext(ctx,
 		`SELECT w.id, w.text, w.pinyin, w.created_at,
 		        COALESCE(p.repetitions, 0), COALESCE(p.easiness, 2.5),
@@ -488,7 +518,8 @@ func (s *Store) GetWordByID(ctx context.Context, userID, id int64) (*models.Word
 		        COALESCE(p.total_correct, 0), COALESCE(p.total_attempts, 0),
 		        COALESCE(p.streak_bonus, 0),
 		        COALESCE(p.due_date, CURRENT_TIMESTAMP),
-		        COALESCE(w.needs_review, 0), COALESCE(p.is_known, 0),
+		        COALESCE(w.needs_review, 0), COALESCE(p.learning_new_word, 1),
+		        COALESCE(p.is_known, 0),
 		        `+traditionalExpr+`
 		 FROM words w
 		 LEFT JOIN sm2_progress p ON p.word_id = w.id
@@ -496,10 +527,11 @@ func (s *Store) GetWordByID(ctx context.Context, userID, id int64) (*models.Word
 		Scan(&wd.ID, &wd.ZhText, &wd.Pinyin, &createdAt,
 			&wd.Repetitions, &wd.Easiness, &wd.IntervalDays,
 			&wd.TotalCorrect, &wd.TotalAttempts, &wd.StreakBonus,
-			&dueDate, &needsReview, &known, &wd.Traditional)
+			&dueDate, &needsReview, &learning, &known, &wd.Traditional)
 	wd.CreatedAt = parseDateTime(createdAt)
 	wd.DueDate = parseDateTime(dueDate)
 	wd.NeedsReview = needsReview == 1
+	wd.LearningNewWord = learning == 1
 	wd.Known = known == 1
 	if err == sql.ErrNoRows {
 		return nil, nil
@@ -562,19 +594,15 @@ func (s *Store) saveWord(ctx context.Context, userID int64, req models.CreateWor
 		return 0, err
 	}
 
-	// When the caller requests immediate training, acknowledge the new word and
-	// initialise its component cards inside the same transaction so the word is
-	// never left half-created (e.g. acknowledged but missing component rows).
-	if req.StartTraining {
-		if _, err := tx.ExecContext(ctx,
-			`UPDATE sm2_progress
-			 SET total_attempts = CASE WHEN total_attempts = 0 THEN 1 ELSE total_attempts END,
-			     first_seen_at   = COALESCE(first_seen_at, CURRENT_TIMESTAMP),
-			     due_date = CURRENT_TIMESTAMP
-			 WHERE word_id = ?`, zhID); err != nil {
-			return 0, fmt.Errorf("acknowledge new word: %w", err)
+	// The word, its progress and its components are saved together, so the word
+	// is never left half-created.
+	startTraining := req.StartTraining && userID != LibraryUserID
+	if startTraining {
+		dueDate, err := startProgress(ctx, tx, userID, zhID)
+		if err != nil {
+			return 0, fmt.Errorf("start training: %w", err)
 		}
-		if err := initComponentsForWord(ctx, tx, userID, req.ZhText, time.Now()); err != nil {
+		if err := initComponentsForWord(ctx, tx, userID, req.ZhText, dueDate); err != nil {
 			return 0, fmt.Errorf("init components: %w", err)
 		}
 	}
@@ -583,19 +611,8 @@ func (s *Store) saveWord(ctx context.Context, userID int64, req models.CreateWor
 		return 0, err
 	}
 
-	// Sub-word creation writes its own new word(s) in their own transaction
-	// (it can't share this one — db.SetMaxOpenConns(1) means a second
-	// transaction on the same connection while this one is still open would
-	// deadlock), so it runs after commit, best-effort like component
-	// initialisation at the other two call sites (AcknowledgeWord/
-	// AcknowledgeRandomWords).
-	if req.StartTraining {
-		st, _ := s.GetUserSettings(ctx, userID)
-		if st == nil || st.AutoSubwords {
-			if err := s.CreateSubwordsForWord(ctx, userID, zhID, req.ZhText); err != nil {
-				log.Printf("CreateWord: CreateSubwordsForWord %q: %v", req.ZhText, err)
-			}
-		}
+	if startTraining {
+		s.addSubwords(ctx, userID, zhID, req.ZhText)
 	}
 
 	return zhID, nil
@@ -1047,8 +1064,7 @@ func (s *Store) nextUnseenCard(ctx context.Context, userID int64, tags []string)
 // filtering such a word out of the unseen-word candidates (which would drop
 // it from training forever, since the collision condition stays true once
 // the component is known), it is silently promoted to "seen" via
-// AcknowledgeWord, the same as AcknowledgeRandomWords does when skipping the
-// new-word introduction flow. It still enters the normal due-review rotation,
+// AcknowledgeWord. It still enters the normal due-review rotation,
 // it just never shows its own "new word" screen. Only words of the active
 // tags (tagFilter) are promoted, so training one tag never marks words of
 // another tag as seen.

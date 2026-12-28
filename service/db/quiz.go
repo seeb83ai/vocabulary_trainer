@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"strings"
 	"time"
 	"vocabulary_trainer/models"
@@ -130,26 +129,6 @@ func (s *Store) SkipWord(ctx context.Context, userID, wordID int64, days int) er
 	return nil
 }
 
-// AcknowledgeWord marks a new word as "introduced" by setting total_attempts=1,
-// first_seen_at=now, and due_date=now so it becomes immediately available for quizzing.
-func (s *Store) AcknowledgeWord(ctx context.Context, userID, wordID int64) error {
-	res, err := s.db.ExecContext(ctx,
-		`UPDATE sm2_progress
-		 SET total_attempts = CASE WHEN total_attempts = 0 THEN 1 ELSE total_attempts END,
-		     first_seen_at   = COALESCE(first_seen_at, CURRENT_TIMESTAMP),
-		     due_date = CURRENT_TIMESTAMP
-		 WHERE word_id = ? AND word_id IN (SELECT id FROM words WHERE user_id = ?)`,
-		wordID, userID)
-	if err != nil {
-		return fmt.Errorf("acknowledge word: %w", err)
-	}
-	n, _ := res.RowsAffected()
-	if n == 0 {
-		return sql.ErrNoRows
-	}
-	return nil
-}
-
 // CountLapsedWords returns how many of the user's zh words failed their last
 // review (consecutive_lapses >= 1). It drives the lapsed-words baseline.
 func (s *Store) CountLapsedWords(ctx context.Context, userID int64) (int, error) {
@@ -184,78 +163,6 @@ func (s *Store) ResetWordProgress(ctx context.Context, userID, id int64) error {
 		return sql.ErrNoRows
 	}
 	return nil
-}
-
-// AcknowledgeRandomWords marks up to n random unseen zh words as due now so they
-// appear immediately in the quiz without going through the new-word introduction flow.
-// Also initialises component_progress rows for each acknowledged word.
-// Returns the number of words actually acknowledged.
-func (s *Store) AcknowledgeRandomWords(ctx context.Context, userID int64, n int) (int, error) {
-	type wordInfo struct {
-		id     int64
-		zhText string
-	}
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT w.id, w.text FROM words w
-		JOIN sm2_progress p ON p.word_id = w.id
-		WHERE w.language = 'zh' AND w.user_id = ?
-		  AND p.first_seen_at IS NULL
-		ORDER BY RANDOM()
-		LIMIT ?`, userID, n)
-	if err != nil {
-		return 0, fmt.Errorf("select random words to acknowledge: %w", err)
-	}
-	var words []wordInfo
-	for rows.Next() {
-		var w wordInfo
-		if err := rows.Scan(&w.id, &w.zhText); err != nil {
-			rows.Close()
-			return 0, fmt.Errorf("scan random word: %w", err)
-		}
-		words = append(words, w)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return 0, fmt.Errorf("scan random words: %w", err)
-	}
-	if len(words) == 0 {
-		return 0, nil
-	}
-
-	now := time.Now()
-	nowStr := now.UTC().Format("2006-01-02 15:04:05")
-
-	// Wrap the acknowledgement writes in a single transaction so a mid-loop
-	// failure leaves no partial state (some words acknowledged, others not).
-	// Component initialisation runs after commit: it uses the same single
-	// SQLite connection, so it cannot run while the transaction holds it, and it
-	// is non-fatal (already best-effort/logged).
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return 0, fmt.Errorf("begin acknowledge tx: %w", err)
-	}
-	defer tx.Rollback()
-	for _, w := range words {
-		if _, err := tx.ExecContext(ctx,
-			`UPDATE sm2_progress
-			 SET total_attempts = 1, first_seen_at = CURRENT_TIMESTAMP, due_date = ?
-			 WHERE word_id = ?`, nowStr, w.id); err != nil {
-			return 0, fmt.Errorf("acknowledge word %d: %w", w.id, err)
-		}
-	}
-	if err := tx.Commit(); err != nil {
-		return 0, fmt.Errorf("commit acknowledge tx: %w", err)
-	}
-
-	for _, w := range words {
-		if err := s.InitComponentsForWord(ctx, userID, w.zhText, now); err != nil {
-			log.Printf("AcknowledgeRandomWords: initComponents %q: %v", w.zhText, err)
-		}
-		if err := s.CreateSubwordsForWord(ctx, userID, w.id, w.zhText); err != nil {
-			log.Printf("AcknowledgeRandomWords: CreateSubwordsForWord %q: %v", w.zhText, err)
-		}
-	}
-	return len(words), nil
 }
 
 // GetStats returns due-today count, total word count (zh words only), and the number of

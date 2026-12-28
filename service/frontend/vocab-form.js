@@ -58,6 +58,8 @@ async function loadLangSettings() {
 }
 
 function openEditForm(word) {
+  endSubject();
+  const signal = subjectSignal;
   editingWordId = word.id;
   setText('form-title', t('vocab.editWord'));
   $('form-zh').value = word.zh_text;
@@ -120,7 +122,7 @@ function openEditForm(word) {
   } else {
     hide('form-known-btn');
   }
-  loadLibraryDiff(word.id);
+  loadLibraryDiff(word.id, signal);
 
   // HMM scene builder and component definitions, folded under the form.
   const hmmContainer = $('hmm-builder-container');
@@ -129,13 +131,13 @@ function openEditForm(word) {
   hide('components-edit-toggle');
   if (word.id) {
     show('edit-extras');
-    loadHMMBuilder('hmm-builder-container', `/api/words/${word.id}`, { zh: word.zh_text, en: (word.translations || {})['en'] || [] });
+    loadHMMBuilder('hmm-builder-container', `/api/words/${word.id}`, { zh: word.zh_text, en: (word.translations || {})['en'] || [], signal });
   } else {
     hide('edit-extras');
     hmmContainer.innerHTML = '';
   }
 
-  loadComponentsForEdit(word.zh_text);
+  loadComponentsForEdit(word.zh_text, signal);
 
   openVocabSheet('add');
   $('form-zh').focus();
@@ -151,7 +153,7 @@ function setEditExtraOpen(toggleId, open) {
   btn.textContent = `${open ? '▾' : '▸'} ${t(btn.dataset.labelKey)}`;
 }
 
-async function loadComponentsForEdit(zhText) {
+async function loadComponentsForEdit(zhText, signal) {
   const section = $('components-edit-section');
   section.innerHTML = '';
   section.classList.add('hidden');
@@ -163,10 +165,11 @@ async function loadComponentsForEdit(zhText) {
 
   let data;
   try {
-    data = await apiFetch(`/api/hanzi/decompose?chars=${encodeURIComponent(zhText)}&langs=${encodeURIComponent(langParam)}`);
+    data = await apiFetch(`/api/hanzi/decompose?chars=${encodeURIComponent(zhText)}&langs=${encodeURIComponent(langParam)}`, { signal });
   } catch (_) {
     return;
   }
+  if (signal.aborted) return;
 
   const compSet = new Map();
   for (const entry of (data || [])) {
@@ -328,6 +331,7 @@ async function handleFormSubmit(e) {
   const totalTranslations = Object.values(payload.translations).reduce((s, a) => s + a.length, 0);
   if (!totalTranslations) { alert(t('vocab.translationRequired')); return; }
 
+  const signal = subjectSignal;
   // A second tap on Save during a slow request added the word twice.
   await withBusyButton($('word-form').querySelector('button[type="submit"]'), async () => {
     try {
@@ -342,8 +346,10 @@ async function handleFormSubmit(e) {
           body: JSON.stringify(payload),
         });
       }
-      resetForm();
-      closeVocabSheet();
+      if (!signal.aborted) {
+        resetForm();
+        closeVocabSheet();
+      }
       loadTags();
       loadWords();
       loadVocabSummary();
@@ -372,9 +378,10 @@ async function deleteWord(id) {
 async function resetWordProgress() {
   if (!editingWordId) return;
   if (!confirm(t('vocab.resetWordConfirm'))) return;
+  const signal = subjectSignal;
   try {
     const word = await apiFetch(`/api/words/${editingWordId}/reset`, { method: 'POST' });
-    openEditForm(word);
+    if (!signal.aborted) openEditForm(word);
     loadWords();
   } catch (e) {
     showToastError(e.message);
@@ -399,15 +406,15 @@ function libraryDiffLines(diff) {
 
 // loadLibraryDiff shows "Reset to library" when the word differs from its
 // library word, with the changes a reset makes in the confirmation box.
-async function loadLibraryDiff(wordId) {
+async function loadLibraryDiff(wordId, signal) {
   hide('form-library-reset-btn');
   hide('library-reset-confirm');
   if (!wordId) return;
   let lines = [];
   try {
-    lines = libraryDiffLines(await apiFetch(`/api/words/${wordId}/library-diff`));
+    lines = libraryDiffLines(await apiFetch(`/api/words/${wordId}/library-diff`, { signal }));
   } catch { /* no reset offered */ }
-  if (editingWordId !== wordId || lines.length === 0) return;
+  if (signal.aborted || lines.length === 0) return;
   $('library-reset-lines').innerHTML = lines.map(line => {
     const text = line.kind === 'pinyin' || line.kind === 'traditional'
       ? t(line.kind === 'pinyin' ? 'vocab.resetLibraryPinyin' : 'vocab.resetLibraryTraditional',
@@ -421,9 +428,10 @@ async function loadLibraryDiff(wordId) {
 
 async function resetToLibrary() {
   if (!editingWordId) return;
+  const signal = subjectSignal;
   try {
     const word = await apiFetch(`/api/words/${editingWordId}/reset-library`, { method: 'POST' });
-    openEditForm(word);
+    if (!signal.aborted) openEditForm(word);
     loadWords();
   } catch (e) {
     showToastError(e.message);
@@ -432,12 +440,16 @@ async function resetToLibrary() {
 
 async function toggleWordKnown() {
   if (!editingWordId) return;
+  const signal = subjectSignal;
+  const id = editingWordId;
   const known = !$('form-known-btn').dataset.known;
   try {
-    await apiFetch(`/api/words/${editingWordId}/known`, { method: 'POST', body: JSON.stringify({ known }) });
-    openEditForm(await apiFetch(`/api/words/${editingWordId}`));
+    await apiFetch(`/api/words/${id}/known`, { method: 'POST', body: JSON.stringify({ known }) });
     loadWords();
+    const word = await apiFetch(`/api/words/${id}`, { signal });
+    if (!signal.aborted) openEditForm(word);
   } catch (e) {
+    if (isAbortError(e)) return;
     showToastError(e.message);
   }
 }
@@ -461,12 +473,14 @@ const pinyinRequest = latestRequest();
 
 async function fetchAndFillPinyin(zh) {
   if (!zh) return;
+  const signal = pinyinRequest(subjectSignal);
   try {
     const result = await apiFetch('/api/pinyin', {
       method: 'POST',
       body: JSON.stringify({ zh_text: zh }),
-      signal: pinyinRequest(),
+      signal,
     });
+    if (signal.aborted) return;
     await applyPinyin(result.pinyin);
   } catch (_) {}
 }
@@ -491,15 +505,16 @@ async function applyChineseForms() {
   const zhInput = $('form-zh');
   const typed = zhInput.value.trim();
   if (!typed) return;
+  const signal = chineseFormsRequest(subjectSignal);
   let res;
   try {
     res = await apiFetch('/api/chinese-forms', {
       method: 'POST',
       body: JSON.stringify({ zh_text: typed }),
-      signal: chineseFormsRequest(),
+      signal,
     });
   } catch (_) { return; }
-  if (zhInput.value.trim() !== typed) return;
+  if (signal.aborted || zhInput.value.trim() !== typed) return;
   const field = $('form-traditional');
   const { zh, trad } = chineseFormsUpdate(typed, res, {
     value: field.value.trim(), auto: field.dataset.auto === '1', edited: !!field.dataset.edited,
@@ -516,6 +531,7 @@ function initTranslateButton() {
 
 async function handleTranslate() {
   const btn = $('translate-btn');
+  const signal = subjectSignal;
   const zh = $('form-zh').value.trim();
   const enInputs = document.querySelectorAll('.en-input');
   const deInputs = document.querySelectorAll('.de-input');
@@ -533,7 +549,7 @@ async function handleTranslate() {
 
   // A field whose translation fails stays empty, but a timeout is shown.
   const skipFailed = err => {
-    if (isTimeoutError(err)) throw err;
+    if (isTimeoutError(err) || isAbortError(err)) throw err;
     return null;
   };
 
@@ -548,6 +564,7 @@ async function handleTranslate() {
           method: 'POST',
           body: JSON.stringify({ zh_text: zh, target_lang: primaryLang }),
           timeoutMs: API_SLOW_TIMEOUT_MS,
+          signal,
         }).catch(skipFailed)
       : Promise.resolve(null);
 
@@ -558,6 +575,7 @@ async function handleTranslate() {
           method: 'POST',
           body: JSON.stringify({ zh_text: zh, target_lang: secondaryLang }),
           timeoutMs: API_SLOW_TIMEOUT_MS,
+          signal,
         }).catch(skipFailed)
       : Promise.resolve(null);
 
@@ -567,10 +585,12 @@ async function handleTranslate() {
           method: 'POST',
           body: JSON.stringify({ source_text: en || de }),
           timeoutMs: API_SLOW_TIMEOUT_MS,
+          signal,
         }).catch(skipFailed)
       : Promise.resolve(null);
 
     const [enResult, deResult, zhResult] = await Promise.all([enPromise, dePromise, zhPromise]);
+    if (signal.aborted) return;
 
     if (zhResult) {
       if (zhResult.zh_text) $('form-zh').value = zhResult.zh_text;
@@ -599,6 +619,7 @@ async function handleTranslate() {
       }
     }
   } catch (e) {
+    if (isAbortError(e)) return;
     showToastError(e.message);
   } finally {
     btn.textContent = origText;

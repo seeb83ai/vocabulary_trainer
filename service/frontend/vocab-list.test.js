@@ -3,7 +3,8 @@ import { loadFrontend } from '../../test-helpers/load-frontend.js';
 
 const page = loadFrontend(['i18n.js', 'app.js', 'vocab-list.js'], [
   'renderPagination', 'dueLabel', 'crossRefBadge', 'loadWords', 'missingLangFilter',
-  'apiFetch', 'updateFilterChips', 'renderTable',
+  'apiFetch', 'updateFilterChips', 'renderTable', 'wordFilterParams', 'searchQuery', 'sortBy', 'sortDir',
+  'selectedFilterTags', 'reviewFilterActive', 'hideUnseenActive', 'selectedTierFilter', 'dueFilter',
 ], { html: 'vocab.html' });
 const { dueLabel, crossRefBadge } = page;
 
@@ -64,6 +65,36 @@ describe('dueLabel', () => {
   it('is "tomorrow" one day out and "in N days" after that', () => {
     expect(dueLabel({ total_attempts: 5, due_date: at(1) }, now)).toEqual({ key: 'vocab.dueTomorrowLabel', today: false });
     expect(dueLabel({ total_attempts: 5, due_date: at(7) }, now)).toEqual({ key: 'vocab.inDays', n: 7, today: false });
+  });
+});
+
+// ── wordFilterParams ─────────────────────────────────────────────────────────
+
+describe('wordFilterParams', () => {
+  const noFilter = {
+    searchQuery: '', sortBy: '', sortDir: 'desc', selectedFilterTags: [], reviewFilterActive: false,
+    hideUnseenActive: false, selectedTierFilter: '', dueFilter: '', missingLangFilter: '',
+  };
+  const params = state => {
+    Object.assign(page, noFilter, state);
+    const result = Object.fromEntries(page.wordFilterParams());
+    Object.assign(page, noFilter);
+    return result;
+  };
+
+  it('sends only the search text when no filter is set', () => {
+    expect(params({})).toEqual({ q: '' });
+  });
+
+  it('sends every filter that is set', () => {
+    expect(params({
+      searchQuery: '你好', sortBy: 'pinyin', sortDir: 'asc', selectedFilterTags: ['hsk3-1', 'topic-food'],
+      reviewFilterActive: true, hideUnseenActive: true, selectedTierFilter: '0-49', dueFilter: 'today',
+      missingLangFilter: 'de',
+    })).toEqual({
+      q: '你好', sort: 'pinyin', order: 'asc', tags: 'hsk3-1,topic-food', review: '1', hide_unseen: '1',
+      bucket: '0-49', due: 'today', missing_lang: 'de',
+    });
   });
 });
 

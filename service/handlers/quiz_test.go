@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 	"vocabulary_trainer/db"
-	"vocabulary_trainer/handlers"
 	"vocabulary_trainer/models"
 )
 
@@ -222,9 +221,9 @@ func TestQuizAcknowledge_CreatesComponentProgress(t *testing.T) {
 		t.Fatalf("want 204, got %d: %s", rec.Code, rec.Body)
 	}
 	// Component/sub-word initialisation now runs in the background (see
-	// initComponentsAsync) so the request doesn't block on it; wait for it to
+	// EnterTrainingAsync) so the request doesn't block on it; wait for it to
 	// finish before asserting on its result.
-	handlers.WaitForComponentInit()
+	s.WaitForComponentInit()
 
 	_, total, err := s.GetComponentCounts(ctx, int64(2), nil)
 	if err != nil {
@@ -347,160 +346,6 @@ func TestAdvanceHandler_ResetCapReflectedInNext(t *testing.T) {
 	rec = do(t, r, "GET", "/api/quiz/next", nil)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200 after cap reset, got %d: %s", rec.Code, rec.Body.String())
-	}
-}
-
-func TestAcknowledgeRandomHandler_MarksWordsDue(t *testing.T) {
-	s := openTestDB(t)
-	r := newRouter(s)
-	ctx := context.Background()
-
-	// Seed 5 unseen words for user 2.
-	for i, zh := range []string{"一", "二", "三", "四", "五"} {
-		if _, err := s.CreateWord(ctx, int64(2), models.CreateWordRequest{ZhText: zh, Translations: map[string][]string{"en": {"word" + string(rune('a'+i))}}}); err != nil {
-			t.Fatalf("CreateWord %s: %v", zh, i)
-		}
-	}
-
-	// due_today should be 0 before.
-	stats := do(t, r, "GET", "/api/quiz/stats", nil)
-	var s0 map[string]int
-	decodeJSON(t, stats, &s0)
-	if s0["due_today"] != 0 {
-		t.Fatalf("expected due_today=0 before, got %d", s0["due_today"])
-	}
-
-	// Acknowledge 3 random words.
-	rec := do(t, r, "POST", "/api/quiz/acknowledge-random", map[string]any{"count": 3})
-	if rec.Code != http.StatusOK {
-		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
-	}
-	var resp map[string]int
-	decodeJSON(t, rec, &resp)
-	if resp["acknowledged"] != 3 {
-		t.Errorf("want acknowledged=3, got %d", resp["acknowledged"])
-	}
-
-	// due_today should now be 3.
-	stats = do(t, r, "GET", "/api/quiz/stats", nil)
-	var s1 map[string]int
-	decodeJSON(t, stats, &s1)
-	if s1["due_today"] != 3 {
-		t.Errorf("want due_today=3, got %d", s1["due_today"])
-	}
-}
-
-func TestAcknowledgeRandomHandler_CapsAtAvailable(t *testing.T) {
-	s := openTestDB(t)
-	r := newRouter(s)
-	ctx := context.Background()
-
-	// Seed only 2 unseen words.
-	for _, zh := range []string{"甲", "乙"} {
-		if _, err := s.CreateWord(ctx, int64(2), models.CreateWordRequest{ZhText: zh, Translations: map[string][]string{"en": {"word"}}}); err != nil {
-			t.Fatalf("CreateWord %s: %v", zh, err)
-		}
-	}
-
-	// Ask for 10, should only acknowledge the 2 available.
-	rec := do(t, r, "POST", "/api/quiz/acknowledge-random", map[string]any{"count": 10})
-	if rec.Code != http.StatusOK {
-		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
-	}
-	var resp map[string]int
-	decodeJSON(t, rec, &resp)
-	if resp["acknowledged"] != 2 {
-		t.Errorf("want acknowledged=2, got %d", resp["acknowledged"])
-	}
-}
-
-// TestAcknowledgeRandomHandler_RespectsNewWordCap reproduces issue #344: bulk
-// onboarding import (which drives acknowledge-random with a large count, e.g.
-// the "start training with 20 words" onboarding option) must not bypass the
-// same daily new-word pacing cap that governs manually-added words. Only up
-// to the user's max_new_words_per_day should be force-acknowledged as
-// immediately due; the rest must stay unseen so GetNextCard introduces them
-// gradually, exactly like organically-created new words.
-func TestAcknowledgeRandomHandler_RespectsNewWordCap(t *testing.T) {
-	s := openTestDB(t)
-	r := newRouter(s)
-	ctx := context.Background()
-
-	// Seed 20 unseen words for user 2 — mirroring a bulk HSK1 import.
-	for i := 0; i < 20; i++ {
-		zh := string(rune('一' + i))
-		if _, err := s.CreateWord(ctx, int64(2), models.CreateWordRequest{
-			ZhText:       zh,
-			Translations: map[string][]string{"en": {"word"}},
-		}); err != nil {
-			t.Fatalf("CreateWord %s: %v", zh, err)
-		}
-	}
-
-	// The default per-user daily new-word cap is 5 (see ensureUserSettings).
-	rec := do(t, r, "POST", "/api/quiz/acknowledge-random", map[string]any{"count": 20})
-	if rec.Code != http.StatusOK {
-		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
-	}
-	var resp map[string]int
-	decodeJSON(t, rec, &resp)
-	if resp["acknowledged"] != 5 {
-		t.Errorf("want acknowledged capped at the daily new-word limit (5), got %d", resp["acknowledged"])
-	}
-
-	stats := do(t, r, "GET", "/api/quiz/stats", nil)
-	var s1 map[string]int
-	decodeJSON(t, stats, &s1)
-	if s1["due_today"] != 5 {
-		t.Errorf("want due_today=5 (not all 20 flooding the session), got %d", s1["due_today"])
-	}
-	if s1["new_today"] != 5 {
-		t.Errorf("want new_today=5, got %d", s1["new_today"])
-	}
-}
-
-func TestAcknowledgeRandomHandler_InvalidCount(t *testing.T) {
-	s := openTestDB(t)
-	r := newRouter(s)
-
-	rec := do(t, r, "POST", "/api/quiz/acknowledge-random", map[string]any{"count": 0})
-	if rec.Code != http.StatusBadRequest {
-		t.Errorf("expected 400 for count=0, got %d", rec.Code)
-	}
-}
-
-func TestAcknowledgeRandomHandler_CreatesComponentProgress(t *testing.T) {
-	s := openTestDB(t)
-	ctx := context.Background()
-
-	// Seed 女 as a component (definition only).
-	if err := s.SeedHanziDecompositionForTest(ctx, "女", "woman"); err != nil {
-		t.Fatalf("seed component: %v", err)
-	}
-	// Seed 妈 with decomposition containing 女.
-	if err := s.SeedHanziDecompositionWithDecompForTest(ctx, "妈", "mother", "⿰女马"); err != nil {
-		t.Fatalf("seed char: %v", err)
-	}
-
-	if _, err := s.CreateWord(ctx, int64(2), models.CreateWordRequest{
-		ZhText:       "妈",
-		Translations: map[string][]string{"en": {"mother"}},
-	}); err != nil {
-		t.Fatalf("CreateWord: %v", err)
-	}
-
-	r := newRouter(s)
-	rec := do(t, r, "POST", "/api/quiz/acknowledge-random", map[string]any{"count": 1})
-	if rec.Code != http.StatusOK {
-		t.Fatalf("want 200, got %d: %s", rec.Code, rec.Body.String())
-	}
-
-	_, total, err := s.GetComponentCounts(ctx, int64(2), nil)
-	if err != nil {
-		t.Fatalf("GetComponentCounts: %v", err)
-	}
-	if total == 0 {
-		t.Error("expected component_progress rows after acknowledge-random")
 	}
 }
 

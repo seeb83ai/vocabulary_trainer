@@ -223,7 +223,7 @@ func (h *UploadCSVHandler) UploadCSV(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		if h.Audio != nil {
-			ttsTasks = append(ttsTasks, ttsTask{id: word.ID, text: word.ZhText, regen: !word.Created})
+			ttsTasks = append(ttsTasks, ttsTask{id: word.ID, text: word.ZhText})
 		}
 		if word.Created {
 			importedIDs = append(importedIDs, word.ID)
@@ -242,13 +242,8 @@ func (h *UploadCSVHandler) UploadCSV(w http.ResponseWriter, r *http.Request) {
 	if startTrainingCount > 0 {
 		rand.Shuffle(len(allIDs), func(i, j int) { allIDs[i], allIDs[j] = allIDs[j], allIDs[i] })
 		for _, id := range allIDs[:startTrainingCount] {
-			if err := h.Store.AcknowledgeWord(ctx, userID, id); err != nil {
-				log.Printf("upload-csv AcknowledgeWord %d: %v", id, err)
-				continue
-			}
-			wd, err := h.Store.GetWordByID(ctx, userID, id)
-			if err == nil && wd != nil {
-				initComponents(ctx, h.Store, userID, id, wd.ZhText)
+			if err := h.Store.EnterTraining(ctx, userID, id); err != nil {
+				log.Printf("upload-csv EnterTraining %d: %v", id, err)
 			}
 		}
 	}
@@ -285,11 +280,10 @@ func logSaveError(source, zhText string, err error) {
 	}
 }
 
-// ttsTask records a deferred TTS (re)generation to run in a bounded pool.
+// ttsTask records a deferred TTS generation to run in a bounded pool.
 type ttsTask struct {
-	id    int64
-	text  string
-	regen bool
+	id   int64
+	text string
 }
 
 // runTTSTasks runs the deferred TTS jobs in a background worker pool with
@@ -308,11 +302,7 @@ func runTTSTasks(audio *AudioHandler, tasks []ttsTask) {
 			go func(t ttsTask) {
 				defer wg.Done()
 				defer func() { <-sem }()
-				if t.regen {
-					audio.RegenerateAsync(t.id, t.text)
-				} else {
-					audio.GenerateAsync(t.id, t.text)
-				}
+				audio.GenerateAsync(t.id, t.text)
 			}(t)
 		}
 		wg.Wait()

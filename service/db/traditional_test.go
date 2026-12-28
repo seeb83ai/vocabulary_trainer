@@ -234,7 +234,7 @@ func TestGetWords_ReturnsTraditional(t *testing.T) {
 	if _, err := s.CreateWord(ctx, user, models.CreateWordRequest{ZhText: "说话", Translations: map[string][]string{"en": {"to speak"}}}); err != nil {
 		t.Fatal(err)
 	}
-	words, _, err := s.GetWords(ctx, user, "", 1, 50, "", "", nil, false, false, "", "", "")
+	words, _, err := s.GetWords(ctx, user, WordFilter{}, 1, 50)
 	if err != nil {
 		t.Fatal(err)
 	}

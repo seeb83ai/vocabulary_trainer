@@ -79,7 +79,7 @@ func (w *ImportWorker) runJob(ctx context.Context, job models.ImportJob) (err er
 		return err
 	}
 
-	sourceWords, _, err := w.store.GetWords(ctx, sourceUserID, "", 1, 0, "", "", []string{job.Tag}, false, false, "", "", "")
+	sourceWords, _, err := w.store.GetWords(ctx, sourceUserID, db.WordFilter{Tags: []string{job.Tag}}, 1, 0)
 	if err != nil {
 		return fmt.Errorf("load source words: %w", err)
 	}
@@ -96,7 +96,7 @@ func (w *ImportWorker) runJob(ctx context.Context, job models.ImportJob) (err er
 	// first are the ones at the start of the list.
 	sort.Slice(sourceWords, func(i, j int) bool { return sourceWords[i].ID < sourceWords[j].ID })
 
-	existingWords, _, err := w.store.GetWords(ctx, job.UserID, "", 1, 0, "", "", nil, false, false, "", "", "")
+	existingWords, _, err := w.store.GetWords(ctx, job.UserID, db.WordFilter{}, 1, 0)
 	if err != nil {
 		return fmt.Errorf("load existing words: %w", err)
 	}
@@ -171,7 +171,7 @@ func (w *ImportWorker) runJob(ctx context.Context, job models.ImportJob) (err er
 			case "known":
 				err = w.store.SetWordKnown(ctx, job.UserID, id, true)
 			case "review":
-				err = w.store.AcknowledgeWord(ctx, job.UserID, id)
+				err = w.store.StartQuickReview(ctx, job.UserID, id)
 			}
 			if err != nil {
 				return fmt.Errorf("apply import mode: %w", err)

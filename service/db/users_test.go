@@ -2,6 +2,7 @@ package db
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 	"vocabulary_trainer/models"
@@ -264,9 +265,6 @@ func TestGetUserSettings_Defaults(t *testing.T) {
 	if st.SkipRevealAnswer {
 		t.Error("want skip_reveal_answer=false by default")
 	}
-	if st.VoiceUnavailable {
-		t.Error("want voice_unavailable=false by default")
-	}
 	if st.WrongAnswerRetryMode != "off" {
 		t.Errorf("want wrong_answer_retry_mode=off by default, got %q", st.WrongAnswerRetryMode)
 	}
@@ -323,7 +321,6 @@ func TestUpdateUserSettings_RoundTrip(t *testing.T) {
 		NoAutoVoiceOnBlur:           true,
 		CelebrateBucketChange:       true,
 		SkipRevealAnswer:            true,
-		VoiceUnavailable:            true,
 		WrongAnswerRetryMode:        "matched",
 		TranslationUserOrder:        "last",
 	}
@@ -363,9 +360,6 @@ func TestUpdateUserSettings_RoundTrip(t *testing.T) {
 	}
 	if !out.SkipRevealAnswer {
 		t.Error("skip_reveal_answer: want true after update")
-	}
-	if !out.VoiceUnavailable {
-		t.Error("voice_unavailable: want true after update")
 	}
 	if out.WrongAnswerRetryMode != "matched" {
 		t.Errorf("wrong_answer_retry_mode: want matched after update, got %q", out.WrongAnswerRetryMode)
@@ -725,5 +719,37 @@ func TestSetUILang_PersistsAndReloads(t *testing.T) {
 	}
 	if st.UILang != "de" {
 		t.Errorf("want ui_lang=de after UpdateUserSettings, got %q", st.UILang)
+	}
+}
+
+func TestPatchUserSettings_SavesNothingOnError(t *testing.T) {
+	s := openTestDB(t)
+	ctx := context.Background()
+	const userID = int64(2)
+
+	refused := errors.New("refused")
+	err := s.PatchUserSettings(ctx, userID, func(st *models.UserSettings) error {
+		st.BlurPinyin = true
+		return refused
+	})
+	if err != refused {
+		t.Fatalf("want the error of change, got %v", err)
+	}
+	st, err := s.GetUserSettings(ctx, userID)
+	if err != nil {
+		t.Fatalf("GetUserSettings: %v", err)
+	}
+	if st.BlurPinyin {
+		t.Error("blur_pinyin was saved")
+	}
+
+	if err := s.PatchUserSettings(ctx, userID, func(st *models.UserSettings) error {
+		st.BlurPinyin = true
+		return nil
+	}); err != nil {
+		t.Fatalf("PatchUserSettings: %v", err)
+	}
+	if st, err = s.GetUserSettings(ctx, userID); err != nil || !st.BlurPinyin {
+		t.Errorf("want blur_pinyin=true, got %+v (err %v)", st, err)
 	}
 }

@@ -465,6 +465,96 @@ func TestWordsExport_RespectsFilters(t *testing.T) {
 	}
 }
 
+// The export has the same words in the same order as the list, for each filter.
+func TestWordsExport_SameWordsAsList(t *testing.T) {
+	s := openTestDB(t)
+	seedWordFull(t, s, 2, "你好", "nǐ hǎo", []string{"hello"}, []string{"hallo"}, []string{"greetings"})
+	review := seedWordFull(t, s, 2, "鞋", "xié", []string{"shoe"}, nil, []string{"topic-clothes"})
+	known := seedWordFull(t, s, 2, "山", "shān", []string{"mountain"}, []string{"Berg"}, nil)
+	seedLapsedWord(t, s, "记住")
+	mastered := seedWordFull(t, s, 2, "水", "shuǐ", nil, []string{"Wasser"}, nil)
+	execSQL(t, s, `UPDATE words SET needs_review = 1 WHERE id = ?`, review)
+	execSQL(t, s, `UPDATE sm2_progress SET is_known = 1, due_date = datetime('now', '+9 days') WHERE word_id = ?`, known)
+	execSQL(t, s, `UPDATE sm2_progress SET learning_new_word = 0, first_seen_at = datetime('now', '-9 days'),
+		due_date = datetime('now', '+9 days'), total_attempts = 20, total_correct = 20 WHERE word_id = ?`, mastered)
+	r := newRouter(s)
+
+	texts := func(words []models.WordDetail) string {
+		var zh []string
+		for _, w := range words {
+			zh = append(zh, w.ZhText)
+		}
+		return strings.Join(zh, " ")
+	}
+	// Every query sorts by a unique value, so that the order is fixed.
+	for query, want := range map[string]string{
+		"sort=zh&order=asc":                              "你好 山 水 记住 鞋",
+		"sort=zh&order=desc":                             "鞋 记住 水 山 你好",
+		"sort=zh&order=asc&q=shoe":                       "鞋",
+		"sort=zh&order=asc&tags=greetings":               "你好",
+		"sort=zh&order=asc&tags=greetings,topic-clothes": "",
+		"sort=zh&order=asc&review=1":                     "鞋",
+		"sort=zh&order=asc&hide_unseen=1":                "水 记住",
+		"sort=zh&order=asc&bucket=85-100":                "水",
+		"sort=zh&order=asc&due=today":                    "你好 鞋",
+		"sort=zh&order=asc&due=tomorrow":                 "记住",
+		"sort=zh&order=asc&due=known":                    "山",
+		"sort=zh&order=asc&due=lapsed":                   "记住",
+		"sort=zh&order=asc&missing_lang=de":              "记住 鞋",
+		"sort=zh&order=asc&missing_lang=en":              "水",
+	} {
+		rec := do(t, r, "GET", "/api/words?"+query, nil)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("list %s: want 200, got %d: %s", query, rec.Code, rec.Body)
+		}
+		var list models.WordListResponse
+		decodeJSON(t, rec, &list)
+		rec = do(t, r, "GET", "/api/words/export?"+query, nil)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("export %s: want 200, got %d: %s", query, rec.Code, rec.Body)
+		}
+		var export []models.WordDetail
+		decodeJSON(t, rec, &export)
+		if got := texts(list.Words); got != want {
+			t.Errorf("list %s: want %q, got %q", query, want, got)
+		}
+		if got := texts(export); got != want {
+			t.Errorf("export %s: want %q, got %q", query, want, got)
+		}
+	}
+}
+
+// GET /api/words/{id} gives the same learning_new_word as the list, also after
+// an edit, so that the page shows the same tier for both.
+func TestGetWord_LearningNewWordSameAsList(t *testing.T) {
+	s := openTestDB(t)
+	id := seedWord(t, s, "你好", "nǐ hǎo", []string{"hello"})
+	r := newRouter(s)
+	check := func(step string, want bool) {
+		t.Helper()
+		var list models.WordListResponse
+		decodeJSON(t, do(t, r, "GET", "/api/words", nil), &list)
+		if len(list.Words) != 1 || list.Words[0].LearningNewWord != want {
+			t.Fatalf("%s: list: want learning_new_word=%v, got %+v", step, want, list.Words)
+		}
+		var word models.WordDetail
+		decodeJSON(t, do(t, r, "GET", fmt.Sprintf("/api/words/%d", id), nil), &word)
+		if word.LearningNewWord != want {
+			t.Errorf("%s: word: want learning_new_word=%v, got %v", step, want, word.LearningNewWord)
+		}
+	}
+	check("new word", true)
+	rec := do(t, r, "PUT", fmt.Sprintf("/api/words/%d", id), models.UpdateWordRequest{
+		ZhText: "你好", Pinyin: "nǐ hǎo", Translations: map[string][]string{"en": {"hi"}},
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("update: want 200, got %d: %s", rec.Code, rec.Body)
+	}
+	check("after an edit", true)
+	execSQL(t, s, `UPDATE sm2_progress SET learning_new_word = 0 WHERE word_id = ?`, id)
+	check("graduated word", false)
+}
+
 func TestMarkReview_SetsFlag(t *testing.T) {
 	s := openTestDB(t)
 	id := seedWord(t, s, "你好", "nǐ hǎo", []string{"hello"})

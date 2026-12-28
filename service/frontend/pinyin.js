@@ -12,11 +12,14 @@ const STATUS_ICON = {
   wrong: 'M6 6l12 12M18 6 6 18',
 };
 
+function stopPinyinAudio() {
+  if (!currentAudio) return;
+  currentAudio.pause();
+  currentAudio = null;
+}
+
 function playPinyinAudio(filename) {
-  if (currentAudio) {
-    currentAudio.pause();
-    currentAudio = null;
-  }
+  stopPinyinAudio();
   currentAudio = new Audio(`/api/pinyin-quiz/audio/${filename}`);
   currentAudio.play().catch(() => {});
 }
@@ -85,6 +88,7 @@ const nextCardRequest = latestRequest();
 async function loadNextCard() {
   const signal = nextCardRequest();
   isSubmitted = false;
+  stopPinyinAudio();
   hide('card-area');
   hide('result-area');
   hide('success-state');
@@ -167,6 +171,8 @@ function renderMCOptions(options) {
 async function submitAnswer(answer) {
   if (isSubmitted) return;
   isSubmitted = true;
+  hide('error-state');
+  const card = currentCard;
 
   try {
     const resp = await apiFetch('/api/pinyin-quiz/answer', {
@@ -179,6 +185,8 @@ async function submitAnswer(answer) {
     });
     showResult(resp);
   } catch (e) {
+    // The card stays open for a retry. A late failure must not unlock a newer card.
+    if (currentCard === card) isSubmitted = false;
     setText('error-msg', e.message);
     show('error-state');
   }
@@ -280,15 +288,6 @@ function showResult(resp) {
   loadStats();
 }
 
-function formatDuration(ms) {
-  const mins = Math.round(ms / 60000);
-  if (mins < 60) return `${mins} min`;
-  const hours = Math.round(mins / 60);
-  if (hours < 24) return `${hours} hour${hours > 1 ? 's' : ''}`;
-  const days = Math.round(hours / 24);
-  return `${days} day${days > 1 ? 's' : ''}`;
-}
-
 // Initialization
 document.addEventListener('DOMContentLoaded', () => {
   loadTags();
@@ -328,8 +327,11 @@ document.addEventListener('DOMContentLoaded', () => {
   // Next button
   $('next-btn').addEventListener('click', () => loadNextCard());
 
-  // Keyboard shortcut: Enter on result screen goes to next
+  // Keyboard shortcut: Enter on result screen goes to next. An open dialog
+  // owns Enter (issue #738).
+  const isShown = id => $(id) && !$(id).classList.contains('hidden');
   document.addEventListener('keydown', (e) => {
+    if (isShown('issue-modal') || isShown('more-sheet')) return;
     if (e.key === 'Enter' && !$('result-area').classList.contains('hidden') && document.activeElement !== $('answer-input')) {
       e.preventDefault();
       loadNextCard();

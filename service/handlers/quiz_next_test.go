@@ -955,6 +955,46 @@ func TestQuizNext_NewComponentCard_HasIsNewAndDefinitions(t *testing.T) {
 	}
 }
 
+// Issue #734: "Got it" on a new word accepts the component meanings, as the
+// answer check does. A question card must not have them: they are the answer.
+func TestQuizNext_NewWordCard_HasComponentDefinitions(t *testing.T) {
+	s := openTestDB(t)
+	ctx := context.Background()
+	id := seedWord(t, s, "更", "gèng", []string{"more"})
+	if err := s.SeedHanziDecompositionForTest(ctx, "更", "even more; to experience"); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	r := newRouter(s)
+	next := func() models.QuizCard {
+		t.Helper()
+		rec := do(t, r, http.MethodGet, "/api/quiz/next?mode=zh_to_transl&langs=en", nil)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("want 200, got %d: %s", rec.Code, rec.Body.String())
+		}
+		var card models.QuizCard
+		decodeJSON(t, rec, &card)
+		if card.Prompt != "更" {
+			t.Fatalf("prompt = %q, want 更", card.Prompt)
+		}
+		return card
+	}
+
+	if card := next(); card.ComponentDefinitions != nil {
+		t.Errorf("without a component: component_definitions = %v", card.ComponentDefinitions)
+	}
+	s.InsertComponentProgressForTest(ctx, 2, "更", time.Now())
+	card := next()
+	if got := card.ComponentDefinitions["en"]; card.Mode != models.ModeNewWord || got != "even more; to experience" {
+		t.Errorf("new word: mode = %s, component_definitions[en] = %q", card.Mode, got)
+	}
+	if _, err := s.ExecForTest(`UPDATE sm2_progress SET total_attempts = 1, learning_new_word = 0, first_seen_at = datetime('now') WHERE word_id = ?`, id); err != nil {
+		t.Fatal(err)
+	}
+	if card := next(); card.Mode == models.ModeNewWord || card.ComponentDefinitions != nil {
+		t.Errorf("question: mode = %s, component_definitions = %v", card.Mode, card.ComponentDefinitions)
+	}
+}
+
 func TestQuizNext_SeenComponentCard_IsNewFalse(t *testing.T) {
 	s := openTestDB(t)
 	ctx := context.Background()

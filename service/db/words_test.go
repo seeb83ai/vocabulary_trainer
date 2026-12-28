@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"maps"
 	"sort"
 	"strings"
 	"testing"
@@ -200,7 +201,7 @@ func TestGetWords_ReturnsAll(t *testing.T) {
 	s := openTestDB(t)
 	seedWord(t, s, "你好", "nǐ hǎo", []string{"hello"})
 	seedWord(t, s, "谢谢", "xiè xiè", []string{"thank you"})
-	words, total, err := s.GetWords(context.Background(), int64(2), "", 1, 20, "", "", nil, false, false, "", "", "")
+	words, total, err := s.GetWords(context.Background(), int64(2), WordFilter{}, 1, 20)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -225,7 +226,7 @@ func TestGetWords_IncludesTranslationSources(t *testing.T) {
 		t.Fatalf("CreateWord: %v", err)
 	}
 
-	words, _, err := s.GetWords(ctx, int64(2), "", 1, 20, "", "", nil, false, false, "", "", "")
+	words, _, err := s.GetWords(ctx, int64(2), WordFilter{}, 1, 20)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -247,7 +248,7 @@ func TestGetWords_SearchByZh(t *testing.T) {
 	s := openTestDB(t)
 	seedWord(t, s, "你好", "nǐ hǎo", []string{"hello"})
 	seedWord(t, s, "谢谢", "xiè xiè", []string{"thank you"})
-	words, total, err := s.GetWords(context.Background(), int64(2), "你好", 1, 20, "", "", nil, false, false, "", "", "")
+	words, total, err := s.GetWords(context.Background(), int64(2), WordFilter{Query: "你好"}, 1, 20)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -270,7 +271,7 @@ func TestGetWords_SearchRelevance_ExactZhMatchFirst(t *testing.T) {
 
 	// "thanks a lot" > "thank you" alphabetically, so sorting by en desc
 	// would put the partial match first without the relevance fix.
-	words, total, err := s.GetWords(context.Background(), int64(2), "谢谢", 1, 20, "en", "desc", nil, false, false, "", "", "")
+	words, total, err := s.GetWords(context.Background(), int64(2), WordFilter{Query: "谢谢", SortBy: "en", SortDir: "desc"}, 1, 20)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -293,7 +294,7 @@ func TestGetWords_SearchRelevance_ExplicitSortBrokenWithinTier(t *testing.T) {
 	// Sort by zh asc would normally put 谢谢 before 谢谢你 anyway (correct
 	// order), so instead sort desc: without relevance ranking this would put
 	// 谢谢你 first; with relevance it must still be 谢谢 first.
-	words, _, err := s.GetWords(context.Background(), int64(2), "谢谢", 1, 20, "zh", "desc", nil, false, false, "", "", "")
+	words, _, err := s.GetWords(context.Background(), int64(2), WordFilter{Query: "谢谢", SortBy: "zh", SortDir: "desc"}, 1, 20)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -317,7 +318,7 @@ func TestGetWords_SearchRelevance_ExactPinyinMatchFirst(t *testing.T) {
 	// "business" < "to buy" alphabetically, so sorting by en asc would put
 	// the partial match first without the relevance fix. Uppercase query
 	// also confirms exact matching is case-insensitive.
-	words, total, err := s.GetWords(context.Background(), int64(2), "MAI", 1, 20, "en", "asc", nil, false, false, "", "", "")
+	words, total, err := s.GetWords(context.Background(), int64(2), WordFilter{Query: "MAI", SortBy: "en", SortDir: "asc"}, 1, 20)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -339,7 +340,7 @@ func TestGetWords_SearchRelevance_ExactTranslationMatchFirst(t *testing.T) {
 
 	// 书 (U+4E66) < 本 (U+672C), so sorting by zh asc would put the partial
 	// match first without the relevance fix.
-	words, total, err := s.GetWords(context.Background(), int64(2), "book", 1, 20, "zh", "asc", nil, false, false, "", "", "")
+	words, total, err := s.GetWords(context.Background(), int64(2), WordFilter{Query: "book", SortBy: "zh", SortDir: "asc"}, 1, 20)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -358,7 +359,7 @@ func TestGetWords_IsAlsoComponent(t *testing.T) {
 	seedWord(t, s, "你好", "nǐ hǎo", []string{"hello"})
 	s.InsertComponentProgressForTest(ctx, int64(2), "关", time.Now())
 
-	words, _, err := s.GetWords(ctx, int64(2), "", 1, 20, "zh", "asc", nil, false, false, "", "", "")
+	words, _, err := s.GetWords(ctx, int64(2), WordFilter{SortBy: "zh", SortDir: "asc"}, 1, 20)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -378,7 +379,7 @@ func TestGetWords_SearchByEnText(t *testing.T) {
 	s := openTestDB(t)
 	seedWord(t, s, "你好", "nǐ hǎo", []string{"hello"})
 	seedWord(t, s, "谢谢", "xiè xiè", []string{"thank you"})
-	words, total, err := s.GetWords(context.Background(), int64(2), "thank", 1, 20, "", "", nil, false, false, "", "", "")
+	words, total, err := s.GetWords(context.Background(), int64(2), WordFilter{Query: "thank"}, 1, 20)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -392,7 +393,7 @@ func TestGetWords_Pagination(t *testing.T) {
 	for i := 0; i < 5; i++ {
 		seedWord(t, s, string(rune(0x4e00+i)), "", []string{"word"})
 	}
-	words, total, err := s.GetWords(context.Background(), int64(2), "", 1, 3, "", "", nil, false, false, "", "", "")
+	words, total, err := s.GetWords(context.Background(), int64(2), WordFilter{}, 1, 3)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -403,7 +404,7 @@ func TestGetWords_Pagination(t *testing.T) {
 		t.Errorf("page 1 per_page 3: want 3 results, got %d", len(words))
 	}
 
-	words2, _, err := s.GetWords(context.Background(), int64(2), "", 2, 3, "", "", nil, false, false, "", "", "")
+	words2, _, err := s.GetWords(context.Background(), int64(2), WordFilter{}, 2, 3)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -895,7 +896,7 @@ func TestGetWords_FilterByTag(t *testing.T) {
 	seedWordWithTags(t, s, "吃饭", "chī fàn", []string{"eat"}, []string{"food"})
 	seedWordWithTags(t, s, "谢谢", "xiè xiè", []string{"thanks"}, []string{"greetings"})
 
-	words, total, err := s.GetWords(context.Background(), int64(2), "", 1, 20, "", "", []string{"greetings"}, false, false, "", "", "")
+	words, total, err := s.GetWords(context.Background(), int64(2), WordFilter{Tags: []string{"greetings"}}, 1, 20)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -913,7 +914,7 @@ func TestGetWords_FilterByMultipleTags_OR(t *testing.T) {
 	seedWordWithTags(t, s, "吃饭", "", []string{"eat"}, []string{"food"})
 	seedWordWithTags(t, s, "书", "", []string{"book"}, []string{"school"})
 
-	words, total, err := s.GetWords(context.Background(), int64(2), "", 1, 20, "", "", []string{"greetings", "food"}, false, false, "", "", "")
+	words, total, err := s.GetWords(context.Background(), int64(2), WordFilter{Tags: []string{"greetings", "food"}}, 1, 20)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1847,7 +1848,7 @@ func TestGetWords_ReviewOnlyFilter(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	words, total, err := s.GetWords(context.Background(), int64(2), "", 1, 20, "", "desc", nil, true, false, "", "", "")
+	words, total, err := s.GetWords(context.Background(), int64(2), WordFilter{ReviewOnly: true, SortDir: "desc"}, 1, 20)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1871,7 +1872,7 @@ func TestGetWords_HideUnseenFilter(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	words, total, err := s.GetWords(ctx, int64(2), "", 1, 20, "", "desc", nil, false, true, "", "", "")
+	words, total, err := s.GetWords(ctx, int64(2), WordFilter{HideUnseen: true, SortDir: "desc"}, 1, 20)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1908,6 +1909,26 @@ func TestGetZhTextByID_NotFound(t *testing.T) {
 	}
 	if text != "" {
 		t.Errorf("want empty string for missing word, got %q", text)
+	}
+}
+
+func TestZhWordTexts_AllUsersOnlyZh(t *testing.T) {
+	s := openTestDB(t)
+	ctx := context.Background()
+	want := map[int64]string{}
+	for userID, zh := range map[int64]string{1: "茶", 2: "女"} {
+		id, err := s.CreateWord(ctx, userID, models.CreateWordRequest{ZhText: zh, Translations: map[string][]string{"en": {"x"}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		want[id] = zh
+	}
+	got, err := s.ZhWordTexts(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("texts = %v, want %v", got, want)
 	}
 }
 
@@ -2109,7 +2130,7 @@ func TestGetWords_MissingLangEN(t *testing.T) {
 	}
 
 	// Filter words missing DE — should return only 你好.
-	words, total, err := s.GetWords(context.Background(), int64(2), "", 1, 20, "", "", nil, false, false, "", "", "de")
+	words, total, err := s.GetWords(context.Background(), int64(2), WordFilter{MissingLang: "de"}, 1, 20)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2142,7 +2163,7 @@ func TestGetWords_MissingLangDE(t *testing.T) {
 	})
 
 	// Filter missing EN — should return only 孤独.
-	words, total, err := s.GetWords(context.Background(), int64(2), "", 1, 20, "", "", nil, false, false, "", "", "en")
+	words, total, err := s.GetWords(context.Background(), int64(2), WordFilter{MissingLang: "en"}, 1, 20)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2158,7 +2179,7 @@ func TestGetWords_MissingLangEmpty_ReturnsAll(t *testing.T) {
 	s := openTestDB(t)
 	seedWord(t, s, "你好", "", []string{"hello"})
 	seedWord(t, s, "再见", "", []string{"goodbye"})
-	words, total, err := s.GetWords(context.Background(), int64(2), "", 1, 20, "", "", nil, false, false, "", "", "")
+	words, total, err := s.GetWords(context.Background(), int64(2), WordFilter{}, 1, 20)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2701,42 +2722,6 @@ func TestCreateWord_StartTraining_NoCedictData_TopLevelCharsBecomeComponents(t *
 	}
 }
 
-func TestAcknowledgeRandomWords_CreatesSubwords(t *testing.T) {
-	s := openTestDB(t)
-	ctx := context.Background()
-	seedHanziDef(t, s, "踢", "to kick")
-	if err := s.SeedCedictEntryForTest(ctx, "足球", "en", "zú qiú", "football"); err != nil {
-		t.Fatal(err)
-	}
-
-	if _, err := s.CreateWord(ctx, 2, models.CreateWordRequest{
-		ZhText:       "踢足球",
-		Translations: map[string][]string{"en": {"play football"}},
-		Tags:         []string{"HSK1"},
-	}); err != nil {
-		t.Fatalf("seed word: %v", err)
-	}
-
-	n, err := s.AcknowledgeRandomWords(ctx, 2, 1)
-	if err != nil {
-		t.Fatalf("AcknowledgeRandomWords: %v", err)
-	}
-	if n != 1 {
-		t.Fatalf("want 1 word acknowledged, got %d", n)
-	}
-
-	exists, err := s.IsZhWordForUser(ctx, 2, "足球")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !exists {
-		t.Error("want 足球 auto-created via AcknowledgeRandomWords")
-	}
-	if got := wordTagsForText(t, s, 2, "足球"); len(got) != 1 || got[0] != "HSK1" {
-		t.Errorf("want 足球 tagged [HSK1], got %v", got)
-	}
-}
-
 // TestGetNextCard_UsesUserLanguageIndex verifies a plain index exists on
 // words(user_id, language) and that the query planner uses it for the
 // language+user_id lookup GetNextCard (and several other hot-path queries)
@@ -2893,7 +2878,7 @@ func TestGetWords_ExposesKnownFlagAndFilter(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	all, _, err := s.GetWords(ctx, int64(2), "", 1, 50, "", "", nil, false, false, "", "", "")
+	all, _, err := s.GetWords(ctx, int64(2), WordFilter{}, 1, 50)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2903,7 +2888,7 @@ func TestGetWords_ExposesKnownFlagAndFilter(t *testing.T) {
 		}
 	}
 
-	only, total, err := s.GetWords(ctx, int64(2), "", 1, 50, "", "", nil, false, false, "", "known", "")
+	only, total, err := s.GetWords(ctx, int64(2), WordFilter{Due: "known"}, 1, 50)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2925,6 +2910,23 @@ func TestGetWordByID_ExposesKnownFlag(t *testing.T) {
 	}
 	if w == nil || !w.Known {
 		t.Errorf("GetWordByID should report Known=true, got %+v", w)
+	}
+}
+
+func TestGetWordByID_LearningNewWord(t *testing.T) {
+	s := openTestDB(t)
+	id := seedWord(t, s, "你好", "nǐ hǎo", []string{"hello"})
+	for _, want := range []bool{true, false} {
+		if _, err := s.db.Exec(`UPDATE sm2_progress SET learning_new_word = ? WHERE word_id = ?`, want, id); err != nil {
+			t.Fatal(err)
+		}
+		w, err := s.GetWordByID(context.Background(), int64(2), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if w == nil || w.LearningNewWord != want {
+			t.Errorf("want LearningNewWord=%v, got %+v", want, w)
+		}
 	}
 }
 
@@ -2998,7 +3000,7 @@ func TestGetWords_DueFilterLapsed(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	words, total, err := s.GetWords(ctx, int64(2), "", 1, 50, "", "", nil, false, false, "", "lapsed", "")
+	words, total, err := s.GetWords(ctx, int64(2), WordFilter{Due: "lapsed"}, 1, 50)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -3049,7 +3051,7 @@ func TestGetWords_TagGroups(t *testing.T) {
 		{[]string{"lesson1", "topic-food"}, nil},
 	}
 	for _, c := range cases {
-		words, total, err := s.GetWords(context.Background(), int64(2), "", 1, 20, "zh", "asc", c.tags, false, false, "", "", "")
+		words, total, err := s.GetWords(context.Background(), int64(2), WordFilter{Tags: c.tags, SortBy: "zh", SortDir: "asc"}, 1, 20)
 		if err != nil {
 			t.Fatal(err)
 		}

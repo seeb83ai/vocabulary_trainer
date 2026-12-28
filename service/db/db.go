@@ -26,6 +26,9 @@ type Store struct {
 	// ResetNewWordCap). In memory only, see ADR-0004.
 	capResetsMu sync.Mutex
 	capResets   map[int64]capReset
+
+	// componentInitWG tracks the background work of EnterTrainingAsync.
+	componentInitWG sync.WaitGroup
 }
 
 type settingsCacheEntry struct {

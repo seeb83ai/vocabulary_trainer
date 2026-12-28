@@ -11,7 +11,7 @@ const {
   stripParens, expandVariants, shouldShowAcceptTypo, splitComponentDefs, stripPosTag,
   dedupeTranslations, numberedPinyinToMarks, splitMoreInfo, markTypedMeaning,
   numberedMeaningRows, isZhAnswerMode, isDisambigCorrect, isSpeakableZh, componentMeanings,
-  isNoise,
+  isNoise, checkAnswer, checkComponentAnswer,
 } = loadFrontend(['i18n.js', 'app.js', 'train-answer.js'], [
   'buildAddTranslationLangOptions', 'isZhCorrect', 'isTransCorrect', 'mergeTranslationMaps',
   'orderLangsPrimaryFirst', 'stripHanziParts', 'groupTranslationsByLang',
@@ -20,6 +20,7 @@ const {
   'shouldShowAcceptTypo', 'splitComponentDefs', 'stripPosTag', 'dedupeTranslations',
   'numberedPinyinToMarks', 'splitMoreInfo', 'markTypedMeaning', 'numberedMeaningRows',
   'isZhAnswerMode', 'isDisambigCorrect', 'isSpeakableZh', 'componentMeanings', 'isNoise',
+  'checkAnswer', 'checkComponentAnswer',
 ]);
 
 // ── Rules that also exist in Go ───────────────────────────────────────────────
@@ -34,8 +35,18 @@ describe('answer cases shared with service/sm2/sm2.go', () => {
     expect(expandVariants(c.in).sort()).toEqual(c.want);
   });
 
-  it.each(answerCases.check)('isTransCorrect("$answer", $accepted) is $want', c => {
+  it.each(answerCases.check)('checkAnswer("$answer", $accepted) is $want', c => {
+    expect(checkAnswer(c.answer, c.accepted)).toBe(c.want);
     expect(isTransCorrect(c.answer, { en: c.accepted })).toBe(c.want);
+  });
+
+  it.each(answerCases.zh)('isZhCorrect("$answer", "$zh", "$traditional") is $want', c => {
+    expect(isZhCorrect(c.answer, c.zh, c.traditional)).toBe(c.want);
+  });
+
+  it.each(answerCases.component)('checkComponentAnswer("$answer", "$definition") is $want', c => {
+    expect(checkComponentAnswer(c.answer, c.definition)).toBe(c.want);
+    expect(isTransCorrect(c.answer, {}, { en: c.definition })).toBe(c.want);
   });
 });
 
@@ -575,74 +586,32 @@ describe('expandVariants', () => {
 describe('shouldShowAcceptTypo', () => {
   // ── mode gate ──────────────────────────────────────────────────────────────
   it('returns false for empty answer regardless of mode', () => {
-    expect(shouldShowAcceptTypo('', { correct_answers: ['hello'] }, 'typo', 'zh_to_transl')).toBe(false);
-    expect(shouldShowAcceptTypo('  ', { pinyin: 'nǐ hǎo', user_answer_pinyin: 'nǐ hǎo' }, 'typo', 'transl_to_zh')).toBe(false);
+    expect(shouldShowAcceptTypo('', { correct_answers: ['hello'] }, 'typo')).toBe(false);
+    expect(shouldShowAcceptTypo('  ', { correct_answers: ['hello'] }, 'always')).toBe(false);
   });
   it('returns true for any non-empty answer when mode is always', () => {
-    expect(shouldShowAcceptTypo('anything', { correct_answers: ['hello'] }, 'always', 'zh_to_transl')).toBe(true);
+    expect(shouldShowAcceptTypo('anything', { correct_answers: ['hello'] }, 'always')).toBe(true);
   });
   it('returns false when mode is never', () => {
-    expect(shouldShowAcceptTypo('helo', { correct_answers: ['hello'] }, 'never', 'zh_to_transl')).toBe(false);
+    expect(shouldShowAcceptTypo('helo', { correct_answers: ['hello'] }, 'never')).toBe(false);
   });
 
-  // ── zh_to_transl: string comparison with variant expansion ─────────────────
-  it('zh_to_transl: true when answer is 1 char off from a correct variant', () => {
-    expect(shouldShowAcceptTypo('helo', { correct_answers: ['hello'] }, 'typo', 'zh_to_transl')).toBe(true);
+  // ── string comparison with variant expansion ─────────────────
+  it('true when answer is 1 char off from a correct variant', () => {
+    expect(shouldShowAcceptTypo('helo', { correct_answers: ['hello'] }, 'typo')).toBe(true);
   });
-  it('zh_to_transl: true when correct answer has parenthetical suffix — Mirgen / Morgen case', () => {
+  it('true when correct answer has parenthetical suffix — Mirgen / Morgen case', () => {
     expect(shouldShowAcceptTypo('Mirgen', {
       correct_answers: ['morning', 'Morgen (5 Uhr bis 9 Uhr)', 'morning (5am to 9 am)'],
-    }, 'typo', 'zh_to_transl')).toBe(true);
+    }, 'typo')).toBe(true);
   });
-  it('zh_to_transl: true when correct answer has slash alternatives', () => {
-    expect(shouldShowAcceptTypo('helo', { correct_answers: ['hi/hello'] }, 'typo', 'zh_to_transl')).toBe(true);
+  it('true when correct answer has slash alternatives', () => {
+    expect(shouldShowAcceptTypo('helo', { correct_answers: ['hi/hello'] }, 'typo')).toBe(true);
   });
-  it('zh_to_transl: false when stripped variants are all more than 1 away', () => {
+  it('false when stripped variants are all more than 1 away', () => {
     expect(shouldShowAcceptTypo('xyz', {
       correct_answers: ['morning (5am to 9 am)', 'Morgen (5 Uhr bis 9 Uhr)'],
-    }, 'typo', 'zh_to_transl')).toBe(false);
-  });
-
-  // ── transl_to_zh: pinyin comparison ────────────────────────────────────────
-  it('transl_to_zh: true when pinyin differs by 1 char — tone slip (书 shū vs 数 shù)', () => {
-    // 看书 kàn shū vs 看数 kàn shù — only the tone mark on the last vowel differs
-    expect(shouldShowAcceptTypo('看数', {
-      pinyin: 'kàn shū',
-      user_answer_pinyin: 'kàn shù',
-    }, 'typo', 'transl_to_zh')).toBe(true);
-  });
-  it('transl_to_zh: true when pinyins are identical (homophones)', () => {
-    expect(shouldShowAcceptTypo('你好', {
-      pinyin: 'nǐ hǎo',
-      user_answer_pinyin: 'nǐ hǎo',
-    }, 'typo', 'transl_to_zh')).toBe(true);
-  });
-  it('transl_to_zh: false when pinyins differ by more than 1 char', () => {
-    expect(shouldShowAcceptTypo('大', {
-      pinyin: 'rén',
-      user_answer_pinyin: 'dà',
-    }, 'typo', 'transl_to_zh')).toBe(false);
-  });
-  it('transl_to_zh: true via character fallback when pinyin absent — 看数 vs 看书 (1 char diff)', () => {
-    // 看数 is not in vocab so user_answer_pinyin is null; fall back to raw character levenshtein
-    expect(shouldShowAcceptTypo('看数', {
-      correct_answers: ['看书'],
-      pinyin: 'kàn shū',
-      user_answer_pinyin: null,
-    }, 'typo', 'transl_to_zh')).toBe(true);
-  });
-  it('transl_to_zh: false via character fallback when characters are far apart and pinyin absent', () => {
-    expect(shouldShowAcceptTypo('完全不同', {
-      correct_answers: ['看书'],
-      pinyin: 'kàn shū',
-      user_answer_pinyin: null,
-    }, 'typo', 'transl_to_zh')).toBe(false);
-  });
-  it('transl_to_zh: false when correct pinyin is absent', () => {
-    expect(shouldShowAcceptTypo('看数', {
-      pinyin: null,
-      user_answer_pinyin: 'kàn shù',
-    }, 'typo', 'transl_to_zh')).toBe(false);
+    }, 'typo')).toBe(false);
   });
 });
 
@@ -677,14 +646,13 @@ describe('splitComponentDefs', () => {
     expect(splitComponentDefs({})).toEqual([]);
   });
 
-  // Issue #550: the retype gate on component results checks the retyped
-  // meaning against { meanings: splitComponentDefs(correct_answers) }.
+  // Issue #550: the retype gate on component results.
   it('lets the retype gate accept any one meaning of a component', () => {
-    const translations = { meanings: splitComponentDefs({ de: 'Baum; Holz, Schnittholz', en: 'tree' }) };
-    expect(wrongRetypeSatisfied('', 'Holz', '木', translations, false, true)).toBe(true);
-    expect(wrongRetypeSatisfied('', 'Tree', '木', translations, false, true)).toBe(true);
-    expect(wrongRetypeSatisfied('', 'Baum; Holz', '木', translations, false, true)).toBe(false);
-    expect(wrongRetypeSatisfied('', 'Wurzel', '木', translations, false, true)).toBe(false);
+    const defs = { de: 'Baum; Holz, Schnittholz', en: 'tree' };
+    expect(wrongRetypeSatisfied('', 'Holz', '木', {}, false, true, '', defs)).toBe(true);
+    expect(wrongRetypeSatisfied('', 'Tree', '木', {}, false, true, '', defs)).toBe(true);
+    expect(wrongRetypeSatisfied('', 'Baum; Holz', '木', {}, false, true, '', defs)).toBe(false);
+    expect(wrongRetypeSatisfied('', 'Wurzel', '木', {}, false, true, '', defs)).toBe(false);
   });
 });
 
@@ -863,6 +831,13 @@ describe('isDisambigCorrect', () => {
     expect(isDisambigCorrect('ecke', 'voice_to_transl', '角', tr)).toBe(true);
     expect(isDisambigCorrect('foot', 'voice_to_transl', '角', tr)).toBe(false);
     expect(isDisambigCorrect('角', 'voice_to_transl', '角', tr)).toBe(false);
+  });
+  it('accepts a component meaning only where the answer is a meaning (issue #734)', () => {
+    const tr = { en: ['corner'] };
+    const defs = { en: 'horn; angle' };
+    expect(isDisambigCorrect('horn', 'voice_to_transl', '角', tr, '', defs)).toBe(true);
+    expect(isDisambigCorrect('foot', 'voice_to_transl', '角', tr, '', defs)).toBe(false);
+    expect(isDisambigCorrect('horn', 'voice_to_zh', '角', tr, '', defs)).toBe(false);
   });
 });
 

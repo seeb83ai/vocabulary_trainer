@@ -146,8 +146,17 @@ test.describe('First vocabulary setup wizard', () => {
     await expect(page.locator('#wz-lang-de')).toHaveAttribute('aria-pressed', 'true');
     await page.locator('#wz-lang-en').click();
     await expect(page.locator('#wz-lang-en')).toHaveAttribute('aria-pressed', 'true');
+    // Another tab turns on blur_pinyin after the wizard has read the settings
+    // and before it saves its own ones (issue #704).
+    await page.route('**/api/settings', async route => {
+      if (route.request().method() !== 'GET') return route.continue();
+      const res = await route.fetch();
+      await page.request.patch('/api/settings', { data: { blur_pinyin: true } });
+      await route.fulfill({ response: res });
+    });
     await page.locator('#wz-next').click();
     await expect(page.locator('#wz-done')).toBeVisible({ timeout: 15_000 });
+    await page.unroute('**/api/settings');
     await importsFinished(page);
     // Let the debounced filter save from page load fire (500 ms) before reading.
     await page.waitForTimeout(1000);
@@ -157,6 +166,7 @@ test.describe('First vocabulary setup wizard', () => {
     expect(st.train_langs.sort()).toEqual(['de', 'en']);
     expect(st.gamification_enabled).toBe(false);
     expect(st.autoplay_always).toBe(true);
+    expect(st.blur_pinyin).toBe(true);
 
     await page.locator('#wz-start-training').click();
     await expect(page.locator('#autoplay-toggle-btn')).toHaveAttribute('aria-pressed', 'true');

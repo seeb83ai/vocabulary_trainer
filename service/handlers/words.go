@@ -1,7 +1,6 @@
 package handlers
 
 import (
-	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -9,8 +8,6 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"sync"
-	"time"
 	"vocabulary_trainer/db"
 	"vocabulary_trainer/models"
 
@@ -22,8 +19,27 @@ type WordsHandler struct {
 	Audio *AudioHandler // optional; nil = TTS disabled
 }
 
+// readWordFilter reads the filter of the vocabulary list and the export.
+func readWordFilter(r *http.Request) db.WordFilter {
+	q := r.URL.Query()
+	var tags []string
+	if t := q.Get("tags"); t != "" {
+		tags = strings.Split(t, ",")
+	}
+	return db.WordFilter{
+		Query:       q.Get("q"),
+		Tags:        tags,
+		Bucket:      q.Get("bucket"),
+		Due:         q.Get("due"),
+		ReviewOnly:  q.Get("review") == "1",
+		HideUnseen:  q.Get("hide_unseen") == "1",
+		MissingLang: q.Get("missing_lang"),
+		SortBy:      q.Get("sort"),
+		SortDir:     q.Get("order"),
+	}
+}
+
 func (h *WordsHandler) List(w http.ResponseWriter, r *http.Request) {
-	q := r.URL.Query().Get("q")
 	page, _ := strconv.Atoi(r.URL.Query().Get("page"))
 	perPage, _ := strconv.Atoi(r.URL.Query().Get("per_page"))
 	if page < 1 {
@@ -33,18 +49,7 @@ func (h *WordsHandler) List(w http.ResponseWriter, r *http.Request) {
 		perPage = 20
 	}
 
-	sortBy := r.URL.Query().Get("sort")
-	sortDir := r.URL.Query().Get("order")
-	var tags []string
-	if t := r.URL.Query().Get("tags"); t != "" {
-		tags = strings.Split(t, ",")
-	}
-	reviewOnly := r.URL.Query().Get("review") == "1"
-	hideUnseen := r.URL.Query().Get("hide_unseen") == "1"
-	bucket := r.URL.Query().Get("bucket")
-	dueFilter := r.URL.Query().Get("due")
-	missingLang := r.URL.Query().Get("missing_lang")
-	words, total, err := h.Store.GetWords(r.Context(), UserIDFromContext(r.Context()), q, page, perPage, sortBy, sortDir, tags, reviewOnly, hideUnseen, bucket, dueFilter, missingLang)
+	words, total, err := h.Store.GetWords(r.Context(), UserIDFromContext(r.Context()), readWordFilter(r), page, perPage)
 	if err != nil {
 		internalError(w, err)
 		return
@@ -149,14 +154,13 @@ func (h *WordsHandler) Update(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.StartTraining {
-		if err := h.Store.AcknowledgeWord(r.Context(), UserIDFromContext(r.Context()), id); err != nil {
+		if err := h.Store.EnterTraining(r.Context(), UserIDFromContext(r.Context()), id); err != nil {
 			internalError(w, err)
 			return
 		}
-		initComponents(r.Context(), h.Store, UserIDFromContext(r.Context()), id, req.ZhText)
 	}
 	if h.Audio != nil {
-		go h.Audio.RegenerateAsync(id, req.ZhText)
+		go h.Audio.GenerateAsync(id, req.ZhText)
 	}
 	wd, err := h.Store.GetWordByID(r.Context(), UserIDFromContext(r.Context()), id)
 	if err != nil {
@@ -354,18 +358,7 @@ func (h *WordsHandler) Delete(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *WordsHandler) Export(w http.ResponseWriter, r *http.Request) {
-	q := r.URL.Query().Get("q")
-	sortBy := r.URL.Query().Get("sort")
-	sortDir := r.URL.Query().Get("order")
-	var tags []string
-	if t := r.URL.Query().Get("tags"); t != "" {
-		tags = strings.Split(t, ",")
-	}
-	reviewOnly := r.URL.Query().Get("review") == "1"
-	hideUnseen := r.URL.Query().Get("hide_unseen") == "1"
-	bucket := r.URL.Query().Get("bucket")
-	dueFilter := r.URL.Query().Get("due")
-	words, _, err := h.Store.GetWords(r.Context(), UserIDFromContext(r.Context()), q, 1, 0, sortBy, sortDir, tags, reviewOnly, hideUnseen, bucket, dueFilter, "")
+	words, _, err := h.Store.GetWords(r.Context(), UserIDFromContext(r.Context()), readWordFilter(r), 1, 0)
 	if err != nil {
 		internalError(w, err)
 		return
@@ -402,63 +395,6 @@ func internalError(w http.ResponseWriter, err error) {
 
 func parseID(r *http.Request) (int64, error) {
 	return strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
-}
-
-// componentIniter is the minimal surface the initComponents helper needs. It is
-// an interface because a test replaces it with a fake that blocks.
-type componentIniter interface {
-	GetSM2Progress(ctx context.Context, wordID int64) (*models.SM2Progress, error)
-	InitComponentsForWord(ctx context.Context, userID int64, zhText string, dueDate time.Time) error
-	CreateSubwordsForWord(ctx context.Context, userID, zhWordID int64, zhText string) error
-	GetUserSettings(ctx context.Context, userID int64) (*models.UserSettings, error)
-}
-
-// initComponents adds component_progress rows for a zh word after it enters
-// training. Errors are non-fatal: we log them and continue.
-func initComponents(ctx context.Context, s componentIniter, userID, wordID int64, zhText string) {
-	p, err := s.GetSM2Progress(ctx, wordID)
-	if err != nil || p == nil {
-		return
-	}
-	if err := s.InitComponentsForWord(ctx, userID, zhText, p.DueDate); err != nil {
-		log.Printf("initComponents %q: %v", zhText, err)
-	}
-	st, _ := s.GetUserSettings(ctx, userID)
-	if st == nil || st.AutoSubwords {
-		if err := s.CreateSubwordsForWord(ctx, userID, wordID, zhText); err != nil {
-			log.Printf("CreateSubwordsForWord %q: %v", zhText, err)
-		}
-	}
-}
-
-// componentInitWG tracks in-flight background work started by
-// initComponentsAsync. Tests call WaitForComponentInit to deterministically
-// wait for that work to finish before asserting on its side effects.
-var componentInitWG sync.WaitGroup
-
-// initComponentsAsync runs initComponents in the background instead of on the
-// caller's request. initComponents can be expensive (component-coverage
-// scoring recomputes decomposition data across the user's whole vocabulary;
-// sub-word creation does several sequential lookups) and neither result is
-// needed to answer the triggering request (Acknowledge just needs to confirm
-// the word entered training) — the component_progress/sub-word rows only
-// need to exist by the time a later /api/quiz/next call might serve them.
-// Uses context.Background() rather than the request's context, since the
-// request context is canceled once the HTTP handler returns, which would
-// abort in-flight queries in the background goroutine.
-func initComponentsAsync(s componentIniter, userID, wordID int64, zhText string) {
-	componentInitWG.Add(1)
-	go func() {
-		defer componentInitWG.Done()
-		initComponents(context.Background(), s, userID, wordID, zhText)
-	}()
-}
-
-// WaitForComponentInit blocks until all background work started by
-// initComponentsAsync has finished. Exported for tests that need to observe
-// its side effects deterministically.
-func WaitForComponentInit() {
-	componentInitWG.Wait()
 }
 
 // rejectLibraryWrite answers 403 when the caller is the shared library user:
