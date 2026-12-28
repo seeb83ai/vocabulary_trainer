@@ -23,7 +23,6 @@ All routes are registered in `service/handlers/routes.go`. `go test` checks that
 | `GET` | `/api/quiz/langs` | List the distinct translation languages available |
 | `POST` | `/api/quiz/skip` | Skip a word (defer due date by `days`, default 7). With `"reveal": true`, returns `200` with the word's `zh_text`, `pinyin` and `translations` instead of `204`, and `traditional` when `show_traditional` is on and the form differs. `/api/component/skip` (returns `correct_answers`) and `/api/hmm-quiz/skip` (returns `correct_answer`) accept `reveal` too. |
 | `POST` | `/api/quiz/acknowledge` | Mark a new word as introduced (ready for quizzing) |
-| `POST` | `/api/quiz/acknowledge-random` | Acknowledge a random subset of new words as immediately due, capped at the caller's remaining daily new-word allowance (`max_new_words_per_day` minus words already introduced today) — never bypasses the daily new-word cap |
 | `POST` | `/api/quiz/advance` | Advance due dates / move past the current card |
 | `POST` | `/api/quiz/difficult` | Flag the user's hardest words for a focused drill (`count` body field — about half by lowest accuracy, half by lowest ease factor); returns `{flagged}` |
 | `POST` | `/api/quiz/difficult/clear` | End the difficult-words drill by clearing all drill flags |

@@ -309,13 +309,8 @@ func (h *UploadCSVHandler) UploadCSV(w http.ResponseWriter, r *http.Request) {
 	if startTrainingCount > 0 {
 		rand.Shuffle(len(allIDs), func(i, j int) { allIDs[i], allIDs[j] = allIDs[j], allIDs[i] })
 		for _, id := range allIDs[:startTrainingCount] {
-			if err := h.Store.AcknowledgeWord(ctx, userID, id); err != nil {
-				log.Printf("upload-csv AcknowledgeWord %d: %v", id, err)
-				continue
-			}
-			wd, err := h.Store.GetWordByID(ctx, userID, id)
-			if err == nil && wd != nil {
-				initComponents(ctx, h.Store, userID, id, wd.ZhText)
+			if err := h.Store.EnterTraining(ctx, userID, id); err != nil {
+				log.Printf("upload-csv EnterTraining %d: %v", id, err)
 			}
 		}
 	}

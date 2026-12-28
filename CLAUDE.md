@@ -143,8 +143,9 @@ Keep `README.md` short: pitch, quick start, one-line feature list, links. Put de
 - **No extra abstractions.** Don't add interfaces, wrapper types, middleware layers, or utility helpers
   unless they are used in at least two places.
 - **Handlers use `*db.Store` directly.** Do not declare an interface for the store or for a part of it (issue #706).
-  Exception: a function whose test needs a fake store, for example `componentIniter` in `words.go`. For a failed read
-  or write, change the test database with `ExecForTest` (see `record_answer_test.go`).
+  Exception: a function whose test needs a fake store, for example `textVocab` in `text_generator.go`. For a failed read
+  or write, change the test database with `ExecForTest` (see `record_answer_test.go`). For a slow write, use a trigger
+  that blocks (see `enter_training_test.go`).
 - Match the style of the surrounding code exactly (package layout, error handling pattern, SQL style).
 - SQL queries stay in `service/db/` — no SQL anywhere else. Each file in that package owns a logical domain (see File map).
 - All datetime columns are scanned as `string` and parsed with `parseDateTime()` — never scan directly into `time.Time`.
@@ -231,7 +232,8 @@ individual rows in `schema_migrations` on first run after the upgrade.
 | `service/db/words.go` | Word CRUD, `WordFilter` (search, filters and sort order of `GetWords`, for the list and the export), translation links, `GetNextCard`, `tierFilter`, `tagFilterSQL` (tag groups: OR in a group, AND between groups), `validSortExprs` |
 | `service/db/tags.go` | Tag management — `GetAllTags`, `GetTagDetails`, `UpsertTagMeta` (a learner's description is in `user_tag_descriptions`, only the library user changes the shared tag row), `GetImportableSourceTags` |
 | `service/db/training_pool.go` | `wordPool` — the words that training may use (not known, tags, tier) for all queries that serve or count words, `dueNow`/`dueToday`, `dueLadder` (search order for due words, components, mnemonics and pinyin) |
-| `service/db/pacing.go` | `NewWordPacing` — decides if the user may get a new word now (daily cap, cap reset, baseline gates, cooldown), `ResetNewWordCap` (per user, in memory). `Next`, `Stats` and `AcknowledgeRandom` use it |
+| `service/db/pacing.go` | `NewWordPacing` — decides if the user may get a new word now (daily cap, cap reset, baseline gates, cooldown), `ResetNewWordCap` (per user, in memory). `Next` and `Stats` use it |
+| `service/db/enter_training.go` | The step "a word enters training": `EnterTraining` (progress, then components, then sub-words when `auto_subwords` is on), `EnterTrainingAsync` (*Got it*: components and sub-words in the background, `WaitForComponentInit` for tests), `StartQuickReview` (import with *Quick review*: progress only), `AcknowledgeWord` (the progress step alone). `CreateWord` uses its helpers inside its transaction |
 | `service/db/quiz.go` | Core SM-2 progress — `GetSM2Progress`, `UpdateSM2Progress`, `GetStats`, prev-state, `SharesTranslation` |
 | `service/db/record_answer.go` | The only place that saves a word answer: `RecordAnswer` (quiz, drill, match game) and `AcceptAnswer` (accept as correct), each in one transaction. `answerWritesBySource` lists which writes each source makes. Helpers inside the transaction take a `querier`, never `s.db` |
 | `service/db/confusion.go` | Word/component confusion detection, resolution, mismatch history |

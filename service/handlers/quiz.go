@@ -338,7 +338,7 @@ func (h *QuizHandler) Acknowledge(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	userID := UserIDFromContext(r.Context())
-	if err := h.Store.AcknowledgeWord(r.Context(), userID, req.WordID); err != nil {
+	if err := h.Store.EnterTrainingAsync(r.Context(), userID, req.WordID); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			writeError(w, http.StatusNotFound, "word not found")
 			return
@@ -346,54 +346,7 @@ func (h *QuizHandler) Acknowledge(w http.ResponseWriter, r *http.Request) {
 		internalError(w, err)
 		return
 	}
-	zhText, err := h.Store.GetZhTextByID(r.Context(), userID, req.WordID)
-	if err == nil && zhText != "" {
-		initComponentsAsync(h.Store, userID, req.WordID, zhText)
-	}
 	w.WriteHeader(http.StatusNoContent)
-}
-
-// AcknowledgeRandom marks up to n random unseen zh words as due now, skipping
-// the one-at-a-time new-word introduction card. Used after onboarding import
-// so a brand-new user isn't stuck waiting through the intro flow. The count is
-// still capped at the same daily new-word pacing limit that governs
-// manually-added words (see issue #344): a bulk import must not flood the
-// first session with dozens of never-practiced words at once — the rest stay
-// unseen and get introduced gradually like any other new word.
-func (h *QuizHandler) AcknowledgeRandom(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Count int `json:"count"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid JSON")
-		return
-	}
-	if req.Count <= 0 {
-		writeError(w, http.StatusBadRequest, "count must be positive")
-		return
-	}
-
-	userID := UserIDFromContext(r.Context())
-	pacing, err := h.Store.NewWordPacing(r.Context(), userID, nil)
-	if err != nil {
-		internalError(w, err)
-		return
-	}
-	count := req.Count
-	if count > pacing.Remaining {
-		count = pacing.Remaining
-	}
-	if count <= 0 {
-		writeJSON(w, http.StatusOK, map[string]int{"acknowledged": 0})
-		return
-	}
-
-	n, err := h.Store.AcknowledgeRandomWords(r.Context(), userID, count)
-	if err != nil {
-		internalError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]int{"acknowledged": n})
 }
 
 // Advance pulls forward the due dates of n seen zh words so they become due now,

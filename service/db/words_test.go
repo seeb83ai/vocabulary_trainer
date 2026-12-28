@@ -2722,42 +2722,6 @@ func TestCreateWord_StartTraining_NoCedictData_TopLevelCharsBecomeComponents(t *
 	}
 }
 
-func TestAcknowledgeRandomWords_CreatesSubwords(t *testing.T) {
-	s := openTestDB(t)
-	ctx := context.Background()
-	seedHanziDef(t, s, "踢", "to kick")
-	if err := s.SeedCedictEntryForTest(ctx, "足球", "en", "zú qiú", "football"); err != nil {
-		t.Fatal(err)
-	}
-
-	if _, err := s.CreateWord(ctx, 2, models.CreateWordRequest{
-		ZhText:       "踢足球",
-		Translations: map[string][]string{"en": {"play football"}},
-		Tags:         []string{"HSK1"},
-	}); err != nil {
-		t.Fatalf("seed word: %v", err)
-	}
-
-	n, err := s.AcknowledgeRandomWords(ctx, 2, 1)
-	if err != nil {
-		t.Fatalf("AcknowledgeRandomWords: %v", err)
-	}
-	if n != 1 {
-		t.Fatalf("want 1 word acknowledged, got %d", n)
-	}
-
-	exists, err := s.IsZhWordForUser(ctx, 2, "足球")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !exists {
-		t.Error("want 足球 auto-created via AcknowledgeRandomWords")
-	}
-	if got := wordTagsForText(t, s, 2, "足球"); len(got) != 1 || got[0] != "HSK1" {
-		t.Errorf("want 足球 tagged [HSK1], got %v", got)
-	}
-}
-
 // TestGetNextCard_UsesUserLanguageIndex verifies a plain index exists on
 // words(user_id, language) and that the query planner uses it for the
 // language+user_id lookup GetNextCard (and several other hot-path queries)
